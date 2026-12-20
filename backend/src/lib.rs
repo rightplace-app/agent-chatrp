@@ -1,0 +1,188 @@
+//! Agent Chat methods. Agents are Core's (Settings > AI tools); this module
+//! keeps the chat index on this device and forwards to the `agents.*` rows.
+//! Design: rightplace-project docs/proposals/2026-12-19-acp-client-design.md §4.2.
+use rp_applet_guest::{Ctx, MethodError};
+use serde_json::{json, Value};
+
+type R = Result<Value, MethodError>;
+
+const APPLET_ID: &str = "@rightplace/agent-chat";
+/// The chat index: device-only (`deviceOnly`, no synced tables), decision D3.
+const DB: &str = "chats";
+const OUTPUT_EVENT: &str = "agentChat.output";
+const STATUS_EVENT: &str = "agentChat.status";
+const SCHEMA: &str = "CREATE TABLE chats (
+  id TEXT PRIMARY KEY,
+  agent_id TEXT NOT NULL,
+  agent_session_id TEXT,
+  title TEXT NOT NULL DEFAULT '',
+  folder_id TEXT,
+  created_at INTEGER NOT NULL,
+  last_used_at INTEGER NOT NULL
+);";
+
+rp_applet_guest::methods! {
+    health => health,
+    listAgents => list_agents,
+    listChats => list_chats,
+    saveChat => save_chat,
+    deleteChat => delete_chat,
+    startAgent => start_agent,
+    sendToAgent => send_to_agent,
+    stopAgent => stop_agent,
+}
+
+fn bad(message: &str) -> MethodError {
+    MethodError::coded("invalid_argument", message)
+}
+
+fn text<'a>(params: &'a Value, key: &str) -> Result<&'a str, MethodError> {
+    params.get(key).and_then(Value::as_str).filter(|value| !value.is_empty()).ok_or_else(|| bad(&format!("{key} is required")))
+}
+
+fn opt_text(params: &Value, key: &str) -> Option<String> {
+    params.get(key).and_then(Value::as_str).map(str::to_owned)
+}
+
+fn now() -> i64 {
+    rp_applet_guest::now_ms() as i64
+}
+
+fn migrate(ctx: &Ctx) -> Result<(), MethodError> {
+    ctx.op("resourceDb.migrate", json!({ "database": DB, "migrations": [{ "id": "001", "sql": SCHEMA }] }))?;
+    Ok(())
+}
+
+fn chat_json(row: &Value) -> Value {
+    json!({
+        "id": row["id"], "agentId": row["agent_id"], "agentSessionId": row["agent_session_id"],
+        "title": row["title"], "folderId": row["folder_id"],
+        "createdAt": row["created_at"], "lastUsedAt": row["last_used_at"],
+    })
+}
+
+fn health(ctx: &Ctx, _params: Value) -> R {
+    let applet = if ctx.applet_id.is_empty() { APPLET_ID.to_owned() } else { ctx.applet_id.clone() };
+    Ok(json!({ "ok": true, "appletId": applet }))
+}
+
+fn list_agents(ctx: &Ctx, _params: Value) -> R {
+    Ok(ctx.op("agents.list", json!({}))?)
+}
+
+fn list_chats(ctx: &Ctx, _params: Value) -> R {
+    migrate(ctx)?;
+    let rows = ctx.op(
+        "resourceDb.query",
+        json!({ "database": DB, "sql": "SELECT * FROM chats ORDER BY last_used_at DESC, created_at DESC", "params": [] }),
+    )?;
+    let chats: Vec<Value> = rows.as_array().map(|rows| rows.iter().map(chat_json).collect()).unwrap_or_default();
+    Ok(json!({ "chats": chats }))
+}
+
+fn save_chat(ctx: &Ctx, params: Value) -> R {
+    let chat = params.get("chat").filter(|chat| chat.is_object()).ok_or_else(|| bad("chat is required"))?;
+    let id = text(chat, "id")?;
+    let agent_id = text(chat, "agentId")?;
+    migrate(ctx)?;
+    let at = now();
+    ctx.op(
+        "resourceDb.execute",
+        json!({
+            "database": DB,
+            "sql": "INSERT INTO chats (id, agent_id, agent_session_id, title, folder_id, created_at, last_used_at)
+                    VALUES (?1, ?2, ?3, COALESCE(?4, ''), ?5, ?6, ?6)
+                    ON CONFLICT(id) DO UPDATE SET
+                      agent_session_id = COALESCE(excluded.agent_session_id, chats.agent_session_id),
+                      title = CASE WHEN ?4 IS NULL THEN chats.title ELSE excluded.title END,
+                      folder_id = excluded.folder_id,
+                      last_used_at = excluded.last_used_at",
+            "params": [id, agent_id, opt_text(chat, "agentSessionId"), opt_text(chat, "title"), opt_text(chat, "folderId"), at],
+        }),
+    )?;
+    let rows = ctx.op("resourceDb.query", json!({ "database": DB, "sql": "SELECT * FROM chats WHERE id = ?1", "params": [id] }))?;
+    let row = rows.as_array().and_then(|rows| rows.first()).cloned().ok_or_else(|| MethodError::coded("not_found", "chat not saved"))?;
+    Ok(json!({ "chat": chat_json(&row) }))
+}
+
+fn delete_chat(ctx: &Ctx, params: Value) -> R {
+    let id = text(&params, "id")?;
+    migrate(ctx)?;
+    let result = ctx.op("resourceDb.execute", json!({ "database": DB, "sql": "DELETE FROM chats WHERE id = ?1", "params": [id] }))?;
+    let changed = result.get("changes").and_then(Value::as_u64).unwrap_or(0);
+    Ok(json!({ "deleted": changed > 0 }))
+}
+
+fn start_agent(ctx: &Ctx, params: Value) -> R {
+    let key = text(&params, "key")?;
+    let agent_id = text(&params, "agentId")?;
+    Ok(ctx.op("agents.start", json!({ "key": key, "agentId": agent_id, "event": OUTPUT_EVENT, "statusEvent": STATUS_EVENT }))?)
+}
+
+fn send_to_agent(ctx: &Ctx, params: Value) -> R {
+    let key = text(&params, "key")?;
+    let message = params.get("text").and_then(Value::as_str).ok_or_else(|| bad("text is required"))?;
+    Ok(ctx.op("agents.write", json!({ "key": key, "text": message }))?)
+}
+
+fn stop_agent(ctx: &Ctx, params: Value) -> R {
+    let key = text(&params, "key")?;
+    Ok(ctx.op("agents.kill", json!({ "key": key }))?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rp_applet_guest::testing::set_op_handler;
+    use std::{cell::RefCell, rc::Rc};
+
+    fn ctx() -> Ctx {
+        Ctx { applet_id: APPLET_ID.into(), resource_id: Some("r-1".into()) }
+    }
+
+    #[test]
+    fn start_send_and_stop_forward_to_the_agents_rows_with_fixed_events() {
+        let seen: Rc<RefCell<Vec<(String, Value)>>> = Rc::default();
+        let log = seen.clone();
+        set_op_handler(move |name, params| {
+            log.borrow_mut().push((name.to_owned(), params.clone()));
+            Ok(json!({ "ok": true }))
+        });
+        start_agent(&ctx(), json!({ "key": "chat-1", "agentId": "gemini-cli" })).unwrap();
+        send_to_agent(&ctx(), json!({ "key": "chat-1", "text": "{\"jsonrpc\":\"2.0\"}\n" })).unwrap();
+        stop_agent(&ctx(), json!({ "key": "chat-1" })).unwrap();
+        let seen = seen.borrow();
+        assert_eq!(seen[0].0, "agents.start");
+        assert_eq!(seen[0].1, json!({ "key": "chat-1", "agentId": "gemini-cli", "event": OUTPUT_EVENT, "statusEvent": STATUS_EVENT }));
+        assert_eq!((seen[1].0.as_str(), seen[1].1["text"].as_str()), ("agents.write", Some("{\"jsonrpc\":\"2.0\"}\n")));
+        assert_eq!(seen[2].0, "agents.kill");
+    }
+
+    #[test]
+    fn missing_arguments_are_refused_before_any_op() {
+        set_op_handler(|name, _| panic!("no op expected, got {name}"));
+        assert!(start_agent(&ctx(), json!({ "key": "k" })).is_err());
+        assert!(send_to_agent(&ctx(), json!({ "key": "k" })).is_err());
+        assert!(save_chat(&ctx(), json!({ "chat": { "id": "c" } })).is_err());
+        assert!(delete_chat(&ctx(), json!({})).is_err());
+    }
+
+    #[test]
+    fn chats_are_written_and_listed_in_the_device_database() {
+        let seen: Rc<RefCell<Vec<String>>> = Rc::default();
+        let log = seen.clone();
+        set_op_handler(move |name, params| {
+            assert_eq!(params["database"], "chats");
+            log.borrow_mut().push(name.to_owned());
+            Ok(match name {
+                "resourceDb.query" => json!([{ "id": "c1", "agent_id": "gemini-cli", "agent_session_id": "s1", "title": "", "folder_id": null, "created_at": 1, "last_used_at": 2 }]),
+                _ => json!({ "changes": 1 }),
+            })
+        });
+        let saved = save_chat(&ctx(), json!({ "chat": { "id": "c1", "agentId": "gemini-cli", "agentSessionId": "s1" } })).unwrap();
+        assert_eq!(saved["chat"]["agentSessionId"], "s1");
+        let listed = list_chats(&ctx(), json!({})).unwrap();
+        assert_eq!(listed["chats"][0]["agentId"], "gemini-cli");
+        assert_eq!(seen.borrow().first().map(String::as_str), Some("resourceDb.migrate"));
+    }
+}

@@ -1,0 +1,486 @@
+{
+  "schemaVersion": 2,
+  "runtime": "portable",
+  "portable": {
+    "profile": "portable-wasm-v1",
+    "methodsEntry": "dist/methods.wasm"
+  },
+  "id": "@rightplace/agent-chat",
+  "version": "0.1.0",
+  "package": {
+    "sdkVersion": "^0.1.0",
+    "minHostVersion": "1.0.0-rc.20",
+    "publisher": {
+      "name": "RightPlace"
+    },
+    "requiresPlatformApi": {
+      "methods": 1
+    }
+  },
+  "name": "Agent Chat",
+  "author": "RightPlace Team",
+  "icon": "MessagesSquare",
+  "color": "#7c3aed",
+  "category": "Core",
+  "description": "Chat with the coding agents you turned on in Settings > AI tools (Gemini CLI, Claude Code, OpenCode, Hermes) over the Agent Client Protocol.",
+  "agent_instruction": "Agent Chat hosts coding agents for the person. Use @rightplace/agent-chat.listChats to see the chats of a Resource. Agents are set up only in Settings > AI tools.",
+  "resourceTypes": [
+    "rightplace.agent-chat.chats"
+  ],
+  "scopes": [
+    "agents:run",
+    "agentChat:read",
+    "agentChat:write",
+    "resourceDb:read",
+    "resourceDb:write",
+    "events:emit",
+    "events:listen",
+    "applet:state",
+    "resources:read"
+  ],
+  "methods": [
+    {
+      "name": "@rightplace/agent-chat.health",
+      "category": "system",
+      "permission": "agentChat:read",
+      "defaultEnabled": true,
+      "description": "Liveness probe. Returns ok and the Applet id.",
+      "handler": "backend",
+      "paramsSchema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "returnsSchema": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "appletId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok",
+          "appletId"
+        ],
+        "additionalProperties": false
+      },
+      "tags": [
+        "kind:getter",
+        "safety:read-only",
+        "health"
+      ]
+    },
+    {
+      "name": "@rightplace/agent-chat.listAgents",
+      "category": "agents",
+      "permission": "agentChat:read",
+      "defaultEnabled": true,
+      "description": "The coding agents the person turned on for chat in Settings > AI tools and that were found on this computer (id, name, icon, version). Agents are set up only in AI tools.",
+      "handler": "backend",
+      "paramsSchema": {
+        "type": "object",
+        "properties": {
+          "resourceId": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "returnsSchema": {
+        "type": "object",
+        "properties": {
+          "agents": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          }
+        },
+        "required": [
+          "agents"
+        ]
+      },
+      "tags": [
+        "kind:getter",
+        "safety:read-only"
+      ]
+    },
+    {
+      "name": "@rightplace/agent-chat.listChats",
+      "category": "chats",
+      "permission": "agentChat:read",
+      "defaultEnabled": true,
+      "description": "The chats of this Agent Chat Resource on this device, most recently used first.",
+      "handler": "backend",
+      "paramsSchema": {
+        "type": "object",
+        "properties": {
+          "resourceId": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "returnsSchema": {
+        "type": "object",
+        "properties": {
+          "chats": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "agentId": {
+                  "type": "string"
+                },
+                "agentSessionId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "title": {
+                  "type": "string"
+                },
+                "folderId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "createdAt": {
+                  "type": "integer"
+                },
+                "lastUsedAt": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "id",
+                "agentId",
+                "title",
+                "createdAt",
+                "lastUsedAt"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "chats"
+        ],
+        "additionalProperties": false
+      },
+      "tags": [
+        "kind:getter",
+        "safety:read-only"
+      ]
+    },
+    {
+      "name": "@rightplace/agent-chat.saveChat",
+      "category": "chats",
+      "permission": "agentChat:write",
+      "defaultEnabled": true,
+      "description": "Create or update a chat's record: the agent it uses, the agent's session id, its title and folder.",
+      "handler": "backend",
+      "paramsSchema": {
+        "type": "object",
+        "properties": {
+          "resourceId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "chat": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "agentId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "agentSessionId": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "title": {
+                "type": "string"
+              },
+              "folderId": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "agentId"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "chat"
+        ],
+        "additionalProperties": false
+      },
+      "returnsSchema": {
+        "type": "object",
+        "properties": {
+          "chat": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "agentId": {
+                "type": "string"
+              },
+              "agentSessionId": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "title": {
+                "type": "string"
+              },
+              "folderId": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "createdAt": {
+                "type": "integer"
+              },
+              "lastUsedAt": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "id",
+              "agentId",
+              "title",
+              "createdAt",
+              "lastUsedAt"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "chat"
+        ]
+      },
+      "tags": [
+        "kind:mutation"
+      ]
+    },
+    {
+      "name": "@rightplace/agent-chat.deleteChat",
+      "category": "chats",
+      "permission": "agentChat:write",
+      "defaultEnabled": true,
+      "description": "Remove a chat's record from this device. The agent keeps its own history.",
+      "handler": "backend",
+      "paramsSchema": {
+        "type": "object",
+        "properties": {
+          "resourceId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "id": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "returnsSchema": {
+        "type": "object",
+        "properties": {
+          "deleted": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "deleted"
+        ]
+      },
+      "tags": [
+        "kind:mutation",
+        "safety:destructive"
+      ]
+    },
+    {
+      "name": "@rightplace/agent-chat.startAgent",
+      "category": "agents",
+      "permission": "agentChat:write",
+      "defaultEnabled": true,
+      "description": "Start an agent the person turned on in AI tools for a chat. Output arrives as agentChat.output events (stdout and stderr chunks).",
+      "handler": "backend",
+      "paramsSchema": {
+        "type": "object",
+        "properties": {
+          "resourceId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "key": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "agentId": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "key",
+          "agentId"
+        ],
+        "additionalProperties": false
+      },
+      "returnsSchema": {
+        "type": "object"
+      },
+      "tags": [
+        "kind:mutation"
+      ]
+    },
+    {
+      "name": "@rightplace/agent-chat.sendToAgent",
+      "category": "agents",
+      "permission": "agentChat:write",
+      "defaultEnabled": true,
+      "description": "Write text to a running agent's stdin (one or more ACP JSON lines).",
+      "handler": "backend",
+      "paramsSchema": {
+        "type": "object",
+        "properties": {
+          "resourceId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "key": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "text"
+        ],
+        "additionalProperties": false
+      },
+      "returnsSchema": {
+        "type": "object"
+      },
+      "tags": [
+        "kind:mutation"
+      ]
+    },
+    {
+      "name": "@rightplace/agent-chat.stopAgent",
+      "category": "agents",
+      "permission": "agentChat:write",
+      "defaultEnabled": true,
+      "description": "Stop a chat's agent process.",
+      "handler": "backend",
+      "paramsSchema": {
+        "type": "object",
+        "properties": {
+          "resourceId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "key": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          }
+        },
+        "required": [
+          "key"
+        ],
+        "additionalProperties": false
+      },
+      "returnsSchema": {
+        "type": "object"
+      },
+      "tags": [
+        "kind:mutation"
+      ]
+    }
+  ],
+  "tools": [
+    "@rightplace/agent-chat.health",
+    "@rightplace/agent-chat.listChats"
+  ],
+  "skills": [],
+  "events": {
+    "publishes": [
+      "agentChat.output",
+      "agentChat.status"
+    ],
+    "subscribes": [
+      "agentChat.output",
+      "agentChat.status"
+    ]
+  },
+  "sync": {
+    "databases": [
+      {
+        "id": "chats",
+        "engine": "sqlite",
+        "scope": "resource",
+        "filename": "chats.db",
+        "schemaEpoch": 1,
+        "deviceOnly": true,
+        "tables": {
+          "include": [],
+          "policies": {}
+        }
+      }
+    ]
+  },
+  "folderTemplate": "rightplace/agent-chats/{slug}",
+  "addForm": {
+    "fields": [
+      {
+        "id": "name-env",
+        "type": "rp-name-env",
+        "key": "_meta",
+        "label": ""
+      }
+    ]
+  },
+  "frontend": {
+    "entry": "dist/index.js",
+    "mount": "mount"
+  }
+}

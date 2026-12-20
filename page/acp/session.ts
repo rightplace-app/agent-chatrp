@@ -1,0 +1,246 @@
+/**
+ * One chat with one agent: starts the agent through Agent Chat's own methods
+ * (which forward to Core's agents.* rows), speaks ACP v1 over its stdin and
+ * stdout, and keeps the transcript. Design §4.4 (one turn), plan W7.
+ */
+import { AcpRpc, AcpRpcError } from "./rpc.js";
+import { LineSplitter } from "./lines.js";
+import { addNotice, addUserText, applyUpdate, emptyTranscript, type Transcript } from "./transcript.js";
+
+export const PROTOCOL_VERSION = 1;
+const OUTPUT_EVENT = "agentChat.output";
+const STATUS_EVENT = "agentChat.status";
+
+export interface AgentInfo { id: string; name: string; icon: string; version?: string | null; initialModeId?: string | null }
+export interface PermissionOption { optionId: string; name: string; kind: string }
+export interface PermissionAsk { id: number; title: string; toolKind: string; options: PermissionOption[] }
+export interface SessionMode { id: string; name: string; description?: string | null }
+export interface AuthMethod { id: string; name: string; description?: string | null; type?: string }
+
+export type Phase = "starting" | "ready" | "turn" | "auth" | "ended" | "failed";
+
+export interface SessionState {
+  phase: Phase;
+  transcript: Transcript;
+  sessionId: string | null;
+  modes: SessionMode[];
+  permissions: PermissionAsk[];
+  authMethods: AuthMethod[];
+  error: string | null;
+}
+
+/** What the session needs from the Applet: its own methods and event listening. */
+export interface SessionHost {
+  call(method: "startAgent" | "sendToAgent" | "stopAgent", params: Record<string, unknown>): Promise<unknown>;
+  listen(event: string, handler: (payload: unknown) => void): Promise<() => void>;
+}
+
+export class AgentSession {
+  private state: SessionState = { phase: "starting", transcript: emptyTranscript(), sessionId: null, modes: [], permissions: [], authMethods: [], error: null };
+  private readonly splitter = new LineSplitter();
+  private readonly rpc: AcpRpc;
+  private unlisten: (() => void)[] = [];
+  private permissionSeq = 1;
+  private readonly answers = new Map<number, (optionId: string | null) => void>();
+  private agentCapabilities: Record<string, unknown> = {};
+  readonly stderr: string[] = [];
+
+  constructor(
+    private readonly host: SessionHost,
+    readonly key: string,
+    readonly agent: AgentInfo,
+    private readonly onChange: (state: SessionState) => void,
+    private readonly onSessionId: (sessionId: string) => void,
+  ) {
+    this.rpc = new AcpRpc((line) => this.host.call("sendToAgent", { key: this.key, text: line }).then(() => {}), {
+      notification: (method, params) => this.onNotification(method, params),
+      request: (method, params) => this.onRequest(method, params),
+    });
+  }
+
+  get snapshot(): SessionState {
+    return this.state;
+  }
+
+  private set(patch: Partial<SessionState>): void {
+    this.state = { ...this.state, ...patch };
+    this.onChange(this.state);
+  }
+
+  private update(fn: (t: Transcript) => Transcript): void {
+    this.set({ transcript: fn(this.state.transcript) });
+  }
+
+  /** Starts the agent and opens (or reopens) its session. */
+  async start(previousSessionId: string | null): Promise<void> {
+    try {
+      this.unlisten.push(await this.host.listen(OUTPUT_EVENT, (payload) => this.onOutput(payload)));
+      this.unlisten.push(await this.host.listen(STATUS_EVENT, (payload) => this.onStatus(payload)));
+      const started = (await this.host.call("startAgent", { key: this.key, agentId: this.agent.id })) as { cwd?: string };
+      const cwd = started?.cwd;
+      if (!cwd) throw new Error("Core did not report the agent's folder");
+      const init = await this.rpc.request<{ agentCapabilities?: Record<string, unknown>; authMethods?: AuthMethod[] }>("initialize", {
+        protocolVersion: PROTOCOL_VERSION,
+        clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false, auth: { terminal: true } },
+        clientInfo: { name: "rightplace-agent-chat", title: "RightPlace Agent Chat", version: "0.1.0" },
+      });
+      this.agentCapabilities = init?.agentCapabilities ?? {};
+      this.set({ authMethods: init?.authMethods ?? [] });
+      await this.openSession(cwd, previousSessionId);
+    } catch (error) {
+      this.fail(error);
+    }
+  }
+
+  private async openSession(cwd: string, previousSessionId: string | null): Promise<void> {
+    type Opened = { sessionId?: string; modes?: { currentModeId?: string; availableModes?: SessionMode[] } | null; configOptions?: unknown[] | null };
+    let opened: Opened;
+    let sessionId: string;
+    if (previousSessionId && this.agentCapabilities.loadSession) {
+      opened = await this.rpc.request<Opened>("session/load", { sessionId: previousSessionId, cwd, mcpServers: [] });
+      sessionId = previousSessionId;
+    } else {
+      if (previousSessionId) this.update((t) => addNotice(t, "This agent cannot reopen an earlier conversation, so this is a new one."));
+      opened = await this.rpc.request<Opened>("session/new", { cwd, mcpServers: [] });
+      sessionId = String(opened?.sessionId ?? "");
+    }
+    if (!sessionId) throw new Error("the agent returned no session");
+    const modes = opened?.modes?.availableModes ?? [];
+    this.set({ sessionId, modes, phase: "ready" });
+    this.update((t) => ({ ...t, currentModeId: opened?.modes?.currentModeId ?? t.currentModeId, configOptions: opened?.configOptions ?? t.configOptions }));
+    this.onSessionId(sessionId);
+    // D10: start in the asking mode Core names for this agent, when offered.
+    const wanted = this.agent.initialModeId;
+    if (!previousSessionId && wanted && modes.some((mode) => mode.id === wanted) && this.state.transcript.currentModeId !== wanted) {
+      await this.setMode(wanted).catch(() => {});
+    }
+  }
+
+  async prompt(text: string): Promise<void> {
+    const sessionId = this.state.sessionId;
+    if (!sessionId || this.state.phase === "turn") return;
+    this.update((t) => addUserText(t, text));
+    this.set({ phase: "turn", error: null });
+    try {
+      const result = await this.rpc.request<{ stopReason?: string }>("session/prompt", { sessionId, prompt: [{ type: "text", text }] });
+      if (result?.stopReason && result.stopReason !== "end_turn") this.update((t) => addNotice(t, `Stopped: ${result.stopReason}`));
+      this.set({ phase: "ready" });
+    } catch (error) {
+      if (error instanceof AcpRpcError && error.error.code === -32000) {
+        this.set({ phase: "auth" });
+        const methods = this.state.authMethods;
+        this.update((t) =>
+          addNotice(t, methods.length ? "The agent asks you to sign in." : `Sign in with ${this.agent.name}'s own program, then send again.`, "error"),
+        );
+        return;
+      }
+      // A failed turn is a JSON-RPC error, not a stop reason (phase 0); the session stays usable.
+      this.update((t) => addNotice(t, error instanceof Error ? error.message : String(error), "error"));
+      this.set({ phase: "ready" });
+    }
+  }
+
+  /** Stop: cancel the turn and answer every pending permission request `cancelled`. */
+  async cancel(): Promise<void> {
+    const sessionId = this.state.sessionId;
+    for (const [, answer] of this.answers) answer(null);
+    this.answers.clear();
+    this.set({ permissions: [] });
+    if (sessionId) await this.rpc.notify("session/cancel", { sessionId }).catch(() => {});
+  }
+
+  answerPermission(id: number, optionId: string | null): void {
+    const answer = this.answers.get(id);
+    if (!answer) return;
+    this.answers.delete(id);
+    this.set({ permissions: this.state.permissions.filter((ask) => ask.id !== id) });
+    answer(optionId);
+  }
+
+  async setMode(modeId: string): Promise<void> {
+    const sessionId = this.state.sessionId;
+    if (!sessionId) return;
+    await this.rpc.request("session/set_mode", { sessionId, modeId });
+    this.update((t) => ({ ...t, currentModeId: modeId }));
+  }
+
+  async setOption(configId: string, value: string | boolean): Promise<void> {
+    const sessionId = this.state.sessionId;
+    if (!sessionId) return;
+    const result = await this.rpc.request<{ configOptions?: unknown[] }>("session/set_config_option", { sessionId, configId, value });
+    if (result?.configOptions) this.update((t) => ({ ...t, configOptions: result.configOptions ?? t.configOptions }));
+  }
+
+  async authenticate(methodId: string): Promise<void> {
+    await this.rpc.request("authenticate", { methodId });
+    this.set({ phase: this.state.sessionId ? "ready" : this.state.phase });
+  }
+
+  /** Ends the agent process; called when the chat closes or the page unmounts. */
+  async stop(): Promise<void> {
+    await this.cancel();
+    for (const off of this.unlisten.splice(0)) off();
+    this.rpc.close("the chat was closed");
+    await this.host.call("stopAgent", { key: this.key }).catch(() => {});
+    this.set({ phase: "ended" });
+  }
+
+  get busy(): boolean {
+    return this.state.phase === "turn" || this.state.permissions.length > 0;
+  }
+
+  private onOutput(payload: unknown): void {
+    const event = payload as { key?: string; stream?: string; chunk?: string };
+    if (!event || event.key !== this.key || typeof event.chunk !== "string") return;
+    if (event.stream === "stderr") {
+      this.stderr.push(event.chunk);
+      if (this.stderr.length > 200) this.stderr.splice(0, this.stderr.length - 200);
+      return;
+    }
+    for (const line of this.splitter.feed(event.chunk)) this.rpc.handleLine(line);
+  }
+
+  private onStatus(payload: unknown): void {
+    const event = payload as { key?: string; status?: string };
+    if (!event || event.key !== this.key) return;
+    if (event.status === "stopped" || event.status === "failed" || event.status === "success" || event.status === "cancelled") {
+      this.rpc.close("the agent stopped");
+      if (this.state.phase !== "ended") {
+        this.update((t) => addNotice(t, "The agent stopped.", event.status === "failed" ? "error" : "info"));
+        this.set({ phase: "ended", permissions: [] });
+      }
+    }
+  }
+
+  private onNotification(method: string, params: unknown): void {
+    if (method !== "session/update") return;
+    const update = (params as { update?: Record<string, unknown> })?.update;
+    if (update) this.update((t) => applyUpdate(t, update));
+  }
+
+  private onRequest(method: string, params: unknown): Promise<unknown> {
+    if (method !== "session/request_permission") {
+      return Promise.reject(new AcpRpcError({ code: -32601, message: `${method} is not supported` }));
+    }
+    const request = params as { toolCall?: { title?: string; kind?: string }; options?: PermissionOption[] };
+    const id = this.permissionSeq++;
+    const ask: PermissionAsk = {
+      id,
+      title: request?.toolCall?.title ?? "The agent asks for permission",
+      toolKind: request?.toolCall?.kind ?? "other",
+      options: request?.options ?? [],
+    };
+    this.set({ permissions: [...this.state.permissions, ask] });
+    return new Promise((resolve) => {
+      this.answers.set(id, (optionId) =>
+        resolve({ outcome: optionId ? { outcome: "selected", optionId } : { outcome: "cancelled" } }),
+      );
+    });
+  }
+
+  private fail(error: unknown): void {
+    const message = error instanceof Error ? error.message : String(error);
+    this.update((t) => addNotice(t, message, "error"));
+    this.set({ phase: "failed", error: message });
+  }
+}
