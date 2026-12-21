@@ -3,10 +3,10 @@ import { useSidebarHost, type AppletCtx, type SidebarAction, type SidebarHostMen
 import { Archive, ArchiveRestore, Pencil, Trash2 } from "lucide-react";
 import { Button, ConfirmDialog, Input, Modal } from "@rightplace/ui";
 import { AgentSession, type AgentInfo, type SessionHost, type SessionState } from "./acp/session.js";
-import type { ChatItem } from "./acp/transcript.js";
 import { Composer, Elapsed } from "./Composer.js";
 import { ProviderMark } from "./providerMarks.js";
 import { Spinner } from "./Spinner.js";
+import { Thread } from "./Thread.js";
 
 const A = "@rightplace/agent-chat";
 const AGENT_RELOAD_MS = 5000;
@@ -420,6 +420,10 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
       window.removeEventListener("focus", onShow);
     };
   }, [ctx, tabTitle, tabMark]);
+  // Links in a reply open through the host, in the default browser; nothing opens inside the page.
+  const openLink = useCallback((href: string) => {
+    if (/^https?:\/\//i.test(href)) void ctx.sdk.openExternal?.(href)?.catch(() => {});
+  }, [ctx]);
   const current = selected ? states[selected] : undefined;
   const session = selected ? sessions.current.get(selected) : undefined;
   const draftState = draft?.started ? states[draft.key] : undefined;
@@ -458,6 +462,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
             session={session} state={current}
             text={texts[session.key] ?? ""} onText={(t) => setTexts((prev) => ({ ...prev, [session.key]: t }))}
             agents={agents ?? []}
+            openLink={openLink}
             onSend={(t) => { setTexts((prev) => ({ ...prev, [session.key]: "" })); deliver(session.key, t); touch(session.key); }}
           />
         ) : selected && chat ? (
@@ -529,13 +534,11 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
   );
 }
 
-function ChatView({ session, state, text, onText, onSend, agents }: {
+function ChatView({ session, state, text, onText, onSend, agents, openLink }: {
   session: AgentSession; state: SessionState; text: string; onText: (t: string) => void; onSend: (t: string) => void; agents: AgentInfo[];
+  openLink: (href: string) => void;
 }) {
-  const endRef = useRef<HTMLDivElement>(null);
   const items = state.transcript.items;
-  const lastLen = items.length ? itemLength(items[items.length - 1]) : 0;
-  useEffect(() => { endRef.current?.scrollIntoView({ block: "end" }); }, [items.length, lastLen, state.permissions.length, state.phase]);
   // An opened chat loads its conversation first: message skeletons, no input.
   const loading = state.phase === "starting" && items.length === 0;
   if (loading) {
@@ -556,40 +559,40 @@ function ChatView({ session, state, text, onText, onSend, agents }: {
       </div>
     );
   }
+  const footer = (state.permissions.length > 0 || (state.authMethods.length > 0 && state.phase === "auth") || state.phase === "turn") ? (
+    <>
+      {state.permissions.map((ask) => (
+        <div key={ask.id} className="comp-agent-chat-view__permission rounded-lg border border-border p-3" role="group" aria-label="Permission request">
+          <p className="comp-agent-chat-view__permission-title mb-2 font-medium">{ask.title}</p>
+          <div className="flex flex-wrap gap-2">
+            {ask.options.map((option) => (
+              <Button key={option.optionId} size="sm" variant={option.kind.startsWith("allow") ? "default" : "outline"}
+                className="comp-agent-chat-view__permission-option" onClick={() => session.answerPermission(ask.id, option.optionId)}>
+                {option.name}
+              </Button>
+            ))}
+          </div>
+        </div>
+      ))}
+      {state.authMethods.length > 0 && state.phase === "auth" && (
+        <div className="comp-agent-chat-view__auth flex flex-wrap gap-2">
+          {state.authMethods.filter((m) => m.type !== "terminal").map((m) => (
+            <Button key={m.id} size="sm" variant="outline" onClick={() => void session.authenticate(m.id)}>{m.name}</Button>
+          ))}
+        </div>
+      )}
+      {state.phase === "turn" && state.permissions.length === 0 && (
+        <div className="comp-agent-chat-view__working flex items-center gap-2 opacity-70" role="status">
+          <span className="comp-agent-chat-view__pulse size-1.5 animate-pulse rounded-full bg-foreground" />
+          Working · <Elapsed since={state.since} />
+        </div>
+      )}
+    </>
+  ) : null;
   return (
     <div className="comp-agent-chat-view flex min-h-0 flex-1 flex-col">
-      <div className="comp-agent-chat-view__items min-h-0 flex-1 overflow-auto px-4 pt-6 pb-2">
-        <div className="comp-agent-chat-view__column mx-auto w-full max-w-4xl space-y-4">
-          {items.map((item) => <Item key={item.id} item={item} agent={session.agent} />)}
-          {state.permissions.map((ask) => (
-            <div key={ask.id} className="comp-agent-chat-view__permission rounded-lg border border-border p-3" role="group" aria-label="Permission request">
-              <p className="comp-agent-chat-view__permission-title mb-2 font-medium">{ask.title}</p>
-              <div className="flex flex-wrap gap-2">
-                {ask.options.map((option) => (
-                  <Button key={option.optionId} size="sm" variant={option.kind.startsWith("allow") ? "default" : "outline"}
-                    className="comp-agent-chat-view__permission-option" onClick={() => session.answerPermission(ask.id, option.optionId)}>
-                    {option.name}
-                  </Button>
-                ))}
-              </div>
-            </div>
-          ))}
-          {state.authMethods.length > 0 && state.phase === "auth" && (
-            <div className="comp-agent-chat-view__auth flex flex-wrap gap-2">
-              {state.authMethods.filter((m) => m.type !== "terminal").map((m) => (
-                <Button key={m.id} size="sm" variant="outline" onClick={() => void session.authenticate(m.id)}>{m.name}</Button>
-              ))}
-            </div>
-          )}
-          {state.phase === "turn" && state.permissions.length === 0 && (
-            <div className="comp-agent-chat-view__working flex items-center gap-2 opacity-70" role="status">
-              <span className="comp-agent-chat-view__pulse size-1.5 animate-pulse rounded-full bg-foreground" />
-              Working · <Elapsed since={state.since} />
-            </div>
-          )}
-          <div ref={endRef} />
-        </div>
-      </div>
+      <Thread key={session.key} items={items} agent={session.agent} live={state.phase === "turn"}
+        followKey={`${state.phase}:${state.permissions.length}`} footer={footer} openLink={openLink} />
       <div className="comp-agent-chat-view__dock shrink-0 px-4 pt-2 pb-4">
         <div className="mx-auto w-full max-w-4xl">
           <Composer
@@ -617,51 +620,4 @@ function ago(at: number | undefined): string | undefined {
   if (s < 86400) return `${Math.floor(s / 3600)}h`;
   if (s < 7 * 86400) return `${Math.floor(s / 86400)}d`;
   return new Date(at).toLocaleDateString(undefined, { month: "short", day: "numeric" });
-}
-
-function itemLength(item: ChatItem): number {
-  return "text" in item ? item.text.length : 0;
-}
-
-function Item({ item, agent }: { item: ChatItem; agent: AgentInfo }) {
-  switch (item.kind) {
-    case "user":
-      return (
-        <div className="comp-agent-chat-item comp-agent-chat-item--user flex justify-end">
-          <div className="max-w-[80%] whitespace-pre-wrap rounded-2xl bg-foreground/5 px-3.5 py-2">{item.text}</div>
-        </div>
-      );
-    case "agent":
-      return (
-        <div className="comp-agent-chat-item comp-agent-chat-item--agent">
-          <div className="comp-agent-chat-item__who mb-1 flex items-center gap-1.5 font-semibold"><ProviderMark icon={agent.icon} size={16} />{agent.name}</div>
-          <div className="whitespace-pre-wrap">{item.text}</div>
-        </div>
-      );
-    case "thought":
-      return <details className="comp-agent-chat-item comp-agent-chat-item--thought opacity-70"><summary className="cursor-pointer">Thinking</summary><div className="whitespace-pre-wrap">{item.text}</div></details>;
-    case "tool":
-      return (
-        <div className="comp-agent-chat-item comp-agent-chat-item--tool rounded-lg border border-border px-3 py-2" data-rp-id={item.toolCallId} data-rp-type="agent-chat.tool-call" data-rp-label={item.title}>
-          <div className="flex items-center justify-between gap-2"><span className="truncate">{item.title}</span><span className="shrink-0 opacity-70">{item.status}</span></div>
-          {item.locations.length > 0 && <div className="opacity-70">{item.locations.join(", ")}</div>}
-          {item.text && <div className="mt-1 whitespace-pre-wrap opacity-70">{item.text}</div>}
-          {item.diffs.map((diff) => (
-            <div key={diff.path} className="comp-agent-chat-item__diff mt-2">
-              <div className="opacity-70">{diff.path}</div>
-              {diff.oldText && <div className="comp-agent-chat-item__old overflow-auto whitespace-pre-wrap bg-red-500/10 p-2">{diff.oldText}</div>}
-              <div className="comp-agent-chat-item__new overflow-auto whitespace-pre-wrap bg-green-500/10 p-2">{diff.newText}</div>
-            </div>
-          ))}
-        </div>
-      );
-    case "plan":
-      return (
-        <ol className="comp-agent-chat-item comp-agent-chat-item--plan list-decimal pl-6">
-          {item.entries.map((entry, i) => <li key={i} className={entry.status === "completed" ? "line-through opacity-70" : ""}>{entry.content}</li>)}
-        </ol>
-      );
-    case "notice":
-      return <div className={`comp-agent-chat-item comp-agent-chat-item--notice ${item.tone === "error" ? "text-destructive" : "opacity-70"}`} role={item.tone === "error" ? "alert" : "status"}>{item.text}</div>;
-  }
 }
