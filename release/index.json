@@ -1,6 +1,6 @@
 {
   "appletId": "@rightplace/agent-chat",
-  "current": "0.3.0",
+  "current": "0.4.0",
   "packageId": "rightplace.agent-chat",
   "schema": 1,
   "versions": {
@@ -120,6 +120,19 @@
       "sha256": "496e95d99379c3daa32366ea43b90223574645726645257a01787654cb1281dd",
       "signed": true,
       "size": 183915
+    },
+    "0.4.0": {
+      "commit": "4231142f4b59b5d3ce23144b3561ffa7b8fafc19",
+      "crateSet": "1.93.0-2",
+      "file": "0.4.0/rightplace.agent-chat-0.4.0.rpbundle.zip",
+      "kit": {
+        "digest": "64db46af171792708aca935242855c33963cb4113f2f0f030d37decb2895e10a",
+        "version": "0.1.0"
+      },
+      "minHostVersion": "1.0.0-rc.20",
+      "sha256": "9d25a3831aaed1b8198ce6c83762a15eb72a6163b6bfd4540ff763b6e9004a48",
+      "signed": true,
+      "size": 184743
     }
   }
 }
