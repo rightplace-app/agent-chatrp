@@ -11,6 +11,9 @@ importers:
       '@rightplace/applet-sdk':
         specifier: link:../../rightplace-project/apps/rightplace-applet-sdk
         version: link:../../rightplace-project/apps/rightplace-applet-sdk
+      '@rightplace/markdown-editor':
+        specifier: link:../../rightplace-project/packages/markdown-editor
+        version: link:../../rightplace-project/packages/markdown-editor
       '@rightplace/ui':
         specifier: link:../../rightplace-project/packages/ui
         version: link:../../rightplace-project/packages/ui

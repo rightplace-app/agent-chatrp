@@ -9,6 +9,7 @@
   },
   "dependencies": {
     "@rightplace/applet-sdk": "link:../../rightplace-project/apps/rightplace-applet-sdk",
+    "@rightplace/markdown-editor": "link:../../rightplace-project/packages/markdown-editor",
     "@rightplace/ui": "link:../../rightplace-project/packages/ui",
     "lucide-react": "0.563.0",
     "react": "19.2.4",

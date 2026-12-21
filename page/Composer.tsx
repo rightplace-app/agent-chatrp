@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ForwardRefExoticComponent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefAttributes } from "react";
 import { ArrowUp, Check, ChevronDown, File, Folder, Link2, Paperclip, Settings2, Square, X } from "lucide-react";
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
 } from "@rightplace/ui";
+import * as markdownEditor from "@rightplace/markdown-editor";
+import type { MarkdownInputProps, MarkdownInputRef } from "@rightplace/markdown-editor";
 import type { AgentInfo, AgentSession, SessionState } from "./acp/session.js";
 import { ProviderMark } from "./providerMarks.js";
 import { Spinner } from "./Spinner.js";
@@ -14,6 +16,12 @@ import { addChip, withContext, type ContextChip, type ContextDropTarget } from "
 import { commandList, commandPrompt, entryList, triggerAt, type CommandItem, type EntryItem, type EntryList, type OwnCommandId } from "./commands.js";
 
 interface Choice { value: string; name: string }
+
+type MarkdownInputComponent = ForwardRefExoticComponent<MarkdownInputProps & RefAttributes<MarkdownInputRef>>;
+/** The Markdown message box, when the installed Core UI serves it; otherwise the plain textarea below. */
+export const MarkdownInputBox: MarkdownInputComponent | null = Reflect.get(markdownEditor, "MARKDOWN_INPUT")
+  ? (Reflect.get(markdownEditor, "MarkdownInput") as MarkdownInputComponent | undefined) ?? null
+  : null;
 
 export interface ComposerProps {
   agents: AgentInfo[];
@@ -59,6 +67,8 @@ export interface ComposerProps {
 export function Composer({ agents, agentId, onPickProvider, state, session, text, onText, onTyping, onSend, attachRef, dropContext, listEntries, onNewChat, onRename, autoFocus, focusKey, folder = "", onPickFolder, listFolders, rootName = "Project folder" }: ComposerProps) {
   const [choosingFolder, setChoosingFolder] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const mdRef = useRef<MarkdownInputRef>(null);
+  const focusInput = () => { if (MarkdownInputBox) mdRef.current?.focus(); else inputRef.current?.focus(); };
   // Files and folders picked with "@"; one is sent while its token is still in the text.
   const picked = useRef(new Map<string, Mention>());
   const [caret, setCaret] = useState(0);
@@ -77,7 +87,7 @@ export function Composer({ agents, agentId, onPickProvider, state, session, text
     if (!dropContext || !el) return;
     const remove = dropContext(el, {
       onOver: (over) => setContextOver(over),
-      onDrop: (item) => { setContextOver(false); setContexts((prev) => addChip(prev, item)); inputRef.current?.focus(); },
+      onDrop: (item) => { setContextOver(false); setContexts((prev) => addChip(prev, item)); focusInput(); },
     });
     return () => { remove(); setContextOver(false); };
   }, [dropContext]);
@@ -110,7 +120,7 @@ export function Composer({ agents, agentId, onPickProvider, state, session, text
         return [...prev, ...added.slice(0, room)];
       });
       setAttachError(problems.length ? problems.join(" · ") : null);
-      inputRef.current?.focus();
+      focusInput();
     });
   }, [onTyping]);
   if (attachRef) attachRef.current = addFiles;
@@ -123,7 +133,7 @@ export function Composer({ agents, agentId, onPickProvider, state, session, text
   const blocked = refusals.find((r) => r !== null) ?? null;
   const canSend = (text.trim().length > 0 || attachments.length > 0 || contexts.length > 0) && !blocked && (phase === undefined || phase === "ready" || phase === "starting");
 
-  useEffect(() => { if (autoFocus) inputRef.current?.focus(); }, [autoFocus, agentId, focusKey]);
+  useEffect(() => { if (autoFocus) focusInput(); }, [autoFocus, agentId, focusKey]);
   useEffect(() => {
     const el = inputRef.current;
     if (!el) return;
@@ -176,6 +186,12 @@ export function Composer({ agents, agentId, onPickProvider, state, session, text
 
   /** Replaces text[from, caret) with `insert` and puts the caret after it. */
   const replaceAtCaret = useCallback((from: number, insert: string) => {
+    if (MarkdownInputBox && mdRef.current) {
+      // The box reports the new text and caret through onChange and onCaret.
+      mdRef.current.replaceRange(from, caret, insert);
+      if (text.slice(0, from) + insert + text.slice(caret)) onTyping?.();
+      return;
+    }
     const next = text.slice(0, from) + insert + text.slice(caret);
     const at = from + insert.length;
     onText(next);
@@ -222,14 +238,19 @@ export function Composer({ agents, agentId, onPickProvider, state, session, text
     else if (shown?.kind === "mention") { const row = entryRows[index]; if (row) pickEntry(row); }
   };
 
-  const onKeyDown = (e: ReactKeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.nativeEvent.isComposing) return;
+  /** The "@" and "/" menu keys, for both boxes. True when the key was taken. */
+  const menuKey = (e: { key: string; preventDefault(): void; stopPropagation(): void }): boolean => {
     if (shown && rowCount > 0) {
-      if (e.key === "ArrowDown") { e.preventDefault(); setActive((i) => (i + 1) % rowCount); return; }
-      if (e.key === "ArrowUp") { e.preventDefault(); setActive((i) => (i - 1 + rowCount) % rowCount); return; }
-      if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); choose(Math.min(active, rowCount - 1)); return; }
+      if (e.key === "ArrowDown") { e.preventDefault(); setActive((i) => (i + 1) % rowCount); return true; }
+      if (e.key === "ArrowUp") { e.preventDefault(); setActive((i) => (i - 1 + rowCount) % rowCount); return true; }
+      if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); choose(Math.min(active, rowCount - 1)); return true; }
     }
-    if (shown && e.key === "Escape") { e.preventDefault(); e.stopPropagation(); setDismissed(triggerKey); return; }
+    if (shown && e.key === "Escape") { e.preventDefault(); e.stopPropagation(); setDismissed(triggerKey); return true; }
+    return false;
+  };
+  const onKeyDown = (e: ReactKeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
+    if (menuKey(e)) return;
     if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); }
   };
 
@@ -329,6 +350,27 @@ export function Composer({ agents, agentId, onPickProvider, state, session, text
             ))}
           </div>
         )}
+        {MarkdownInputBox ? (
+          <MarkdownInputBox
+            ref={mdRef}
+            className="comp-agent-chat-composer__input comp-agent-chat-composer__input--markdown block w-full px-1 py-0.5"
+            value={text}
+            placeholder={agent ? `Ask ${agent.name} anything. @ files, / commands` : "Ask anything. @ files, / commands"}
+            maxHeight={240}
+            autoFocus={autoFocus}
+            ariaProps={{
+              role: "combobox",
+              "aria-expanded": String(!!shown && rowCount > 0),
+              "aria-controls": "comp-agent-chat-composer-menu",
+              "aria-activedescendant": shown && rowCount > 0 ? `comp-agent-chat-composer-row-${Math.min(active, rowCount - 1)}` : undefined,
+            }}
+            onChange={(value) => { onText(value); if (value) onTyping?.(); }}
+            onCaret={setCaret}
+            onKeyDownFirst={menuKey}
+            onSubmit={send}
+            onPasteFiles={addFiles}
+          />
+        ) : (
         <textarea
           ref={inputRef}
           className="comp-agent-chat-composer__input block max-h-60 min-h-12 w-full resize-none bg-transparent px-1 py-0.5 outline-none placeholder:text-foreground/70"
@@ -343,6 +385,7 @@ export function Composer({ agents, agentId, onPickProvider, state, session, text
           onKeyDown={onKeyDown}
           onPaste={(e) => { const files = Array.from(e.clipboardData.files); if (files.length) { e.preventDefault(); addFiles(files); } }}
         />
+        )}
         {hintShown && (
           <div className="comp-agent-chat-composer__hint px-1 opacity-70">/{hintShown.name} {hintShown.hint}</div>
         )}
@@ -399,10 +442,10 @@ export function Composer({ agents, agentId, onPickProvider, state, session, text
         <span className="comp-agent-chat-composer__status ml-auto flex items-center gap-1.5 whitespace-nowrap">{statusText(state)}</span>
       </div>
       {onPickFolder && listFolders && (
-        <FolderPicker open={choosingFolder} onClose={() => { setChoosingFolder(false); inputRef.current?.focus(); }}
+        <FolderPicker open={choosingFolder} onClose={() => { setChoosingFolder(false); focusInput(); }}
           value={folder} onPick={onPickFolder} listFolders={listFolders} rootName={rootName} />
       )}
-      <ModelPicker open={picking} onClose={() => { setPicking(false); inputRef.current?.focus(); }}
+      <ModelPicker open={picking} onClose={() => { setPicking(false); focusInput(); }}
         agents={agents} agentId={agentId} onPickProvider={onPickProvider} state={state} session={session} />
     </div>
   );
