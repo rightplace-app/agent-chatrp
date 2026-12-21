@@ -31,10 +31,14 @@ export interface Transcript {
   commands: { name: string; description: string; hint?: string | null }[];
   currentModeId: string | null;
   configOptions: unknown[] | null;
+  /** The provider's models through ACP's session model API (`models` of session/new), for providers that send no model config option. */
+  models: SessionModels | null;
   title: string | null;
 }
 
-export const emptyTranscript = (): Transcript => ({ items: [], usage: null, commands: [], currentModeId: null, configOptions: null, title: null });
+export interface SessionModels { availableModels: { modelId: string; name: string; description?: string | null }[]; currentModelId: string | null }
+
+export const emptyTranscript = (): Transcript => ({ items: [], usage: null, commands: [], currentModeId: null, configOptions: null, models: null, title: null });
 
 let counter = 0;
 const nextId = (prefix: string) => `${prefix}-${++counter}`;
@@ -188,6 +192,8 @@ export function applyUpdate(state: Transcript, update: Json): Transcript {
       return { ...state, currentModeId: (update.currentModeId as string) ?? state.currentModeId };
     case "config_option_update":
       return { ...state, configOptions: (update.configOptions as unknown[]) ?? state.configOptions };
+    case "current_model_update":
+      return state.models ? { ...state, models: { ...state.models, currentModelId: (update.currentModelId as string) ?? state.models.currentModelId } } : state;
     case "usage_update":
       return { ...state, usage: { used: Number(update.used ?? 0), size: Number(update.size ?? 0), cost: update.cost as Usage["cost"] } };
     case "session_info_update":

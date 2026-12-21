@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { Check, Search } from "lucide-react";
 import { Modal } from "@rightplace/ui";
-import type { AgentInfo, AgentSession, SessionState } from "./acp/session.js";
+import { ACP_MODEL_OPTION, type AgentInfo, type AgentSession, type SessionState } from "./acp/session.js";
 import { ProviderMark } from "./providerMarks.js";
 import { Spinner } from "./Spinner.js";
 
@@ -9,7 +9,16 @@ import { Spinner } from "./Spinner.js";
 export interface ConfigSelect { id: string; name: string; category?: string | null; currentValue?: string; options?: { value: string; name: string }[] }
 
 export function selectOptions(state: SessionState | undefined): ConfigSelect[] {
-  return ((state?.transcript.configOptions ?? []) as ConfigSelect[]).filter((o) => Array.isArray(o.options) && o.options.length > 0);
+  const selects = ((state?.transcript.configOptions ?? []) as ConfigSelect[]).filter((o) => Array.isArray(o.options) && o.options.length > 0);
+  // A provider that lists its models through ACP's session model API (Gemini CLI) instead of a
+  // model config option: show them the same way. A model config option wins when both come.
+  const models = state?.transcript.models;
+  if (!models || selects.some((o) => o.category === "model")) return selects;
+  const modelSelect: ConfigSelect = {
+    id: ACP_MODEL_OPTION, name: "Model", category: "model", currentValue: models.currentModelId ?? undefined,
+    options: models.availableModels.map((m) => ({ value: m.modelId, name: m.name })),
+  };
+  return [modelSelect, ...selects];
 }
 
 /** "OpenCode API / DeepSeek V4.1" → group "OpenCode API", name "DeepSeek V4.1". */

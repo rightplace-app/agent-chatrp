@@ -5,10 +5,12 @@
  */
 import { AcpRpc, AcpRpcError } from "./rpc.js";
 import { LineSplitter } from "./lines.js";
-import { addNotice, addUserText, applyUpdate, emptyTranscript, type Attachment, type Transcript } from "./transcript.js";
+import { addNotice, addUserText, applyUpdate, emptyTranscript, type Attachment, type SessionModels, type Transcript } from "./transcript.js";
 import type { ContentBlock } from "./prompt.js";
 
 export const PROTOCOL_VERSION = 1;
+/** The config option id the picker uses for a provider's ACP session models (session/set_model). */
+export const ACP_MODEL_OPTION = "acp-session-model";
 const OUTPUT_EVENT = "@rightplace/agent-chat.output";
 const STATUS_EVENT = "@rightplace/agent-chat.status";
 
@@ -128,7 +130,7 @@ export class AgentSession {
   }
 
   private async openSession(cwd: string, previousSessionId: string | null): Promise<void> {
-    type Opened = { sessionId?: string; modes?: { currentModeId?: string; availableModes?: SessionMode[] } | null; configOptions?: unknown[] | null };
+    type Opened = { sessionId?: string; modes?: { currentModeId?: string; availableModes?: SessionMode[] } | null; configOptions?: unknown[] | null; models?: SessionModels | null };
     let opened: Opened;
     let sessionId: string;
     if (previousSessionId && this.agentCapabilities.loadSession) {
@@ -142,7 +144,7 @@ export class AgentSession {
     if (!sessionId) throw new Error("the agent returned no session");
     const modes = opened?.modes?.availableModes ?? [];
     this.set({ sessionId, modes, phase: "ready" });
-    this.update((t) => ({ ...t, currentModeId: opened?.modes?.currentModeId ?? t.currentModeId, configOptions: opened?.configOptions ?? t.configOptions }));
+    this.update((t) => ({ ...t, currentModeId: opened?.modes?.currentModeId ?? t.currentModeId, configOptions: opened?.configOptions ?? t.configOptions, models: readModels(opened?.models) ?? t.models }));
     this.onSessionId(sessionId);
     // D10: start in the asking mode Core names for this agent, when offered.
     const wanted = this.agent.initialModeId;
@@ -220,6 +222,11 @@ export class AgentSession {
   async setOption(configId: string, value: string | boolean): Promise<void> {
     const sessionId = this.state.sessionId;
     if (!sessionId) return;
+    if (configId === ACP_MODEL_OPTION && typeof value === "string") {
+      await this.rpc.request("session/set_model", { sessionId, modelId: value });
+      this.update((t) => (t.models ? { ...t, models: { ...t.models, currentModelId: value } } : t));
+      return;
+    }
     const result = await this.rpc.request<{ configOptions?: unknown[] }>("session/set_config_option", { sessionId, configId, value });
     if (result?.configOptions) this.update((t) => ({ ...t, configOptions: result.configOptions ?? t.configOptions }));
   }
@@ -315,4 +322,14 @@ export class AgentSession {
     this.update((t) => addNotice(t, message, "error"));
     this.set({ phase: "failed", error: message });
   }
+}
+
+/** The `models` a provider sends with session/new or session/load, when it is well formed. */
+function readModels(value: unknown): SessionModels | null {
+  const models = value as { availableModels?: unknown; currentModelId?: unknown } | null | undefined;
+  if (!models || !Array.isArray(models.availableModels)) return null;
+  const availableModels = models.availableModels
+    .filter((m): m is { modelId: string; name?: unknown; description?: unknown } => typeof (m as { modelId?: unknown })?.modelId === "string")
+    .map((m) => ({ modelId: m.modelId, name: typeof m.name === "string" && m.name ? m.name : m.modelId, description: typeof m.description === "string" ? m.description : null }));
+  return availableModels.length ? { availableModels, currentModelId: typeof models.currentModelId === "string" ? models.currentModelId : null } : null;
 }
