@@ -74,6 +74,7 @@ export function ModelPicker({ open, onClose, agents, agentId, onPickProvider, st
   if (!state) empty = agent ? `Starting ${agent.name}. Its models show in a moment.` : "Choose a provider.";
   else if (phase === "starting") empty = `Starting ${agent?.name ?? "the provider"}. Its models show in a moment.`;
   else if (phase === "failed") empty = `${agent?.name ?? "The provider"} could not start.${state?.error ? ` ${state.error}` : ""}`;
+  else if (!modelOption && agent?.kind === "localModel") empty = `${agent.name} runs on this device. Other local models are listed under Local models.`;
   else if (!modelOption) empty = `${agent?.name ?? "This provider"} offers no model choice.`;
   else if (models.length === 0) empty = "No model matches.";
 
@@ -84,11 +85,15 @@ export function ModelPicker({ open, onClose, agents, agentId, onPickProvider, st
       className="comp-agent-chat-picker flex overflow-hidden">
       <nav className="comp-agent-chat-picker__providers w-52 shrink-0 overflow-y-auto border-r border-border p-2" aria-label="Providers">
           <div className="px-2 pt-1 pb-1.5 opacity-70">Providers</div>
-          {agents.map((a) => {
+          {agents.map((a, index) => {
             const current = a.id === agent?.id;
             const locked = !onPickProvider && !current;
+            // Agents first, then the local models under their own heading.
+            const heading = a.kind === "localModel" && agents[index - 1]?.kind !== "localModel";
             return (
-              <button key={a.id} type="button" disabled={locked}
+              <div key={a.id}>
+              {heading && <div className="comp-agent-chat-picker__heading px-2 pt-3 pb-1.5 opacity-70">Local models</div>}
+              <button type="button" disabled={locked}
                 className={`comp-agent-chat-picker__provider flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left ${current ? "bg-foreground/10" : "hover:bg-foreground/5"} ${locked ? "cursor-default opacity-70" : ""}`}
                 onClick={() => { if (!current) onPickProvider?.(a.id); }}
                 data-rp-id={a.id} data-rp-type="agent-chat.provider" data-rp-label={a.name}>
@@ -98,6 +103,7 @@ export function ModelPicker({ open, onClose, agents, agentId, onPickProvider, st
                   {a.version && <span className="truncate opacity-70">{a.version}</span>}
                 </span>
               </button>
+              </div>
             );
           })}
           {!onPickProvider && (
@@ -158,7 +164,7 @@ export function ModelPicker({ open, onClose, agents, agentId, onPickProvider, st
       </div>
       <div className="comp-agent-chat-picker__foot flex shrink-0 items-center gap-3 border-t border-border px-4 opacity-70" style={{ height: 36 }}>
         <span>↑↓ to move · Enter to choose · Esc to close</span>
-        <span className="ml-auto">Providers are set up in Settings › AI tools</span>
+        <span className="ml-auto">Providers are set up in Settings › Providers</span>
       </div>
       </div>
     </Modal>

@@ -22,8 +22,8 @@
   "icon": "MessagesSquare",
   "color": "#7c3aed",
   "category": "Core",
-  "description": "Chat with the coding agents you turned on in Settings > AI tools (Gemini CLI, Claude Code, OpenCode, Hermes) over the Agent Client Protocol.",
-  "agent_instruction": "Agent Chat hosts coding agents for the person. Use @rightplace/agent-chat.listChats to see the chats of a Resource. Agents are set up only in Settings > AI tools.",
+  "description": "Chat with the coding agents and local models you turned on in Settings > Providers, over the Agent Client Protocol.",
+  "agent_instruction": "Agent Chat hosts coding agents for the person. Use @rightplace/agent-chat.listChats to see the chats of a Resource. Providers are set up only in Settings > Providers.",
   "resourceTypes": [
     "rightplace.agent-chat.chats"
   ],
@@ -96,7 +96,7 @@
       "category": "agents",
       "permission": "agentChat:read",
       "defaultEnabled": true,
-      "description": "The coding agents the person turned on for chat in Settings > AI tools and that were found on this computer (id, name, icon, version). Agents are set up only in AI tools.",
+      "description": "The providers the person turned on for chat in Settings > Providers and that this computer has (id, name, icon, version, kind: agent or localModel). Providers are set up only in Settings > Providers.",
       "handler": "backend",
       "paramsSchema": {
         "type": "object",
@@ -685,7 +685,7 @@
       "category": "agents",
       "permission": "agentChat:write",
       "defaultEnabled": true,
-      "description": "Start an agent the person turned on in AI tools for a chat. Output arrives as @rightplace/agent-chat.output events (stdout and stderr chunks).",
+      "description": "Start a provider the person turned on in Settings > Providers for a chat. Output arrives as @rightplace/agent-chat.output events (stdout and stderr chunks).",
       "handler": "backend",
       "paramsSchema": {
         "type": "object",

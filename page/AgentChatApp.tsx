@@ -37,7 +37,7 @@ function newId(): string {
 interface Draft { key: string; agentId: string; started: boolean; cwd: string }
 
 /**
- * Agent Chat: the providers come from Core (Settings > AI tools). A new chat
+ * Agent Chat: the providers come from Core (Settings > Providers). A new chat
  * opens with the composer in the middle of the empty page; the provider is
  * picked in the composer, and is started while the first message is typed.
  * The chat is saved when that message is sent.
@@ -154,7 +154,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
     if (sessions.current.has(chat.id)) return;
     const agent = agentOf(chat.agentId);
     if (!agent) {
-      setError("This chat's provider is not turned on in Settings > AI tools.");
+      setError("This chat's provider is not turned on in Settings > Providers.");
       return;
     }
     setError(null);
@@ -595,7 +595,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
           />
         ) : selected && chat ? (
           <div className="comp-agent-chat-app__unavailable m-auto max-w-md p-6 text-center opacity-70">
-            This chat's provider, {agentName(chat.agentId)}, is not turned on. Turn it on in Settings &gt; AI tools.
+            This chat's provider, {agentName(chat.agentId)}, is not turned on. Turn it on in Settings &gt; Providers.
           </div>
         ) : !listReady || !restored ? (
           <div className="comp-agent-chat-app__loading m-auto flex items-center gap-2 opacity-70" role="status">
@@ -604,7 +604,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
           </div>
         ) : agents && agents.length === 0 ? (
           <div className="comp-agent-chat-app__empty m-auto max-w-md p-6 text-center opacity-70">
-            No provider is turned on. Turn one on in Settings &gt; AI tools under Chat in RightPlace.
+            No provider is turned on. Turn one on in Settings &gt; Providers.
           </div>
         ) : (
           <div className="comp-agent-chat-new flex min-h-0 flex-1 flex-col justify-center px-4 pb-[12vh]" {...fileDrop(draftAttachRef)}>

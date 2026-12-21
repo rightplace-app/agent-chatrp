@@ -12,7 +12,8 @@ export const PROTOCOL_VERSION = 1;
 const OUTPUT_EVENT = "@rightplace/agent-chat.output";
 const STATUS_EVENT = "@rightplace/agent-chat.status";
 
-export interface AgentInfo { id: string; name: string; icon: string; version?: string | null; initialModeId?: string | null }
+/** `kind`: `agent` (a program that speaks ACP) or `localModel` (a model on this device, Settings > Providers > Local models). */
+export interface AgentInfo { id: string; name: string; icon: string; version?: string | null; initialModeId?: string | null; kind?: "agent" | "localModel" }
 export interface PermissionOption { optionId: string; name: string; kind: string }
 export interface PermissionAsk { id: number; title: string; toolKind: string; options: PermissionOption[] }
 export interface SessionMode { id: string; name: string; description?: string | null }

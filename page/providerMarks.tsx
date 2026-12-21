@@ -1,9 +1,9 @@
-import { Bot } from "lucide-react";
+import { Bot, Cpu } from "lucide-react";
 
 /**
  * Provider marks, keyed by the agent's `icon` from Core (agents.list). Copied
  * from LobeHub Icons (`@lobehub/icons-static-svg` 1.107.0, MIT), as Core's
- * Settings > AI tools draws them (rightplace-project
+ * Settings > Providers draws them (rightplace-project
  * apps/rightplace-core/src/icons/ai-tools/README.md). The marks belong to
  * their owners and only name the provider a chat uses. Single-colour marks
  * use `currentColor`; an unknown icon draws the Bot icon.
@@ -18,6 +18,7 @@ const MARKS: Record<string, string> = {
 export function ProviderMark({ icon, size = 16, className = "" }: { icon: string | null | undefined; size?: number; className?: string }) {
   const svg = icon ? MARKS[icon] : undefined;
   const classes = `comp-agent-chat-mark inline-flex shrink-0 ${className}`;
+  if (icon === "local-model") return <Cpu size={size} className={classes} aria-hidden="true" />;
   if (!svg) return <Bot size={size} className={classes} aria-hidden="true" />;
   return <span className={classes} style={{ width: size, height: size }} aria-hidden="true" dangerouslySetInnerHTML={{ __html: svg }} />;
 }
