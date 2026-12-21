@@ -133,7 +133,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
       {
         type: "section", id: "agents", label: "Agents", count: agents?.length ?? 0,
         emptyText: "Turn on an agent in Settings > AI tools.",
-        content: { type: "list", id: "agents-list", items: (agents ?? []).map((a) => ({ id: a.id, label: a.name, description: a.version ?? undefined, icon: "Bot" })) },
+        content: { type: "list", id: "agents-list", items: (agents ?? []).map((a) => ({ id: a.id, label: a.name, description: a.version ?? undefined, icon: "Bot", agentIcon: a.icon })) },
       },
       {
         type: "section", id: "chats", label: "Chats", count: chats.length,
@@ -141,7 +141,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
         emptyText: "No chats yet.",
         content: {
           type: "list", id: "chats-list", selected: selected ? [selected] : [],
-          items: chats.map((c) => ({ id: c.id, label: c.title || states[c.id]?.transcript.title || "New chat", description: agentName(c.agentId), icon: "MessageSquare" })),
+          items: chats.map((c) => ({ id: c.id, label: c.title || states[c.id]?.transcript.title || "New chat", description: agentName(c.agentId), icon: "MessageSquare", agentIcon: agents?.find((a) => a.id === c.agentId)?.icon })),
         },
       },
     ],
