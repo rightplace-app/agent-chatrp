@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowUp, Check, ChevronDown, Folder, Settings2, Square } from "lucide-react";
 import {
-  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger,
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
 } from "@rightplace/ui";
 import type { AgentInfo, AgentSession, SessionState } from "./acp/session.js";
 import { ProviderMark } from "./providerMarks.js";
@@ -168,7 +168,6 @@ function ChipMenu({ className, label, trigger, choices, current, onPick }: {
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent side="top" align="start" className={`${className}-menu min-w-44`}>
-        <DropdownMenuLabel className="opacity-70">{label}</DropdownMenuLabel>
         {choices.map((c) => (
           <DropdownMenuItem key={c.value} onSelect={() => onPick(c.value)}>
             <span>{c.name}</span>{c.value === current && <Check className="ml-auto" />}
