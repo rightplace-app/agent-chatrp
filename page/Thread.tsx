@@ -16,13 +16,14 @@
 import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Button, MarkdownViewer } from "@rightplace/ui";
 import {
-  AppWindow, ArrowDown, ArrowRightLeft, Brain, ChevronRight, FilePen, FileText, Globe, Image as ImageIcon, ListChecks, Paperclip, Search,
+  AppWindow, ArrowDown, ArrowRightLeft, Brain, ChevronRight, FilePen, FileText, Globe, Image as ImageIcon, Link2, ListChecks, Paperclip, Search,
   SquareTerminal, Trash2, Wrench, type LucideIcon,
 } from "lucide-react";
 import type { AgentInfo } from "./acp/session.js";
 import type { ChatItem, ImageRef } from "./acp/transcript.js";
 import { groupSections, groupSteps, htmlBlocks, initialHidden, isStep, sameItems, stepSummary, type Block, type Section } from "./acp/sections.js";
 import { Spinner } from "./Spinner.js";
+import { splitContext } from "./acp/contextLines.js";
 import { ImageResolverContext, isRemoteImageAddress, resolveOnce, settledImage, type ResolveImage } from "./remoteImages.js";
 
 /** A chat opens with its last sections, until they hold this many items. */
@@ -210,7 +211,8 @@ export function Thread({ items, agent, live, followKey, footer, openLink, resolv
         <nav className="comp-agent-chat-thread__rail absolute top-1/2 left-2 flex max-h-[80%] -translate-y-1/2 flex-col items-start gap-1 overflow-hidden py-1" aria-label="Prompts">
           {prompts.map(({ section, index }) => {
             const active = section.id === (activeId ?? sections[lastIndex]?.id);
-            const label = section.prompt!.text.trim().split("\n")[0].slice(0, 120);
+            const prompt = splitContext(section.prompt!.text);
+            const label = (prompt.rest.trim() || prompt.contexts.map((c) => c.title).join(", ")).split("\n")[0].slice(0, 120);
             return (
               <button key={section.id} type="button" title={label} aria-label={label} aria-current={active ? "true" : undefined}
                 className="comp-agent-chat-thread__tick flex h-2 w-5 shrink-0 items-center justify-start"
@@ -306,9 +308,21 @@ const RunView = memo(function RunView({ items, live, openLink }: { items: ChatIt
 function PromptBubble({ item }: { item: Extract<ChatItem, { kind: "user" }> }) {
   const images = item.attachments?.filter((a) => a.kind === "image" && a.dataUrl) ?? [];
   const files = item.attachments?.filter((a) => !(a.kind === "image" && a.dataUrl)) ?? [];
+  const { contexts, rest } = useMemo(() => splitContext(item.text), [item.text]);
   return (
     <div className="comp-agent-chat-item comp-agent-chat-item--user flex flex-col items-end gap-1.5"
-      data-rp-id={item.id} data-rp-type="agent-chat.message" data-rp-label={item.text.slice(0, 80)}>
+      data-rp-id={item.id} data-rp-type="agent-chat.message" data-rp-label={(rest || item.text).slice(0, 80)}>
+      {contexts.length > 0 && (
+        <div className="comp-agent-chat-thread__contexts flex max-w-[80%] flex-wrap justify-end gap-1.5">
+          {contexts.map((c) => (
+            <span key={c.rpid} className="comp-agent-chat-thread__context-chip flex h-10 max-w-64 items-center gap-1.5 rounded-lg border border-border px-2"
+              data-rp-id={c.rpid} data-rp-type="agent-chat.context" data-rp-label={c.title} title={c.line}>
+              <Link2 size={14} className="comp-agent-chat-thread__context-kind shrink-0 opacity-70" aria-hidden />
+              <span className="comp-agent-chat-thread__context-title truncate">{c.title}</span>
+            </span>
+          ))}
+        </div>
+      )}
       {images.length > 0 && (
         <div className="comp-agent-chat-item__attachments flex max-w-[80%] flex-wrap justify-end gap-1.5">
           {images.map((a) => (
@@ -325,7 +339,7 @@ function PromptBubble({ item }: { item: Extract<ChatItem, { kind: "user" }> }) {
           ))}
         </div>
       )}
-      {item.text && <div className="max-w-[80%] whitespace-pre-wrap break-words rounded-2xl bg-foreground/5 px-3.5 py-2">{item.text}</div>}
+      {rest && <div className="comp-agent-chat-item__text max-w-[80%] whitespace-pre-wrap break-words rounded-2xl bg-foreground/5 px-3.5 py-2">{rest}</div>}
     </div>
   );
 }

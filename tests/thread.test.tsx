@@ -145,3 +145,27 @@ describe("remote images", () => {
     expect(resolveImage).toHaveBeenCalledTimes(2);
   });
 });
+
+describe("sent context lines", () => {
+  const line = (title: string, id: string) => `\u201C${title}\u201D (rpid:${id}, read it with \`rprp context rpid:${id}\`)`;
+
+  it("splits leading rpid lines from the text", async () => {
+    const { splitContext } = await import("../page/acp/contextLines");
+    const text = `${line("Roadmap", "ab12CD34")}\n${line("Notes", "zz99yy88")}\n\nWhat changed?`;
+    const r = splitContext(text);
+    expect(r.contexts.map((c) => [c.rpid, c.title])).toEqual([["rpid:ab12CD34", "Roadmap"], ["rpid:zz99yy88", "Notes"]]);
+    expect(r.rest).toBe("What changed?");
+    expect(splitContext("plain\n" + line("X", "ab12CD34")).contexts).toEqual([]);
+  });
+
+  it("draws the lines as chips above the message text", () => {
+    const t = addUserText(emptyTranscript(), `${line("Roadmap", "ab12CD34")}\n\nWhat changed?`);
+    const { container } = render(<Thread items={t.items} agent={agent} live={false} followKey="" openLink={() => {}} />);
+    const chip = container.querySelector(".comp-agent-chat-thread__context-chip")!;
+    expect(chip.getAttribute("data-rp-id")).toBe("rpid:ab12CD34");
+    expect(chip.getAttribute("data-rp-type")).toBe("agent-chat.context");
+    expect(chip.textContent).toBe("Roadmap");
+    expect(container.querySelector(".comp-agent-chat-item__text")!.textContent).toBe("What changed?");
+    expect(container.textContent).not.toContain("rprp context");
+  });
+});
