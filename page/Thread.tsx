@@ -16,11 +16,12 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Button, MarkdownViewer } from "@rightplace/ui";
 import {
-  ArrowDown, ArrowRightLeft, Brain, ChevronRight, FilePen, FileText, Globe, Search, SquareTerminal, Trash2, Wrench, type LucideIcon,
+  AppWindow, ArrowDown, ArrowRightLeft, Brain, ChevronRight, FilePen, FileText, Globe, Image as ImageIcon, ListChecks, Paperclip, Search,
+  SquareTerminal, Trash2, Wrench, type LucideIcon,
 } from "lucide-react";
 import type { AgentInfo } from "./acp/session.js";
-import type { ChatItem } from "./acp/transcript.js";
-import { groupSections, initialHidden, sameItems, type Section } from "./acp/sections.js";
+import type { ChatItem, ImageRef } from "./acp/transcript.js";
+import { groupSections, groupSteps, htmlBlocks, initialHidden, isStep, sameItems, stepSummary, type Block, type Section } from "./acp/sections.js";
 import { Spinner } from "./Spinner.js";
 
 /** A chat opens with its last sections, until they hold this many items. */
@@ -232,7 +233,7 @@ const SectionView = memo(function SectionView({ section, first, agent, live, ope
 }) {
   // A section with many steps shows its last ones; the earlier ones open with a click.
   const [start, setStart] = useState(() => Math.max(0, section.items.length - SECTION_STEPS));
-  const steps = section.items.slice(start);
+  const blocks = useMemo(() => groupSteps(section.items.slice(start)), [section.items, start]);
   return (
     <section className={`comp-agent-chat-section ${first ? "" : "mt-6"}`} data-section-id={section.id}>
       {section.prompt && <PromptBubble item={section.prompt} />}
@@ -242,13 +243,18 @@ const SectionView = memo(function SectionView({ section, first, agent, live, ope
           <ChevronRight size={14} />Show {Math.min(start, SECTION_STEPS)} earlier steps
         </button>
       )}
-      {steps.map((item, i) => {
-        const prev = i === 0 ? (section.prompt ?? null) : steps[i - 1];
-        const gap = prev && compact(prev) && compact(item) ? "mt-1" : "mt-4";
-        const isLast = i === steps.length - 1;
-        return (
-          <div key={item.id} className={`comp-agent-chat-section__step ${i === 0 && !section.prompt && start === 0 ? "" : gap}`}>
-            <StepView item={item} agent={agent} live={live && isLast} openLink={openLink} />
+      {blocks.map((block, i) => {
+        const isLast = i === blocks.length - 1;
+        const prev = i === 0 ? null : blocks[i - 1];
+        const tight = prev && isStepBlock(prev) && isStepBlock(block);
+        const gap = i === 0 && !section.prompt && start === 0 ? "" : tight ? "mt-1" : "mt-4";
+        return block.type === "run" ? (
+          <div key={block.id} className={`comp-agent-chat-section__step ${gap}`}>
+            <RunView items={block.items} live={live && isLast} openLink={openLink} />
+          </div>
+        ) : (
+          <div key={block.item.id} className={`comp-agent-chat-section__step ${gap}`}>
+            <StepView item={block.item} agent={agent} live={live && isLast} openLink={openLink} />
           </div>
         );
       })}
@@ -257,20 +263,161 @@ const SectionView = memo(function SectionView({ section, first, agent, live, ope
 }, (a, b) => a.section.prompt === b.section.prompt && sameItems(a.section.items, b.section.items)
   && a.first === b.first && a.live === b.live && a.agent === b.agent && a.openLink === b.openLink);
 
-function compact(item: ChatItem): boolean {
-  return item.kind === "tool" || item.kind === "thought";
+function isStepBlock(block: Block): boolean {
+  return block.type === "run" || isStep(block.item);
 }
 
-function PromptBubble({ item }: { item: Extract<ChatItem, { kind: "user" }> }) {
+/**
+ * A run of thinking and tool rows, folded into one row ("Worked · 12 steps").
+ * Opening it lists every step as its own row, which opens as before. Images
+ * and HTML files the steps produced stay visible below the row.
+ */
+const RunView = memo(function RunView({ items, live, openLink }: { items: ChatItem[]; live: boolean; openLink: OpenLink }) {
+  const [open, setOpen] = useState(false);
+  const running = live || items.some((item) => item.kind === "tool" && (item.status === "pending" || item.status === "in_progress"));
+  const failed = items.filter((item) => item.kind === "tool" && item.status === "failed").length;
+  const tools = items.filter((item): item is Extract<ChatItem, { kind: "tool" }> => item.kind === "tool");
   return (
-    <div className="comp-agent-chat-item comp-agent-chat-item--user flex justify-end"
+    <div className="comp-agent-chat-item comp-agent-chat-item--run" data-rp-id={items[0].id} data-rp-type="agent-chat.steps" data-rp-label={`${items.length} steps`}>
+      <Toggle open={open} onClick={() => setOpen((o) => !o)}>
+        <ListChecks size={14} className="shrink-0" />
+        <span className="comp-agent-chat-item__label shrink-0">{running ? "Working" : "Worked"} · {items.length} steps</span>
+        <span className="comp-agent-chat-item__kinds min-w-0 truncate">{stepSummary(items)}</span>
+        {running && <Spinner size={12} />}
+        {failed > 0 && <span className="comp-agent-chat-item__failed shrink-0 text-destructive">{failed} failed</span>}
+      </Toggle>
+      {open && (
+        <div className="comp-agent-chat-item__steps mt-1 space-y-1 border-l-2 border-border pl-3">
+          {items.map((item, i) => (
+            <StepView key={item.id} item={item} live={live && i === items.length - 1} openLink={openLink} bare />
+          ))}
+        </div>
+      )}
+      <ToolOutputs tools={tools} openLink={openLink} />
+    </div>
+  );
+});
+
+function PromptBubble({ item }: { item: Extract<ChatItem, { kind: "user" }> }) {
+  const images = item.attachments?.filter((a) => a.kind === "image" && a.dataUrl) ?? [];
+  const files = item.attachments?.filter((a) => !(a.kind === "image" && a.dataUrl)) ?? [];
+  return (
+    <div className="comp-agent-chat-item comp-agent-chat-item--user flex flex-col items-end gap-1.5"
       data-rp-id={item.id} data-rp-type="agent-chat.message" data-rp-label={item.text.slice(0, 80)}>
-      <div className="max-w-[80%] whitespace-pre-wrap break-words rounded-2xl bg-foreground/5 px-3.5 py-2">{item.text}</div>
+      {images.length > 0 && (
+        <div className="comp-agent-chat-item__attachments flex max-w-[80%] flex-wrap justify-end gap-1.5">
+          {images.map((a) => (
+            <ImageView key={a.id} src={a.dataUrl!} alt={a.name} className="comp-agent-chat-item__thumb h-24 w-auto max-w-60 rounded-lg border border-border object-cover" />
+          ))}
+        </div>
+      )}
+      {files.length > 0 && (
+        <div className="comp-agent-chat-item__files flex max-w-[80%] flex-wrap justify-end gap-1.5">
+          {files.map((a) => (
+            <span key={a.id} className="comp-agent-chat-item__file flex max-w-60 items-center gap-1 rounded-md border border-border px-2 py-0.5" title={a.name}>
+              <Paperclip size={12} className="shrink-0" /><span className="truncate">{a.name}</span>
+            </span>
+          ))}
+        </div>
+      )}
+      {item.text && <div className="max-w-[80%] whitespace-pre-wrap break-words rounded-2xl bg-foreground/5 px-3.5 py-2">{item.text}</div>}
     </div>
   );
 }
 
-const StepView = memo(function StepView({ item, live, openLink }: { item: ChatItem; agent: AgentInfo; live: boolean; openLink: OpenLink }) {
+/** An image of the chat; a click shows it at full width, another click shrinks it back. */
+function ImageView({ src, alt, className }: { src: string; alt: string; className: string }) {
+  const [big, setBig] = useState(false);
+  return (
+    <button type="button" className="comp-agent-chat-image block" aria-label={big ? `Shrink ${alt}` : `Enlarge ${alt}`} onClick={() => setBig((b) => !b)}>
+      <img src={src} alt={alt} loading="lazy" decoding="async"
+        className={big ? "comp-agent-chat-image__img block h-auto max-h-[70vh] w-auto max-w-full rounded-lg border border-border" : className} />
+    </button>
+  );
+}
+
+/** A data: or own-file address for an image block; null for an address the page may not load. */
+function imageSrc(image: ImageRef): string | null {
+  if (!/^image\//i.test(image.mimeType)) return null;
+  if (image.data) return `data:${image.mimeType};base64,${image.data}`;
+  if (image.uri && /^data:image\//i.test(image.uri)) return image.uri;
+  return null;
+}
+
+function ImageGallery({ images, openLink }: { images: ImageRef[]; openLink: OpenLink }) {
+  return (
+    <div className="comp-agent-chat-gallery flex flex-wrap gap-2">
+      {images.map((image, i) => {
+        const src = imageSrc(image);
+        if (src) return <ImageView key={i} src={src} alt={`Image ${i + 1}`} className="comp-agent-chat-gallery__img block h-auto max-h-80 w-auto max-w-full rounded-lg border border-border" />;
+        if (image.uri && /^https?:\/\//i.test(image.uri)) {
+          return (
+            <button key={i} type="button" className="comp-agent-chat-gallery__link flex items-center gap-1 underline underline-offset-2" onClick={() => openLink(image.uri!)}>
+              <ImageIcon size={14} />{image.uri}
+            </button>
+          );
+        }
+        return null;
+      })}
+    </div>
+  );
+}
+
+/** What tool calls produced that stays in view while their rows are folded: images, and HTML files to preview. */
+function ToolOutputs({ tools, openLink }: { tools: Extract<ChatItem, { kind: "tool" }>[]; openLink: OpenLink }) {
+  const images = tools.flatMap((tool) => tool.images ?? []);
+  const pages = new Map<string, string>();
+  for (const tool of tools) for (const diff of tool.diffs) if (/\.html?$/i.test(diff.path) && diff.newText.trim()) pages.set(diff.path, diff.newText);
+  if (!images.length && !pages.size) return null;
+  return (
+    <div className="comp-agent-chat-item__outputs mt-2 space-y-2">
+      {images.length > 0 && <ImageGallery images={images} openLink={openLink} />}
+      {[...pages].map(([path, html]) => <HtmlPreview key={path} label={path.split(/[\\/]/).pop() || path} html={html} />)}
+    </div>
+  );
+}
+
+/**
+ * A preview of HTML the agent produced, in Core's isolated preview page
+ * (public/_rp-html-preview.html): a frame sandboxed without same-origin, so
+ * its scripts cannot reach this page, with no network, frames or forms. It
+ * is the one frame an Applet page may open (rpFramePolicy frame-src).
+ */
+export function HtmlPreview({ label, html }: { label: string; html: string }) {
+  const [open, setOpen] = useState(false);
+  const frame = useRef<HTMLIFrameElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const onMessage = (event: MessageEvent) => {
+      const target = frame.current?.contentWindow;
+      if (!target || event.source !== target) return;
+      if ((event.data as { type?: string } | null)?.type === "rp-html-preview:ready") {
+        target.postMessage({ type: "rp-html-preview:render", html }, "*");
+      }
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [open, html]);
+  return (
+    <div className="comp-agent-chat-preview">
+      <Toggle open={open} onClick={() => setOpen((o) => !o)}>
+        <AppWindow size={14} className="shrink-0" />
+        <span className="comp-agent-chat-preview__label min-w-0 truncate">Preview {label}</span>
+      </Toggle>
+      {open && (
+        <iframe ref={frame} title={`Preview of ${label}`} sandbox="allow-scripts"
+          src={new URL("/_rp-html-preview.html", window.location.href).href}
+          className="comp-agent-chat-preview__frame mt-1 block h-[28rem] w-full resize-y rounded-lg border border-border bg-white" />
+      )}
+    </div>
+  );
+}
+
+const StepView = memo(function StepView({ item, live, openLink, bare = false }: {
+  item: ChatItem; agent?: AgentInfo; live: boolean; openLink: OpenLink;
+  /** Inside an opened run: the run shows the step's images and HTML files already. */
+  bare?: boolean;
+}) {
   switch (item.kind) {
     case "user":
       return <PromptBubble item={item} />;
@@ -279,12 +426,20 @@ const StepView = memo(function StepView({ item, live, openLink }: { item: ChatIt
         <div className="comp-agent-chat-item comp-agent-chat-item--agent min-w-0 break-words"
           data-rp-id={item.id} data-rp-type="agent-chat.message" data-rp-label={item.text.slice(0, 80)}>
           <Markdown text={item.text} openLink={openLink} />
+          <AgentHtml text={item.text} />
         </div>
       );
+    case "image":
+      return <div className="comp-agent-chat-item comp-agent-chat-item--image"><ImageGallery images={item.images} openLink={openLink} /></div>;
     case "thought":
       return <ThoughtRow item={item} live={live} openLink={openLink} />;
     case "tool":
-      return <ToolRow item={item} />;
+      return (
+        <>
+          <ToolRow item={item} />
+          {!bare && <ToolOutputs tools={[item]} openLink={openLink} />}
+        </>
+      );
     case "plan":
       return (
         <ol className="comp-agent-chat-item comp-agent-chat-item--plan list-decimal pl-6">
@@ -295,6 +450,17 @@ const StepView = memo(function StepView({ item, live, openLink }: { item: ChatIt
       return <div className={`comp-agent-chat-item comp-agent-chat-item--notice ${item.tone === "error" ? "text-destructive" : "opacity-70"}`} role={item.tone === "error" ? "alert" : "status"}>{item.text}</div>;
   }
 });
+
+/** One preview per complete html code block of a reply. */
+function AgentHtml({ text }: { text: string }) {
+  const blocks = useMemo(() => (text.includes("```") ? htmlBlocks(text) : []), [text]);
+  if (!blocks.length) return null;
+  return (
+    <div className="comp-agent-chat-item__previews mt-2 space-y-1">
+      {blocks.map((html, i) => <HtmlPreview key={i} label={blocks.length > 1 ? `HTML ${i + 1}` : "HTML"} html={html} />)}
+    </div>
+  );
+}
 
 /** Markdown with the page's own font size; links go to the host (http and https only). */
 export const Markdown = memo(function Markdown({ text, openLink }: { text: string; openLink: OpenLink }) {

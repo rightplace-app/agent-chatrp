@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
-import { groupSections, initialHidden } from "../page/acp/sections";
+import { groupSections, groupSteps, htmlBlocks, initialHidden, stepSummary } from "../page/acp/sections";
 import { applyUpdate, emptyTranscript, addUserText, type ChatItem } from "../page/acp/transcript";
 import { Thread } from "../page/Thread";
 
@@ -52,6 +52,10 @@ describe("Thread", () => {
     render(<Thread items={items} agent={agent} live={false} followKey="" openLink={() => {}} />);
     expect(screen.queryByText("secret plan")).toBeNull();
     expect(screen.queryByText("LONG OUTPUT")).toBeNull();
+    // Thinking and the tool call are one run: one row until opened.
+    expect(screen.queryByText("Run ls")).toBeNull();
+    fireEvent.click(screen.getByText("Worked · 2 steps"));
+    expect(screen.getByText("1 thought, 1 command")).toBeTruthy();
     fireEvent.click(screen.getByText("Run ls"));
     expect(screen.getByText("LONG OUTPUT")).toBeTruthy();
     fireEvent.click(screen.getByText("Thought"));
@@ -82,5 +86,48 @@ describe("Thread", () => {
     expect(screen.queryByText("reply 0")).toBeNull();
     expect(screen.getByText("reply 49")).toBeTruthy();
     expect(screen.getByText("Show earlier messages")).toBeTruthy();
+  });
+});
+
+describe("step runs", () => {
+  const thought = (id: string): ChatItem => ({ id, kind: "thought", text: "t" });
+  const tool = (id: string, toolKind: string): ChatItem => ({ id, kind: "tool", toolCallId: id, title: id, toolKind, status: "completed", text: "", diffs: [], locations: [] });
+  it("folds runs of two or more steps and leaves text between them", () => {
+    const items: ChatItem[] = [thought("a"), tool("b", "execute"), { id: "m", kind: "agent", text: "hi" }, tool("c", "read"), { id: "n", kind: "agent", text: "x" }];
+    expect(groupSteps(items).map((b) => (b.type === "run" ? `run:${b.items.length}` : b.item.id))).toEqual(["run:2", "m", "c", "n"]);
+  });
+  it("names the kinds of a run, most frequent first", () => {
+    expect(stepSummary([thought("a"), tool("b", "execute"), thought("c"), tool("d", "read"), tool("e", "read"), thought("f")]))
+      .toBe("3 thoughts, 2 reads, 1 command");
+  });
+  it("finds complete html code blocks only", () => {
+    expect(htmlBlocks("a\n```html\n<p>x</p>\n```\nb\n```html\n<p>open")).toEqual(["<p>x</p>\n"]);
+  });
+});
+
+describe("images and HTML", () => {
+  it("shows agent images, tool output images outside the fold, and attachments on the prompt", () => {
+    let t = addUserText(emptyTranscript(), "look", [
+      { id: "a1", name: "cat.png", mimeType: "image/png", size: 3, kind: "image", dataUrl: "data:image/png;base64,AAA" },
+      { id: "a2", name: "notes.md", mimeType: "text/markdown", size: 3, kind: "file" },
+    ]);
+    t = applyUpdate(t, { sessionUpdate: "agent_message_chunk", content: { type: "image", mimeType: "image/png", data: "BBB" } });
+    t = applyUpdate(t, { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "t" } });
+    t = applyUpdate(t, { sessionUpdate: "tool_call", toolCallId: "r", title: "read cat.jpg", kind: "read", status: "completed",
+      content: [{ type: "content", content: { type: "image", mimeType: "image/jpeg", data: "CCC" } }] });
+    const { container } = render(<Thread items={t.items} agent={agent} live={false} followKey="" openLink={() => {}} />);
+    const sources = [...container.querySelectorAll("img")].map((img) => img.getAttribute("src"));
+    expect(sources).toEqual(["data:image/png;base64,AAA", "data:image/png;base64,BBB", "data:image/jpeg;base64,CCC"]);
+    expect(screen.getByText("notes.md")).toBeTruthy();
+  });
+
+  it("previews an html block in Core's sandboxed preview page", () => {
+    const items = transcriptOf([{ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "```html\n<h1>Hi</h1>\n```" } }]);
+    const { container } = render(<Thread items={items} agent={agent} live={false} followKey="" openLink={() => {}} />);
+    expect(container.querySelector("iframe")).toBeNull();
+    fireEvent.click(screen.getByText("Preview HTML"));
+    const frame = container.querySelector("iframe")!;
+    expect(frame.getAttribute("sandbox")).toBe("allow-scripts");
+    expect(frame.getAttribute("src")).toMatch(/\/_rp-html-preview\.html$/);
   });
 });
