@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
-import { ArrowUp, Check, ChevronDown, File, Folder, Paperclip, Settings2, Square, X } from "lucide-react";
+import { ArrowUp, Check, ChevronDown, File, Folder, Link2, Paperclip, Settings2, Square, X } from "lucide-react";
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
 } from "@rightplace/ui";
@@ -10,6 +10,7 @@ import { FolderPicker } from "./FolderPicker.js";
 import { ModelPicker, selectOptions, splitModelName } from "./ModelPicker.js";
 import { mentionsInText, mentionToken, type Mention } from "./acp/prompt.js";
 import { kindOf, MAX_ATTACHMENTS, mimeOf, refusal, sizeProblem, type PendingAttachment } from "./acp/attachments.js";
+import { addChip, withContext, type ContextChip, type ContextDropTarget } from "./acp/contextChips.js";
 import { commandList, commandPrompt, entryList, triggerAt, type CommandItem, type EntryItem, type EntryList, type OwnCommandId } from "./commands.js";
 
 interface Choice { value: string; name: string }
@@ -29,6 +30,8 @@ export interface ComposerProps {
   onSend: (text: string, mentions: Mention[], attachments: PendingAttachment[]) => void;
   /** Set by the composer: attaches files dropped elsewhere on the page (the chat area). */
   attachRef?: { current: ((files: File[]) => void) | null };
+  /** Makes the box a drop target for contexts dragged inside RightPlace (absent on older Core UI). */
+  dropContext?: ContextDropTarget;
   /** The folders and files in a folder of the chat's folder (relative path, "" for the chat's folder), for "@". */
   listEntries?: (dir: string) => Promise<EntryList>;
   /** "/new": a new chat. */
@@ -52,7 +55,7 @@ export interface ComposerProps {
  * and its model are chips in the box. While the provider starts, its steps
  * show at the top of the box and typing stays open; a turn turns send into stop.
  */
-export function Composer({ agents, agentId, onPickProvider, state, session, text, onText, onTyping, onSend, attachRef, listEntries, onNewChat, onRename, autoFocus, focusKey, folder = "", onPickFolder, listFolders, rootName = "Project folder" }: ComposerProps) {
+export function Composer({ agents, agentId, onPickProvider, state, session, text, onText, onTyping, onSend, attachRef, dropContext, listEntries, onNewChat, onRename, autoFocus, focusKey, folder = "", onPickFolder, listFolders, rootName = "Project folder" }: ComposerProps) {
   const [choosingFolder, setChoosingFolder] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   // Files and folders picked with "@"; one is sent while its token is still in the text.
@@ -65,6 +68,18 @@ export function Composer({ agents, agentId, onPickProvider, state, session, text
   const [attachments, setAttachments] = useState<PendingAttachment[]>([]);
   const [attachError, setAttachError] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
+  const [contexts, setContexts] = useState<ContextChip[]>([]);
+  const [contextOver, setContextOver] = useState(false);
+  const boxRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = boxRef.current;
+    if (!dropContext || !el) return;
+    const remove = dropContext(el, {
+      onOver: (over) => setContextOver(over),
+      onDrop: (item) => { setContextOver(false); setContexts((prev) => addChip(prev, item)); inputRef.current?.focus(); },
+    });
+    return () => { remove(); setContextOver(false); };
+  }, [dropContext]);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   /** Reads picked, dropped or pasted files into attachments (base64), within the size and count limits. */
@@ -105,7 +120,7 @@ export function Composer({ agents, agentId, onPickProvider, state, session, text
   const providerName = (agents.find((a) => a.id === agentId) ?? session?.agent)?.name ?? "This provider";
   const refusals = attachments.map((a) => refusal(a, caps, providerName));
   const blocked = refusals.find((r) => r !== null) ?? null;
-  const canSend = (text.trim().length > 0 || attachments.length > 0) && !blocked && (phase === undefined || phase === "ready" || phase === "starting");
+  const canSend = (text.trim().length > 0 || attachments.length > 0 || contexts.length > 0) && !blocked && (phase === undefined || phase === "ready" || phase === "starting");
 
   useEffect(() => { if (autoFocus) inputRef.current?.focus(); }, [autoFocus, agentId, focusKey]);
   useEffect(() => {
@@ -117,9 +132,10 @@ export function Composer({ agents, agentId, onPickProvider, state, session, text
 
   const send = () => {
     const value = text.trim();
-    if ((!value && !attachments.length) || !canSend) return;
-    onSend(value, mentionsInText(value, picked.current.values()), attachments);
+    if ((!value && !attachments.length && !contexts.length) || !canSend) return;
+    onSend(withContext(value, contexts), mentionsInText(value, picked.current.values()), attachments);
     setAttachments([]);
+    setContexts([]);
     setAttachError(null);
     setHint(null);
   };
@@ -255,7 +271,7 @@ export function Composer({ agents, agentId, onPickProvider, state, session, text
           onHover={setActive} onChoose={choose}
         />
       )}
-      <div className={`comp-agent-chat-composer__box rounded-2xl border bg-card px-3 pt-3 pb-2 shadow-sm ${dragging ? "comp-agent-chat-composer__box--drop border-primary" : "border-border"}`}
+      <div ref={boxRef} className={`comp-agent-chat-composer__box rounded-2xl border bg-card px-3 pt-3 pb-2 shadow-sm ${dragging || contextOver ? "comp-agent-chat-composer__box--drop border-primary" : "border-border"}`}
         onDragOver={(e) => { if (hasFiles(e.dataTransfer)) { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; setDragging(true); } }}
         onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false); }}
         onDrop={(e) => { if (!hasFiles(e.dataTransfer)) return; e.preventDefault(); e.stopPropagation(); setDragging(false); addFiles(Array.from(e.dataTransfer.files)); }}>
@@ -268,8 +284,18 @@ export function Composer({ agents, agentId, onPickProvider, state, session, text
             <span className="comp-agent-chat-composer__start-time ml-auto whitespace-nowrap opacity-70"><Elapsed since={state!.since} /></span>
           </div>
         )}
-        {attachments.length > 0 && (
-          <div className="comp-agent-chat-composer__attachments mb-2 flex flex-wrap gap-2">
+        {(attachments.length > 0 || contexts.length > 0) && (
+          <div className="comp-agent-chat-composer__attachments mb-2 flex flex-wrap items-start gap-2">
+            {contexts.map((c) => (
+              <span key={c.rpid} className="comp-agent-chat-composer__context-chip flex h-10 max-w-64 items-center gap-1.5 rounded-lg border border-border pr-1 pl-2"
+                data-rp-id={c.rpid} data-rp-type="agent-chat.context" data-rp-label={c.title} title={c.line}>
+                <Link2 size={14} className="comp-agent-chat-composer__context-kind shrink-0 opacity-70" aria-hidden />
+                <span className="comp-agent-chat-composer__context-title truncate">{c.title}</span>
+                {c.kind && <span className="comp-agent-chat-composer__context-kind-label shrink-0 opacity-70">{c.kind}</span>}
+                <button type="button" className="comp-agent-chat-composer__context-remove flex size-6 shrink-0 items-center justify-center rounded hover:bg-foreground/10"
+                  aria-label={`Remove ${c.title}`} onClick={() => setContexts((prev) => prev.filter((x) => x.rpid !== c.rpid))}><X size={12} /></button>
+              </span>
+            ))}
             {attachments.map((a, i) => (
               <span key={a.id} className={`comp-agent-chat-composer__attachment relative flex items-center gap-1.5 rounded-lg border ${refusals[i] ? "comp-agent-chat-composer__attachment--refused border-destructive" : "border-border"} ${a.kind === "image" ? "p-0.5" : "h-10 max-w-56 pr-7 pl-2"}`}
                 data-rp-id={a.id} data-rp-type="agent-chat.attachment" data-rp-label={a.name} title={refusals[i] ?? a.name}>

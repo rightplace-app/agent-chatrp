@@ -12,6 +12,7 @@ import type { ResolveImage } from "./remoteImages.js";
 import { buildPrompt, type ContentBlock, type Mention } from "./acp/prompt.js";
 import { attachmentBlocks, recorded, type PendingAttachment } from "./acp/attachments.js";
 import type { EntryList } from "./commands.js";
+import type { ContextDropTarget } from "./acp/contextChips.js";
 
 const A = "@rightplace/agent-chat";
 const AGENT_RELOAD_MS = 5000;
@@ -164,6 +165,11 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
   // Core's appcache.db). It is read at once and reopened when the chats and
   // providers are in; a chat that is gone leaves the new-chat page.
   const viewState = ctx.sdk.viewState;
+  // Contexts dragged inside RightPlace onto the composer (feature-detected: older Core UI has none).
+  const dropContext = useMemo<ContextDropTarget | undefined>(() => {
+    const ids = ctx.sdk.contextIds;
+    return ids?.dropTarget ? (el, handlers) => ids.dropTarget(el, handlers) : undefined;
+  }, [ctx]);
   const lastChat = useRef<Promise<string | null> | null>(null);
   if (lastChat.current === null) {
     lastChat.current = viewState ? viewState.get<string>(LAST_CHAT_KEY).catch(() => null) : Promise.resolve(null);
@@ -577,7 +583,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
         {error && <p className="comp-agent-chat-app__error px-4 py-2 text-destructive" role="alert">{error}</p>}
         {selected && session && current ? (
           <ChatView
-            session={session} state={current}
+            session={session} state={current} dropContext={dropContext}
             text={texts[session.key] ?? ""} onText={(t) => setTexts((prev) => ({ ...prev, [session.key]: t }))}
             agents={agents ?? []}
             openLink={openLink}
@@ -635,6 +641,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
                 listEntries={(dir) => listEntriesIn(draftCwd, dir)}
                 onNewChat={newChat}
                 attachRef={draftAttachRef}
+                dropContext={dropContext}
                 autoFocus
                 focusKey={newChatTick}
               />
@@ -668,7 +675,8 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
   );
 }
 
-function ChatView({ session, state, text, onText, onSend, agents, openLink, resolveImage, listEntries, onNewChat, onRename }: {
+function ChatView({ session, state, dropContext, text, onText, onSend, agents, openLink, resolveImage, listEntries, onNewChat, onRename }: {
+  dropContext?: ContextDropTarget;
   session: AgentSession; state: SessionState; text: string; onText: (t: string) => void; onSend: (t: string, mentions: Mention[], attachments: PendingAttachment[]) => void; agents: AgentInfo[];
   openLink: (href: string) => void; resolveImage: ResolveImage | null; listEntries: (dir: string) => Promise<EntryList>; onNewChat: () => void; onRename?: () => void;
 }) {
@@ -733,7 +741,7 @@ function ChatView({ session, state, text, onText, onSend, agents, openLink, reso
           <Composer
             agents={agents} agentId={session.agent.id} state={state} session={session}
             text={text} onText={onText} onSend={onSend} autoFocus
-            listEntries={listEntries} onNewChat={onNewChat} onRename={onRename} attachRef={attachRef}
+            listEntries={listEntries} onNewChat={onNewChat} onRename={onRename} attachRef={attachRef} dropContext={dropContext}
           />
         </div>
       </div>
