@@ -792,6 +792,76 @@
         "kind:action",
         "safety:write"
       ]
+    },
+    {
+      "name": "@rightplace/agent-chat.readChat",
+      "category": "agents",
+      "permission": "agentChat:read",
+      "defaultEnabled": true,
+      "description": "Read a chat's conversation from Core's journal after entry `after`: every frame written to its provider and every line the provider wrote, in order.",
+      "handler": "backend",
+      "paramsSchema": {
+        "type": "object",
+        "properties": {
+          "resourceId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "after": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "returnsSchema": {
+        "type": "object"
+      },
+      "tags": [
+        "kind:getter",
+        "safety:read-only"
+      ]
+    },
+    {
+      "name": "@rightplace/agent-chat.forgetChat",
+      "category": "agents",
+      "permission": "agentChat:write",
+      "defaultEnabled": true,
+      "description": "Remove a chat's conversation journal from this device. Refused while the chat's provider runs.",
+      "handler": "backend",
+      "paramsSchema": {
+        "type": "object",
+        "properties": {
+          "resourceId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "returnsSchema": {
+        "type": "object"
+      },
+      "tags": [
+        "kind:action",
+        "safety:destructive"
+      ]
     }
   ],
   "tools": [
@@ -802,11 +872,13 @@
   "events": {
     "publishes": [
       "@rightplace/agent-chat.output",
-      "@rightplace/agent-chat.status"
+      "@rightplace/agent-chat.status",
+      "@rightplace/agent-chat.written"
     ],
     "subscribes": [
       "@rightplace/agent-chat.output",
-      "@rightplace/agent-chat.status"
+      "@rightplace/agent-chat.status",
+      "@rightplace/agent-chat.written"
     ]
   },
   "sync": {

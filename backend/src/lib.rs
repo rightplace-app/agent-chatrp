@@ -54,6 +54,8 @@ rp_applet_guest::methods! {
     startAgent => start_agent,
     sendToAgent => send_to_agent,
     stopAgent => stop_agent,
+    readChat => read_chat,
+    forgetChat => forget_chat,
 }
 
 fn bad(message: &str) -> MethodError {
@@ -188,11 +190,28 @@ fn relative_folder(value: Option<&Value>) -> Result<Option<String>, MethodError>
 fn start_agent(ctx: &Ctx, params: Value) -> R {
     let key = text(&params, "key")?;
     let agent_id = text(&params, "agentId")?;
-    let mut start = json!({ "key": key, "agentId": agent_id, "event": OUTPUT_EVENT, "statusEvent": STATUS_EVENT });
+    // The chat is its agent's conversation: Core keeps its journal, so every
+    // page that shows the chat reads the same one.
+    let mut start = json!({ "key": key, "agentId": agent_id, "conversation": key, "event": OUTPUT_EVENT, "statusEvent": STATUS_EVENT });
     if let Some(cwd) = relative_folder(params.get("cwd"))? {
         start["cwd"] = json!(cwd);
     }
     Ok(ctx.op("agents.start", start)?)
+}
+
+/// Core's journal of a chat after entry `after`: what every page wrote to the
+/// agent and what the agent wrote, in order.
+fn read_chat(ctx: &Ctx, params: Value) -> R {
+    let id = text(&params, "id")?;
+    let after = params.get("after").and_then(Value::as_u64).unwrap_or(0);
+    Ok(ctx.op("agents.read", json!({ "conversation": id, "after": after }))?)
+}
+
+/// Removes a chat's journal; Core refuses while the chat's agent runs.
+fn forget_chat(ctx: &Ctx, params: Value) -> R {
+    let id = text(&params, "id")?;
+    ctx.op("agents.forget", json!({ "conversation": id }))?;
+    Ok(json!({ "ok": true }))
 }
 
 /// The folders inside `path` (relative to the project folder, '' for the
@@ -288,7 +307,7 @@ mod tests {
         stop_agent(&ctx(), json!({ "key": "chat-1" })).unwrap();
         let seen = seen.borrow();
         assert_eq!(seen[0].0, "agents.start");
-        assert_eq!(seen[0].1, json!({ "key": "chat-1", "agentId": "gemini-cli", "event": OUTPUT_EVENT, "statusEvent": STATUS_EVENT }));
+        assert_eq!(seen[0].1, json!({ "key": "chat-1", "agentId": "gemini-cli", "conversation": "chat-1", "event": OUTPUT_EVENT, "statusEvent": STATUS_EVENT }));
         assert_eq!((seen[1].0.as_str(), seen[1].1["text"].as_str()), ("agents.write", Some("{\"jsonrpc\":\"2.0\"}\n")));
         assert_eq!(seen[2].0, "agents.kill");
     }

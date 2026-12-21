@@ -131,7 +131,10 @@ export function Composer({ agents, agentId, onPickProvider, state, session, text
   const providerName = (agents.find((a) => a.id === agentId) ?? session?.agent)?.name ?? "This provider";
   const refusals = attachments.map((a) => refusal(a, caps, providerName));
   const blocked = refusals.find((r) => r !== null) ?? null;
-  const canSend = (text.trim().length > 0 || attachments.length > 0 || contexts.length > 0) && !blocked && (phase === undefined || phase === "ready" || phase === "starting");
+  // An ended or failed provider starts again for the message; after a sign-in
+  // in the provider's own program, sending again is how the chat goes on.
+  const canSendNow = () => phase !== "turn";
+  const canSend = (text.trim().length > 0 || attachments.length > 0 || contexts.length > 0) && !blocked && canSendNow();
 
   useEffect(() => { if (autoFocus) focusInput(); }, [autoFocus, agentId, focusKey]);
   useEffect(() => {
@@ -220,7 +223,6 @@ export function Composer({ agents, agentId, onPickProvider, state, session, text
     else if (item.id === "model") { onTyping?.(); setPicking(true); }
     else if (item.id === "folder") setChoosingFolder(true);
   };
-  const canSendNow = () => phase === undefined || phase === "ready" || phase === "starting";
 
   const pickEntry = (item: EntryItem) => {
     if (!shown || shown.kind !== "mention") return;
@@ -275,8 +277,7 @@ export function Composer({ agents, agentId, onPickProvider, state, session, text
   const currentMode = state?.modes.length ? state.transcript.currentModeId : modeOption?.currentValue;
   const setMode = (value: string) => {
     if (!session) return;
-    if (state?.modes.length) void session.setMode(value).catch(() => {});
-    else if (modeOption) void session.setOption(modeOption.id, value).catch(() => {});
+    void session.chooseMode(value).catch(() => {});
   };
   const modelFull = modelOption?.options?.find((o) => o.value === modelOption.currentValue)?.name;
   const modelShort = modelFull ? splitModelName(modelFull).short : undefined;

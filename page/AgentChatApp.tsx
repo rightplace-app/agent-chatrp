@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } fro
 import { useSidebarHost, type AppletCtx, type SidebarAction, type SidebarHostMenuPresenter, type SidebarModel } from "@rightplace/applet-sdk/v2";
 import { Archive, ArchiveRestore, Pencil, Trash2 } from "lucide-react";
 import { Button, ConfirmDialog, Input, Modal } from "@rightplace/ui";
-import { AgentSession, type AgentInfo, type SessionHost, type SessionState } from "./acp/session.js";
+import { AgentSession, forgetChat, WRITTEN_EVENT, type AgentInfo, type SessionHost, type SessionState } from "./acp/session.js";
 import { Composer, Elapsed } from "./Composer.js";
 import { ProviderMark } from "./providerMarks.js";
 import { Spinner } from "./Spinner.js";
@@ -16,11 +16,14 @@ import type { EntryList } from "./commands.js";
 import type { ContextDropTarget } from "./acp/contextChips.js";
 
 const A = "@rightplace/agent-chat";
+const CHATS_RELOAD_MS = 1500;
 const AGENT_RELOAD_MS = 5000;
 /** View state key of the chat that was open last (per Resource). */
 const LAST_CHAT_KEY = "lastChatId";
 /** View state key: whether the Archived section is open (per Resource). */
 const ARCHIVED_OPEN_KEY = "archivedOpen";
+/** The mode last chosen for a provider (Manual, Plan, …), per Resource; new chats start in it. */
+const modeKey = (agentId: string) => `mode:${agentId}`;
 
 interface ChatRecord { id: string; agentId: string; agentSessionId: string | null; title: string; titleBy?: string; createdAt: number; lastUsedAt: number; archivedAt?: number | null; cwd?: string | null; seenAt?: number | null }
 
@@ -128,6 +131,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
   const host: SessionHost = useMemo(() => ({
     call: (method, params) => call(method, params),
     listen: (event, handler) => ctx.sdk.events.listen(event, handler),
+    emit: async (event, payload) => ctx.sdk.events.emit(event, payload),
   }), [call, ctx]);
 
   const agentOf = useCallback((id: string | undefined) => agents?.find((a) => a.id === id), [agents]);
@@ -144,18 +148,46 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
           draftSessionIds.current.set(key, sessionId);
         }
       },
+      {
+        last: async () => (await ctx.sdk.viewState?.get<string>(modeKey(agent.id))) ?? null,
+        chosen: (modeId) => { void ctx.sdk.viewState?.set(modeKey(agent.id), modeId).catch(() => {}); },
+      },
     );
     sessions.current.set(key, session);
     setStates((prev) => ({ ...prev, [key]: session.snapshot }));
     void session.start(previousSessionId, cwd);
-  }, [host, call, refresh]);
+  }, [host, call, refresh, ctx]);
 
+  // Another window started or used a chat this page does not run: read the list again.
+  useEffect(() => {
+    let live = true;
+    let timer: number | undefined;
+    let off: (() => void) | undefined;
+    const reload = () => {
+      void call("listChats").then((result) => {
+        if (!live) return;
+        const list = ((result as { chats?: ChatRecord[] })?.chats ?? []) as ChatRecord[];
+        for (const chat of list) savedIds.current.add(chat.id);
+        setChats(list);
+      }).catch(() => {});
+    };
+    void ctx.sdk.events.listen(WRITTEN_EVENT, (payload) => {
+      const key = (payload as { key?: string } | null)?.key;
+      if (!key || sessions.current.has(key)) return;
+      window.clearTimeout(timer);
+      timer = window.setTimeout(reload, CHATS_RELOAD_MS);
+    }).then((stop) => { if (live) off = stop; else stop(); }).catch(() => {});
+    return () => { live = false; window.clearTimeout(timer); off?.(); };
+  }, [call, ctx]);
+
+  /** Ends a chat's provider. A new chat nobody sent goes away with its journal. */
   const stopSession = useCallback(async (key: string) => {
     const session = sessions.current.get(key);
     sessions.current.delete(key);
     queued.current.delete(key);
     setStates((prev) => { const next = { ...prev }; delete next[key]; return next; });
-    await session?.stop();
+    if (savedIds.current.has(key)) await session?.stop();
+    else await session?.discard();
   }, []);
 
   const open = useCallback((chat: ChatRecord) => {
@@ -307,8 +339,10 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
   /** Sends a message; a message sent while the provider is starting goes out once it is ready. */
   const deliver = useCallback((key: string, text: string, mentions: Mention[] = [], attachments: PendingAttachment[] = []) => {
     const session = sessions.current.get(key);
-    if (session && session.snapshot.phase === "ready") promptWith(key, text, mentions, attachments);
-    else queued.current.set(key, { text, mentions, attachments });
+    if (session && (session.snapshot.phase === "ready" || session.snapshot.phase === "auth")) { promptWith(key, text, mentions, attachments); return; }
+    queued.current.set(key, { text, mentions, attachments });
+    // A provider that ended (idle limit, a crash) starts again for the message.
+    if (session && (session.snapshot.phase === "ended" || session.snapshot.phase === "failed")) void session.restart();
   }, [promptWith]);
 
   const sendFromDraft = useCallback(async (text: string, mentions: Mention[] = [], attachments: PendingAttachment[] = [], typed?: string) => {
@@ -395,16 +429,20 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
     await stopSession(id);
   }, [stopSession]);
 
-  // Stop every provider when the page goes away; hold the page during a turn.
+  // A chat runs on when its page goes away (another window may show it, and
+  // any page can open it again); only a new chat nobody sent is ended. The
+  // page is held while a message waits for its provider.
   useEffect(() => {
     const guard = ctx.viewActivity?.registerExitGuard(async () => {
-      const busy = [...sessions.current.values()].some((s) => s.busy);
-      return busy ? { safe: false, reason: "pending-write" as const } : { safe: true };
+      return queued.current.size ? { safe: false, reason: "pending-write" as const } : { safe: true };
     });
     const live = sessions.current;
     return () => {
       guard?.();
-      for (const session of live.values()) void session.stop();
+      for (const [key, session] of live) {
+        if (savedIds.current.has(key)) session.leave();
+        else void session.discard();
+      }
       live.clear();
     };
   }, [ctx]);
@@ -448,12 +486,13 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
     try {
       await leaveChat(chat.id);
       await call("deleteChat", { id: chat.id });
+      void call("stopAgent", { key: chat.id }).catch(() => {}).then(() => forgetChat(host, chat.id));
       savedIds.current.delete(chat.id);
       setChats((prev) => prev.filter((c) => c.id !== chat.id));
     } catch (cause) {
       setError(String(cause));
     }
-  }, [deleting, leaveChat, call]);
+  }, [deleting, leaveChat, call, host]);
 
   const commitRename = useCallback(() => {
     const chat = renaming;

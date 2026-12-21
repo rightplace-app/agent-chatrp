@@ -208,6 +208,12 @@ export function addUserText(state: Transcript, text: string, attachments?: Attac
   return { ...state, items: [...state.items, item] };
 }
 
+/** A prompt another page sent (or an earlier one), from its content blocks. */
+export function addUserPrompt(state: Transcript, blocks: unknown): Transcript {
+  const start: ChatItem[] = [...state.items, { id: nextId("user"), kind: "user", text: "" }];
+  return { ...state, items: (Array.isArray(blocks) ? blocks : []).reduce<ChatItem[]>(appendUser, start) };
+}
+
 export function addNotice(state: Transcript, text: string, tone: "info" | "error" = "info"): Transcript {
   return { ...state, items: [...state.items, { id: nextId("notice"), kind: "notice", text, tone }] };
 }
