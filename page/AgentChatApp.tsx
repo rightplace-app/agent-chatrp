@@ -401,6 +401,25 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
   const { hostSidebar } = useSidebarHost({ ctx, model, onAction });
 
   const chat = selected ? chats.find((c) => c.id === selected) : undefined;
+
+  // The tab shows the open chat: its title and its provider's mark; "New chat"
+  // on the new-chat page. Sent again when the page becomes visible, since the
+  // host ignores updates from a hidden page.
+  const tabTitle = chat ? chatTitle(chat) : "New chat";
+  const tabMark = chat ? agentOf(chat.agentId)?.icon ?? chat.agentId : "";
+  useEffect(() => {
+    // `agentIcon` is newer than the SDK build this repository links; older hosts ignore it.
+    const meta = { title: tabTitle, agentIcon: tabMark } as { title: string };
+    const update = () => { void ctx.sdk.workspaces?.updateTab?.(meta).catch(() => {}); };
+    update();
+    const onShow = () => { if (document.visibilityState === "visible") update(); };
+    document.addEventListener("visibilitychange", onShow);
+    window.addEventListener("focus", onShow);
+    return () => {
+      document.removeEventListener("visibilitychange", onShow);
+      window.removeEventListener("focus", onShow);
+    };
+  }, [ctx, tabTitle, tabMark]);
   const current = selected ? states[selected] : undefined;
   const session = selected ? sessions.current.get(selected) : undefined;
   const draftState = draft?.started ? states[draft.key] : undefined;
