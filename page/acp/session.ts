@@ -239,7 +239,12 @@ export class AgentSession {
   }
 
   private fail(error: unknown): void {
-    const message = error instanceof Error ? error.message : String(error);
+    let message = error instanceof Error ? error.message : String(error);
+    // An agent's error often says what went wrong only in `data`.
+    if (error instanceof AcpRpcError && error.error.data !== undefined) {
+      const data = typeof error.error.data === "string" ? error.error.data : JSON.stringify(error.error.data);
+      message = `${message} (${error.error.code}): ${data.slice(0, 600)}`;
+    }
     this.update((t) => addNotice(t, message, "error"));
     this.set({ phase: "failed", error: message });
   }
