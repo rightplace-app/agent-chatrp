@@ -5,6 +5,7 @@ import {
 } from "@rightplace/ui";
 import type { AgentInfo, AgentSession, SessionState } from "./acp/session.js";
 import { ProviderMark } from "./providerMarks.js";
+import { Spinner } from "./Spinner.js";
 import { ModelPicker, selectOptions, splitModelName } from "./ModelPicker.js";
 
 interface Choice { value: string; name: string }
@@ -75,7 +76,7 @@ export function Composer({ agents, agentId, onPickProvider, state, session, text
       <div className="comp-agent-chat-composer__box rounded-2xl border border-border bg-card px-3 pt-3 pb-2 shadow-sm">
         {phase === "starting" && agent && (
           <div className="comp-agent-chat-composer__start mb-2 flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-border/60 px-1 pb-2" role="status">
-            <span className="comp-agent-chat-composer__spinner size-3.5 shrink-0 animate-spin rounded-full border-2 border-foreground border-r-transparent opacity-70" />
+            <Spinner size={14} className="comp-agent-chat-composer__spinner opacity-70" />
             <StartStep done={state?.startStep === "session"} now={state?.startStep === "process"}>Starting {agent.name}</StartStep>
             <span className="opacity-70">·</span>
             <StartStep done={false} now={state?.startStep === "session"}>Opening the conversation</StartStep>

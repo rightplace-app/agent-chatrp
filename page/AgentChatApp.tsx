@@ -6,6 +6,7 @@ import { AgentSession, type AgentInfo, type SessionHost, type SessionState } fro
 import type { ChatItem } from "./acp/transcript.js";
 import { Composer, Elapsed } from "./Composer.js";
 import { ProviderMark } from "./providerMarks.js";
+import { Spinner } from "./Spinner.js";
 
 const A = "@rightplace/agent-chat";
 const AGENT_RELOAD_MS = 5000;
@@ -446,7 +447,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
           </div>
         ) : !listReady || !restored ? (
           <div className="comp-agent-chat-app__loading m-auto flex items-center gap-2 opacity-70" role="status">
-            <span className="comp-agent-chat-app__spinner size-4 shrink-0 animate-spin rounded-full border-2 border-foreground border-r-transparent" />
+            <Spinner size={16} className="comp-agent-chat-app__spinner" />
             Loading…
           </div>
         ) : agents && agents.length === 0 ? (

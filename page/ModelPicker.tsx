@@ -3,6 +3,7 @@ import { Check, Search } from "lucide-react";
 import { Modal } from "@rightplace/ui";
 import type { AgentInfo, AgentSession, SessionState } from "./acp/session.js";
 import { ProviderMark } from "./providerMarks.js";
+import { Spinner } from "./Spinner.js";
 
 /** An ACP session config option of the `select` kind (session/new `configOptions`). */
 export interface ConfigSelect { id: string; name: string; category?: string | null; currentValue?: string; options?: { value: string; name: string }[] }
@@ -117,7 +118,7 @@ export function ModelPicker({ open, onClose, agents, agentId, onPickProvider, st
         <div ref={listRef} className="comp-agent-chat-picker__models min-w-0 flex-1 overflow-y-auto p-2" role="listbox" aria-label="Models">
           {empty ? (
             <p className="comp-agent-chat-picker__empty flex items-center gap-2 px-2 py-3 opacity-70">
-              {phase === "starting" && <span className="size-3.5 shrink-0 animate-spin rounded-full border-2 border-foreground border-r-transparent" />}
+              {phase === "starting" && <Spinner size={14} className="comp-agent-chat-picker__spinner" />}
               {empty}
             </p>
           ) : models.map((m, i) => {
