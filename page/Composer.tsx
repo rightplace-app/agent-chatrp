@@ -27,7 +27,8 @@ export interface ComposerProps {
   /** Called on the first keystroke of a new chat, to start its provider early. */
   onTyping?: () => void;
   /** Sends the text with the files and folders mentioned in it (paths relative to the chat's folder) and the attached files. */
-  onSend: (text: string, mentions: Mention[], attachments: PendingAttachment[]) => void;
+  /** `typed` is what the person wrote, without the context lines put before it (for a title). */
+  onSend: (text: string, mentions: Mention[], attachments: PendingAttachment[], typed?: string) => void;
   /** Set by the composer: attaches files dropped elsewhere on the page (the chat area). */
   attachRef?: { current: ((files: File[]) => void) | null };
   /** Makes the box a drop target for contexts dragged inside RightPlace (absent on older Core UI). */
@@ -133,7 +134,7 @@ export function Composer({ agents, agentId, onPickProvider, state, session, text
   const send = () => {
     const value = text.trim();
     if ((!value && !attachments.length && !contexts.length) || !canSend) return;
-    onSend(withContext(value, contexts), mentionsInText(value, picked.current.values()), attachments);
+    onSend(withContext(value, contexts), mentionsInText(value, picked.current.values()), attachments, value);
     setAttachments([]);
     setContexts([]);
     setAttachError(null);

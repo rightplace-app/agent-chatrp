@@ -301,7 +301,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
     else queued.current.set(key, { text, mentions, attachments });
   }, [promptWith]);
 
-  const sendFromDraft = useCallback(async (text: string, mentions: Mention[] = [], attachments: PendingAttachment[] = []) => {
+  const sendFromDraft = useCallback(async (text: string, mentions: Mention[] = [], attachments: PendingAttachment[] = [], typed?: string) => {
     const agentId = draftAgentId;
     if (!agentId || !agentOf(agentId)) return;
     const draft = draftRef.current;
@@ -321,7 +321,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
     deliver(key, text, mentions, attachments);
     setSelected(key);
     try {
-      const saved = (await call("saveChat", { chat: { id: key, agentId, title: titleFrom(text || attachments.map((a) => a.name).join(", ")), titleBy: "first", agentSessionId, cwd: cwd || null } })) as { chat: ChatRecord };
+      const saved = (await call("saveChat", { chat: { id: key, agentId, title: titleFrom((typed ?? text) || attachments.map((a) => a.name).join(", ") || text), titleBy: "first", agentSessionId, cwd: cwd || null } })) as { chat: ChatRecord };
       setChats((prev) => [saved.chat, ...prev.filter((c) => c.id !== key)]);
     } catch (cause) {
       setError(String(cause));
@@ -637,7 +637,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
                 onPickFolder={pickDraftFolder}
                 listFolders={listFolders}
                 rootName={projectFolderName}
-                onSend={(t, mentions, attachments) => void sendFromDraft(t, mentions, attachments)}
+                onSend={(t, mentions, attachments, typed) => void sendFromDraft(t, mentions, attachments, typed)}
                 listEntries={(dir) => listEntriesIn(draftCwd, dir)}
                 onNewChat={newChat}
                 attachRef={draftAttachRef}
