@@ -22,6 +22,8 @@ export interface ComposerProps {
   onTyping?: () => void;
   onSend: (text: string) => void;
   autoFocus?: boolean;
+  /** Focuses the input again whenever it changes (a new chat). */
+  focusKey?: number;
 }
 
 /**
@@ -29,14 +31,14 @@ export interface ComposerProps {
  * and its model are chips in the box. While the provider starts, its steps
  * show at the top of the box and typing stays open; a turn turns send into stop.
  */
-export function Composer({ agents, agentId, onPickProvider, state, session, text, onText, onTyping, onSend, autoFocus }: ComposerProps) {
+export function Composer({ agents, agentId, onPickProvider, state, session, text, onText, onTyping, onSend, autoFocus, focusKey }: ComposerProps) {
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const agent = agents.find((a) => a.id === agentId) ?? session?.agent;
   const phase = state?.phase;
   const turn = phase === "turn";
   const canSend = text.trim().length > 0 && (phase === undefined || phase === "ready" || phase === "starting");
 
-  useEffect(() => { if (autoFocus) inputRef.current?.focus(); }, [autoFocus, agentId]);
+  useEffect(() => { if (autoFocus) inputRef.current?.focus(); }, [autoFocus, agentId, focusKey]);
   useEffect(() => {
     const el = inputRef.current;
     if (!el) return;

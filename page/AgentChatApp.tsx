@@ -42,6 +42,8 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
 
   const [agents, setAgents] = useState<AgentInfo[] | null>(null);
   const [chats, setChats] = useState<ChatRecord[]>([]);
+  const [chatsLoaded, setChatsLoaded] = useState(false);
+  const [newChatTick, setNewChatTick] = useState(0);
   const [selected, setSelected] = useState<string | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [texts, setTexts] = useState<Record<string, string>>({});
@@ -60,7 +62,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
       const list = ((chatList as { chats?: ChatRecord[] })?.chats ?? []) as ChatRecord[];
       for (const chat of list) savedIds.current.add(chat.id);
       setChats(list);
-    })();
+    })().finally(() => setChatsLoaded(true));
     const agentsLoaded = (async () => {
       const agentList = await call("listAgents");
       setAgents(((agentList as { agents?: AgentInfo[] })?.agents ?? []) as AgentInfo[]);
@@ -168,9 +170,13 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
 
   const pickDraftProvider = warmDraft;
 
+  // A new chat is always visible: an empty composer, focused, even when the
+  // new-chat page is already shown.
   const newChat = useCallback(() => {
     setSelected(null);
     setError(null);
+    setTexts((prev) => ({ ...prev, new: "" }));
+    setNewChatTick((tick) => tick + 1);
   }, []);
 
   /** Sends a message; a message sent while the provider is starting goes out once it is ready. */
@@ -251,7 +257,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
   const model: SidebarModel = useMemo(() => ({
     body: [
       {
-        type: "section", id: "chats", label: "Chats", count: chats.length,
+        type: "section", id: "chats", label: "Chats", count: chats.length, loading: !chatsLoaded,
         actions: [{ type: "button", id: "new-chat", icon: "Plus", label: "New chat" }],
         emptyText: "No chats yet.",
         content: {
@@ -261,7 +267,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
       },
     ],
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }), [agents, chats, selected, states]);
+  }), [agents, chats, chatsLoaded, selected, states]);
 
   const onAction = useCallback((action: SidebarAction) => {
     if (action.type === "sectionAction" && action.id === "new-chat") newChat();
@@ -317,6 +323,14 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
           <div className="comp-agent-chat-app__unavailable m-auto max-w-md p-6 text-center opacity-70">
             This chat's provider, {agentName(chat.agentId)}, is not turned on. Turn it on in Settings &gt; AI tools.
           </div>
+        ) : !chatsLoaded || agents === null ? (
+          <div className="comp-agent-chat-new comp-agent-chat-new--loading flex min-h-0 flex-1 flex-col justify-center px-4 pb-[12vh]" aria-busy="true" aria-label="Loading chats">
+            <div className="comp-agent-chat-new__column mx-auto flex w-full max-w-4xl flex-col items-center gap-6">
+              <span className="comp-agent-chat-new__skeleton-mark size-10 animate-pulse rounded-xl bg-foreground/10" />
+              <span className="comp-agent-chat-new__skeleton-title h-5 w-48 animate-pulse rounded bg-foreground/10" />
+              <span className="comp-agent-chat-new__skeleton-box h-28 w-full animate-pulse rounded-2xl bg-foreground/10" />
+            </div>
+          </div>
         ) : agents && agents.length === 0 ? (
           <div className="comp-agent-chat-app__empty m-auto max-w-md p-6 text-center opacity-70">
             No provider is turned on. Turn one on in Settings &gt; AI tools under Chat in RightPlace.
@@ -345,6 +359,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
                 onTyping={() => warmDraft(draftAgentId)}
                 onSend={(t) => void sendFromDraft(t)}
                 autoFocus
+                focusKey={newChatTick}
               />
             </div>
           </div>
