@@ -38,6 +38,20 @@
     "applet:state",
     "resources:read"
   ],
+  "categories": [
+    {
+      "id": "system",
+      "label": "System"
+    },
+    {
+      "id": "agents",
+      "label": "Agents"
+    },
+    {
+      "id": "chats",
+      "label": "Chats"
+    }
+  ],
   "methods": [
     {
       "name": "@rightplace/agent-chat.health",
@@ -288,7 +302,8 @@
         ]
       },
       "tags": [
-        "kind:mutation"
+        "kind:action",
+        "safety:write"
       ]
     },
     {
@@ -327,7 +342,7 @@
         ]
       },
       "tags": [
-        "kind:mutation",
+        "kind:action",
         "safety:destructive"
       ]
     },
@@ -365,7 +380,8 @@
         "type": "object"
       },
       "tags": [
-        "kind:mutation"
+        "kind:action",
+        "safety:write"
       ]
     },
     {
@@ -401,7 +417,8 @@
         "type": "object"
       },
       "tags": [
-        "kind:mutation"
+        "kind:action",
+        "safety:write"
       ]
     },
     {
@@ -433,7 +450,8 @@
         "type": "object"
       },
       "tags": [
-        "kind:mutation"
+        "kind:action",
+        "safety:write"
       ]
     }
   ],
