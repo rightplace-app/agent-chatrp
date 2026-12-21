@@ -13,7 +13,7 @@
  * - Agent replies are Markdown (MarkdownViewer: no raw HTML); links open
  *   through the host.
  */
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Button, MarkdownViewer } from "@rightplace/ui";
 import {
   AppWindow, ArrowDown, ArrowRightLeft, Brain, ChevronRight, FilePen, FileText, Globe, Image as ImageIcon, ListChecks, Paperclip, Search,
@@ -23,6 +23,7 @@ import type { AgentInfo } from "./acp/session.js";
 import type { ChatItem, ImageRef } from "./acp/transcript.js";
 import { groupSections, groupSteps, htmlBlocks, initialHidden, isStep, sameItems, stepSummary, type Block, type Section } from "./acp/sections.js";
 import { Spinner } from "./Spinner.js";
+import { ImageResolverContext, isRemoteImageAddress, resolveOnce, settledImage, type ResolveImage } from "./remoteImages.js";
 
 /** A chat opens with its last sections, until they hold this many items. */
 const INITIAL_ITEMS = 40;
@@ -45,9 +46,11 @@ export interface ThreadProps {
   /** Permission requests, sign-in and the working line, after the last section. */
   footer?: ReactNode;
   openLink: OpenLink;
+  /** Fetches a remote image through Core; null in a host without it. */
+  resolveImage?: ResolveImage | null;
 }
 
-export function Thread({ items, agent, live, followKey, footer, openLink }: ThreadProps) {
+export function Thread({ items, agent, live, followKey, footer, openLink, resolveImage = null }: ThreadProps) {
   const sections = useMemo(() => groupSections(items), [items]);
   const [hidden, setHidden] = useState(() => initialHidden(sections, INITIAL_ITEMS));
   const [hasNew, setHasNew] = useState(false);
@@ -181,6 +184,7 @@ export function Thread({ items, agent, live, followKey, footer, openLink }: Thre
   const prompts = sections.map((section, index) => ({ section, index })).filter((entry) => entry.section.prompt);
 
   return (
+    <ImageResolverContext.Provider value={resolveImage}>
     <div className="comp-agent-chat-thread relative min-h-0 flex-1">
       <div ref={scrollRef} onScroll={onScroll} onWheel={onWheel}
         className="comp-agent-chat-thread__scroll absolute inset-0 overflow-y-auto px-4 pt-6 pb-4 [overflow-anchor:none]">
@@ -225,6 +229,7 @@ export function Thread({ items, agent, live, followKey, footer, openLink }: Thre
         </Button>
       )}
     </div>
+    </ImageResolverContext.Provider>
   );
 }
 
@@ -462,9 +467,58 @@ function AgentHtml({ text }: { text: string }) {
   );
 }
 
+/**
+ * Draws a reply's remote images from Core's copy (remoteImages.ts). The
+ * Markdown renderer keeps only http(s) image addresses, so the rendered
+ * <img> is pointed at Core's rpresource address once Core has it; until then,
+ * and when Core refuses, it shows its alt text, and a refused image's address
+ * is listed under the reply as a link.
+ */
+function useRemoteImages(root: React.RefObject<HTMLElement | null>): string[] {
+  const resolve = useContext(ImageResolverContext);
+  const [, setTick] = useState(0);
+  const [failed, setFailed] = useState<string[]>([]);
+  useLayoutEffect(() => {
+    const element = root.current;
+    if (!element || !resolve) return;
+    let live = true;
+    for (const img of element.querySelectorAll<HTMLImageElement>("img")) {
+      const src = img.dataset.rpRemote ?? img.getAttribute("src") ?? "";
+      if (!isRemoteImageAddress(src)) continue;
+      img.dataset.rpRemote = src;
+      const settled = settledImage(src);
+      if (settled) {
+        if (img.getAttribute("src") !== settled) img.setAttribute("src", settled);
+      } else if (settled === null) {
+        setFailed((prev) => (prev.includes(src) ? prev : [...prev, src]));
+      } else {
+        void resolveOnce(src, resolve).then(() => { if (live) setTick((t) => t + 1); });
+      }
+    }
+    return () => { live = false; };
+  });
+  return failed;
+}
+
 /** Markdown with the page's own font size; links go to the host (http and https only). */
 export const Markdown = memo(function Markdown({ text, openLink }: { text: string; openLink: OpenLink }) {
-  return <MarkdownViewer markdown={text} onOpenLink={openLink} className="comp-agent-chat-markdown text-[length:inherit] [&_code]:[font-family:inherit] [&_pre]:[font-family:inherit]" />;
+  const root = useRef<HTMLDivElement>(null);
+  const failed = useRemoteImages(root);
+  return (
+    <div ref={root} className="comp-agent-chat-markdown-box">
+      <MarkdownViewer markdown={text} onOpenLink={openLink} className="comp-agent-chat-markdown text-[length:inherit] [&_code]:[font-family:inherit] [&_pre]:[font-family:inherit] [&_img]:inline-block [&_img]:max-h-80 [&_img]:max-w-full [&_img]:rounded-lg" />
+      {failed.length > 0 && (
+        <div className="comp-agent-chat-markdown__failed mt-1 space-y-0.5 opacity-70">
+          {failed.map((url) => (
+            <button key={url} type="button" className="comp-agent-chat-markdown__failed-link block max-w-full truncate text-left underline underline-offset-2"
+              title={url} onClick={() => openLink(url)}>
+              Image not shown: {url}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
 });
 
 function Toggle({ open, onClick, children, className = "" }: { open: boolean; onClick: () => void; children: ReactNode; className?: string }) {

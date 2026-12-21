@@ -8,6 +8,7 @@ import { ProviderMark } from "./providerMarks.js";
 import { Spinner } from "./Spinner.js";
 import { Thread } from "./Thread.js";
 import { openWebLink } from "./openLink.js";
+import type { ResolveImage } from "./remoteImages.js";
 import { buildPrompt, type ContentBlock, type Mention } from "./acp/prompt.js";
 import { attachmentBlocks, recorded, type PendingAttachment } from "./acp/attachments.js";
 import type { EntryList } from "./commands.js";
@@ -532,6 +533,15 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
   }, [ctx, tabTitle, tabMark]);
   // Links in a reply open through the host, in the default browser; nothing opens inside the page.
   const openLink = useCallback((href: string) => { void openWebLink(ctx, href); }, [ctx]);
+  // Remote images in replies: Core fetches them (scope media:read) and returns an address the page may draw.
+  const resolveImage = useMemo<ResolveImage | null>(() => {
+    const media = ctx.sdk.remoteMedia;
+    if (!media || !resourceId) return null;
+    return async (url: string) => {
+      const result = await media.acquire(resourceId, url);
+      return result.status === "ok" && result.mime.startsWith("image/") && result.localUrl ? result.localUrl : null;
+    };
+  }, [ctx, resourceId]);
   const current = selected ? states[selected] : undefined;
   const session = selected ? sessions.current.get(selected) : undefined;
   const draftState = draft?.started ? states[draft.key] : undefined;
@@ -571,6 +581,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
             text={texts[session.key] ?? ""} onText={(t) => setTexts((prev) => ({ ...prev, [session.key]: t }))}
             agents={agents ?? []}
             openLink={openLink}
+            resolveImage={resolveImage}
             onSend={(t, mentions, attachments) => { setTexts((prev) => ({ ...prev, [session.key]: "" })); deliver(session.key, t, mentions, attachments); touch(session.key, true); }}
             listEntries={(dir) => listEntriesIn(chat?.cwd ?? relFolders.current.get(session.key) ?? "", dir)}
             onNewChat={newChat}
@@ -652,9 +663,9 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
   );
 }
 
-function ChatView({ session, state, text, onText, onSend, agents, openLink, listEntries, onNewChat, onRename }: {
+function ChatView({ session, state, text, onText, onSend, agents, openLink, resolveImage, listEntries, onNewChat, onRename }: {
   session: AgentSession; state: SessionState; text: string; onText: (t: string) => void; onSend: (t: string, mentions: Mention[], attachments: PendingAttachment[]) => void; agents: AgentInfo[];
-  openLink: (href: string) => void; listEntries: (dir: string) => Promise<EntryList>; onNewChat: () => void; onRename?: () => void;
+  openLink: (href: string) => void; resolveImage: ResolveImage | null; listEntries: (dir: string) => Promise<EntryList>; onNewChat: () => void; onRename?: () => void;
 }) {
   const items = state.transcript.items;
   const attachRef = useRef<((files: File[]) => void) | null>(null);
@@ -711,7 +722,7 @@ function ChatView({ session, state, text, onText, onSend, agents, openLink, list
   return (
     <div className="comp-agent-chat-view flex min-h-0 flex-1 flex-col" {...fileDrop(attachRef)}>
       <Thread key={session.key} items={items} agent={session.agent} live={state.phase === "turn"}
-        followKey={`${state.phase}:${state.permissions.length}`} footer={footer} openLink={openLink} />
+        followKey={`${state.phase}:${state.permissions.length}`} footer={footer} openLink={openLink} resolveImage={resolveImage} />
       <div className="comp-agent-chat-view__dock shrink-0 px-4 pt-2 pb-4">
         <div className="mx-auto w-full max-w-4xl">
           <Composer

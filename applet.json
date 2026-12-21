@@ -38,7 +38,8 @@
     "applet:state",
     "resources:read",
     "fs:project",
-    "places:write"
+    "places:write",
+    "media:read"
   ],
   "categories": [
     {

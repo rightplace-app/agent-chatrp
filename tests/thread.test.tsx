@@ -131,3 +131,17 @@ describe("images and HTML", () => {
     expect(frame.getAttribute("src")).toMatch(/\/_rp-html-preview\.html$/);
   });
 });
+
+describe("remote images", () => {
+  it("draws a reply's remote image from Core's copy, and lists one Core refused", async () => {
+    const { resetRemoteImages } = await import("../page/remoteImages");
+    resetRemoteImages();
+    const resolveImage = vi.fn(async (url: string) => (url.endsWith("ok.jpg") ? "rpresource://media/abc" : null));
+    const items = transcriptOf([{ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "1. ![cat 1](https://x.test/ok.jpg)\n2. ![cat 2](https://x.test/bad.gif)" } }]);
+    const { container, findByText } = render(<Thread items={items} agent={agent} live={false} followKey="" openLink={() => {}} resolveImage={resolveImage} />);
+    await findByText("Image not shown: https://x.test/bad.gif");
+    const sources = [...container.querySelectorAll("img")].map((img) => img.getAttribute("src"));
+    expect(sources).toEqual(["rpresource://media/abc", "https://x.test/bad.gif"]);
+    expect(resolveImage).toHaveBeenCalledTimes(2);
+  });
+});
