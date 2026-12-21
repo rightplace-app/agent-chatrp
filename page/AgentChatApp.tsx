@@ -299,7 +299,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
     for (const chat of chats) {
       const title = states[chat.id]?.transcript.title?.trim().slice(0, 80);
       if (title && chat.titleBy !== "person" && chat.title !== title && savedIds.current.has(chat.id)) {
-        void saveTitle(chat, title, "agent").catch(() => {});
+        void saveTitle(chat, title, "agent").catch((cause) => setError(`The provider's title was not saved: ${String(cause)}`));
       }
     }
   }, [chats, states, saveTitle]);

@@ -21,9 +21,11 @@ const SCHEMA: &str = "CREATE TABLE chats (
   last_used_at INTEGER NOT NULL
 );";
 
-/// Who set a chat's title: `first` (its first message), `agent` (the
-/// provider's own title) or `person` (a rename). A provider never replaces a
-/// person's title.
+/// Who set a chat's title, lowest rank first: `first` (the first message,
+/// the fallback), `agent` (the provider's own title, ACP
+/// `session_info_update`) and `person` (a rename). A title replaces the stored
+/// one only when its rank is at least the stored rank, so the order in which
+/// saves arrive does not matter.
 const TITLE_BY_COLUMN: &str = "ALTER TABLE chats ADD COLUMN title_by TEXT NOT NULL DEFAULT ''";
 /// When the person archived the chat (ms); NULL while it is in the list.
 const ARCHIVED_COLUMN: &str = "ALTER TABLE chats ADD COLUMN archived_at INTEGER";
@@ -108,8 +110,8 @@ fn save_chat(ctx: &Ctx, params: Value) -> R {
                     VALUES (?1, ?2, ?3, COALESCE(?4, ''), COALESCE(?7, ''), ?5, ?6, ?6)
                     ON CONFLICT(id) DO UPDATE SET
                       agent_session_id = COALESCE(excluded.agent_session_id, chats.agent_session_id),
-                      title = CASE WHEN ?4 IS NULL OR (?7 = 'agent' AND chats.title_by = 'person') THEN chats.title ELSE excluded.title END,
-                      title_by = CASE WHEN ?4 IS NULL OR (?7 = 'agent' AND chats.title_by = 'person') THEN chats.title_by ELSE excluded.title_by END,
+                      title = CASE WHEN ?4 IS NULL OR (CASE COALESCE(?7, '') WHEN 'person' THEN 3 WHEN 'agent' THEN 2 WHEN 'first' THEN 1 ELSE 0 END) < (CASE chats.title_by WHEN 'person' THEN 3 WHEN 'agent' THEN 2 WHEN 'first' THEN 1 ELSE 0 END) THEN chats.title ELSE excluded.title END,
+                      title_by = CASE WHEN ?4 IS NULL OR (CASE COALESCE(?7, '') WHEN 'person' THEN 3 WHEN 'agent' THEN 2 WHEN 'first' THEN 1 ELSE 0 END) < (CASE chats.title_by WHEN 'person' THEN 3 WHEN 'agent' THEN 2 WHEN 'first' THEN 1 ELSE 0 END) THEN chats.title_by ELSE excluded.title_by END,
                       folder_id = COALESCE(excluded.folder_id, chats.folder_id),
                       last_used_at = excluded.last_used_at",
             "params": [id, agent_id, opt_text(chat, "agentSessionId"), opt_text(chat, "title"), opt_text(chat, "folderId"), at, title_by],
