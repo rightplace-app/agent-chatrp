@@ -609,8 +609,13 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
                     <ProviderMark icon={draftAgent.icon} size={24} />
                   </span>
                   <span className="comp-agent-chat-new__title text-xl font-semibold tracking-tight">
-                    {draftState?.phase === "starting" ? `Starting ${draftAgent.name}` : `Chat with ${draftAgent.name}`}
+                    {draftState?.phase === "starting" ? `Starting ${draftAgent.name}`
+                      : draftState?.phase === "failed" ? `${draftAgent.name} could not start`
+                      : `Chat with ${draftAgent.name}`}
                   </span>
+                  {draftState?.phase === "failed" && draftState.error && (
+                    <p className="comp-agent-chat-new__error max-w-2xl whitespace-pre-wrap break-words text-left text-destructive" role="alert">{draftState.error}</p>
+                  )}
                 </div>
               )}
               <Composer

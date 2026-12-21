@@ -257,6 +257,9 @@ export class AgentSession {
     if (!event || event.key !== this.key) return;
     if (event.status === "stopped" || event.status === "failed" || event.status === "success" || event.status === "cancelled") {
       this.rpc.close("the agent stopped");
+      // While starting, the pending request fails with this close and fail()
+      // reports it with the provider's own error output.
+      if (this.state.phase === "starting" || this.state.phase === "failed") return;
       if (this.state.phase !== "ended") {
         this.update((t) => addNotice(t, "The agent stopped.", event.status === "failed" ? "error" : "info"));
         this.set({ phase: "ended", permissions: [] });
@@ -290,6 +293,14 @@ export class AgentSession {
     });
   }
 
+  /** The provider's last error output lines (warnings about deprecations left out), at most 600 characters. */
+  errorOutput(): string {
+    const lines = this.stderr.join("").split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => line && !/DeprecationWarning|--trace-deprecation/.test(line));
+    return lines.slice(-8).join("\n").slice(-600);
+  }
+
   private fail(error: unknown): void {
     let message = error instanceof Error ? error.message : String(error);
     // An agent's error often says what went wrong only in `data`.
@@ -297,6 +308,9 @@ export class AgentSession {
       const data = typeof error.error.data === "string" ? error.error.data : JSON.stringify(error.error.data);
       message = `${message} (${error.error.code}): ${data.slice(0, 600)}`;
     }
+    // A provider that exits on its own says why only on its error output.
+    const output = this.errorOutput();
+    if (output && !message.includes(output.slice(0, 80))) message = `${message}\n${output}`;
     this.update((t) => addNotice(t, message, "error"));
     this.set({ phase: "failed", error: message });
   }

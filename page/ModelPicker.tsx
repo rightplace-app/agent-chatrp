@@ -73,7 +73,7 @@ export function ModelPicker({ open, onClose, agents, agentId, onPickProvider, st
   let empty: string | null = null;
   if (!state) empty = agent ? `Starting ${agent.name}. Its models show in a moment.` : "Choose a provider.";
   else if (phase === "starting") empty = `Starting ${agent?.name ?? "the provider"}. Its models show in a moment.`;
-  else if (phase === "failed") empty = `${agent?.name ?? "The provider"} could not start.`;
+  else if (phase === "failed") empty = `${agent?.name ?? "The provider"} could not start.${state?.error ? ` ${state.error}` : ""}`;
   else if (!modelOption) empty = `${agent?.name ?? "This provider"} offers no model choice.`;
   else if (models.length === 0) empty = "No model matches.";
 
