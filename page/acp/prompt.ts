@@ -12,7 +12,8 @@ export interface Mention { path: string; kind: "file" | "folder" }
 export type ContentBlock =
   | { type: "text"; text: string }
   | { type: "resource_link"; uri: string; name: string; mimeType?: string; size?: number }
-  | { type: "resource"; resource: { uri: string; text: string; mimeType?: string } };
+  | { type: "resource"; resource: { uri: string; text: string; mimeType?: string } | { uri: string; blob: string; mimeType?: string } }
+  | { type: "image"; data: string; mimeType: string; uri?: string };
 
 /** The largest file sent whole; larger ones go as a link the agent reads itself. */
 export const MAX_EMBED_BYTES = 64 * 1024;

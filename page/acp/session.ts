@@ -5,7 +5,7 @@
  */
 import { AcpRpc, AcpRpcError } from "./rpc.js";
 import { LineSplitter } from "./lines.js";
-import { addNotice, addUserText, applyUpdate, emptyTranscript, type Transcript } from "./transcript.js";
+import { addNotice, addUserText, applyUpdate, emptyTranscript, type Attachment, type Transcript } from "./transcript.js";
 import type { ContentBlock } from "./prompt.js";
 
 export const PROTOCOL_VERSION = 1;
@@ -53,6 +53,7 @@ export class AgentSession {
   private permissionSeq = 1;
   private readonly answers = new Map<number, (optionId: string | null) => void>();
   private agentCapabilities: Record<string, unknown> = {};
+  private initialized = false;
   readonly stderr: string[] = [];
 
   constructor(
@@ -117,6 +118,7 @@ export class AgentSession {
         clientInfo: { name: "rightplace-agent-chat", title: "RightPlace Agent Chat", version: "0.1.0" },
       });
       this.agentCapabilities = init?.agentCapabilities ?? {};
+      this.initialized = true;
       this.set({ authMethods: init?.authMethods ?? [] });
       await this.openSession(cwd, previousSessionId);
     } catch (error) {
@@ -150,15 +152,25 @@ export class AgentSession {
 
   /** Whether the agent takes a mentioned file whole (`promptCapabilities.embeddedContext`). */
   get embeddedContext(): boolean {
-    const prompt = this.agentCapabilities.promptCapabilities as { embeddedContext?: unknown } | undefined;
-    return prompt?.embeddedContext === true;
+    return this.promptCapabilities.embeddedContext;
+  }
+
+  /** The agent's prompt capabilities from `initialize`; null until it answered. */
+  get promptCapabilities(): { image: boolean; embeddedContext: boolean; known: boolean } {
+    const prompt = this.agentCapabilities.promptCapabilities as { image?: unknown; embeddedContext?: unknown } | undefined;
+    return { image: prompt?.image === true, embeddedContext: prompt?.embeddedContext === true, known: this.initialized };
+  }
+
+  /** Adds a notice to the chat (for example an attachment the agent cannot take). */
+  notice(text: string, tone: "info" | "error" = "info"): void {
+    this.update((t) => addNotice(t, text, tone));
   }
 
   /** Sends one turn: `text`, or the given content blocks (text first, then mentions; see prompt.ts). */
-  async prompt(text: string, blocks?: ContentBlock[]): Promise<void> {
+  async prompt(text: string, blocks?: ContentBlock[], attachments?: Attachment[]): Promise<void> {
     const sessionId = this.state.sessionId;
     if (!sessionId || this.state.phase === "turn") return;
-    this.update((t) => addUserText(t, text));
+    this.update((t) => addUserText(t, text, attachments));
     this.set({ phase: "turn", error: null });
     try {
       const prompt = blocks?.length ? blocks : [{ type: "text", text }];

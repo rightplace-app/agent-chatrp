@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
-import { ArrowUp, Check, ChevronDown, File, Folder, Settings2, Square, X } from "lucide-react";
+import { ArrowUp, Check, ChevronDown, File, Folder, Paperclip, Settings2, Square, X } from "lucide-react";
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
 } from "@rightplace/ui";
@@ -9,6 +9,7 @@ import { Spinner } from "./Spinner.js";
 import { FolderPicker } from "./FolderPicker.js";
 import { ModelPicker, selectOptions, splitModelName } from "./ModelPicker.js";
 import { mentionsInText, mentionToken, type Mention } from "./acp/prompt.js";
+import { kindOf, MAX_ATTACHMENTS, mimeOf, refusal, sizeProblem, type PendingAttachment } from "./acp/attachments.js";
 import { commandList, commandPrompt, entryList, triggerAt, type CommandItem, type EntryItem, type EntryList, type OwnCommandId } from "./commands.js";
 
 interface Choice { value: string; name: string }
@@ -24,8 +25,10 @@ export interface ComposerProps {
   onText: (text: string) => void;
   /** Called on the first keystroke of a new chat, to start its provider early. */
   onTyping?: () => void;
-  /** Sends the text with the files and folders mentioned in it (paths relative to the chat's folder). */
-  onSend: (text: string, mentions: Mention[]) => void;
+  /** Sends the text with the files and folders mentioned in it (paths relative to the chat's folder) and the attached files. */
+  onSend: (text: string, mentions: Mention[], attachments: PendingAttachment[]) => void;
+  /** Set by the composer: attaches files dropped elsewhere on the page (the chat area). */
+  attachRef?: { current: ((files: File[]) => void) | null };
   /** The folders and files in a folder of the chat's folder (relative path, "" for the chat's folder), for "@". */
   listEntries?: (dir: string) => Promise<EntryList>;
   /** "/new": a new chat. */
@@ -49,7 +52,7 @@ export interface ComposerProps {
  * and its model are chips in the box. While the provider starts, its steps
  * show at the top of the box and typing stays open; a turn turns send into stop.
  */
-export function Composer({ agents, agentId, onPickProvider, state, session, text, onText, onTyping, onSend, listEntries, onNewChat, onRename, autoFocus, focusKey, folder = "", onPickFolder, listFolders, rootName = "Project folder" }: ComposerProps) {
+export function Composer({ agents, agentId, onPickProvider, state, session, text, onText, onTyping, onSend, attachRef, listEntries, onNewChat, onRename, autoFocus, focusKey, folder = "", onPickFolder, listFolders, rootName = "Project folder" }: ComposerProps) {
   const [choosingFolder, setChoosingFolder] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   // Files and folders picked with "@"; one is sent while its token is still in the text.
@@ -59,10 +62,50 @@ export function Composer({ agents, agentId, onPickProvider, state, session, text
   const [active, setActive] = useState(0);
   const [entries, setEntries] = useState<Record<string, EntryList>>({});
   const [hint, setHint] = useState<{ name: string; hint: string } | null>(null);
+  const [attachments, setAttachments] = useState<PendingAttachment[]>([]);
+  const [attachError, setAttachError] = useState<string | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  /** Reads picked, dropped or pasted files into attachments (base64), within the size and count limits. */
+  const addFiles = useCallback((files: File[]) => {
+    if (!files.length) return;
+    onTyping?.();
+    const problems: string[] = [];
+    const reads = files.map((file) => {
+      const mimeType = mimeOf(file.name, file.type);
+      const problem = sizeProblem(file.name, file.size, mimeType);
+      if (problem) { problems.push(problem); return Promise.resolve(null); }
+      return new Promise<PendingAttachment | null>((resolve) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const url = String(reader.result ?? "");
+          resolve({ id: `att-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, name: file.name || "pasted image", mimeType, size: file.size, kind: kindOf(mimeType), data: url.slice(url.indexOf(",") + 1) });
+        };
+        reader.onerror = () => { problems.push(`${file.name} could not be read`); resolve(null); };
+        reader.readAsDataURL(file);
+      });
+    });
+    void Promise.all(reads).then((read) => {
+      const added = read.filter((a): a is PendingAttachment => a !== null);
+      setAttachments((prev) => {
+        const room = Math.max(0, MAX_ATTACHMENTS - prev.length);
+        if (added.length > room) problems.push(`At most ${MAX_ATTACHMENTS} attachments`);
+        return [...prev, ...added.slice(0, room)];
+      });
+      setAttachError(problems.length ? problems.join(" · ") : null);
+      inputRef.current?.focus();
+    });
+  }, [onTyping]);
+  if (attachRef) attachRef.current = addFiles;
   const agent = agents.find((a) => a.id === agentId) ?? session?.agent;
   const phase = state?.phase;
   const turn = phase === "turn";
-  const canSend = text.trim().length > 0 && (phase === undefined || phase === "ready" || phase === "starting");
+  const caps = session ? session.promptCapabilities : { image: false, embeddedContext: false, known: false };
+  const providerName = (agents.find((a) => a.id === agentId) ?? session?.agent)?.name ?? "This provider";
+  const refusals = attachments.map((a) => refusal(a, caps, providerName));
+  const blocked = refusals.find((r) => r !== null) ?? null;
+  const canSend = (text.trim().length > 0 || attachments.length > 0) && !blocked && (phase === undefined || phase === "ready" || phase === "starting");
 
   useEffect(() => { if (autoFocus) inputRef.current?.focus(); }, [autoFocus, agentId, focusKey]);
   useEffect(() => {
@@ -74,8 +117,10 @@ export function Composer({ agents, agentId, onPickProvider, state, session, text
 
   const send = () => {
     const value = text.trim();
-    if (!value || !canSend) return;
-    onSend(value, mentionsInText(value, picked.current.values()));
+    if ((!value && !attachments.length) || !canSend) return;
+    onSend(value, mentionsInText(value, picked.current.values()), attachments);
+    setAttachments([]);
+    setAttachError(null);
     setHint(null);
   };
 
@@ -131,7 +176,7 @@ export function Composer({ agents, agentId, onPickProvider, state, session, text
       } else {
         if (!canSendNow()) { replaceAtCaret(0, `/${item.name}`); return; }
         onText("");
-        onSend(commandPrompt(item.name), []);
+        onSend(commandPrompt(item.name), [], []);
       }
       return;
     }
@@ -210,7 +255,10 @@ export function Composer({ agents, agentId, onPickProvider, state, session, text
           onHover={setActive} onChoose={choose}
         />
       )}
-      <div className="comp-agent-chat-composer__box rounded-2xl border border-border bg-card px-3 pt-3 pb-2 shadow-sm">
+      <div className={`comp-agent-chat-composer__box rounded-2xl border bg-card px-3 pt-3 pb-2 shadow-sm ${dragging ? "comp-agent-chat-composer__box--drop border-primary" : "border-border"}`}
+        onDragOver={(e) => { if (hasFiles(e.dataTransfer)) { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; setDragging(true); } }}
+        onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false); }}
+        onDrop={(e) => { if (!hasFiles(e.dataTransfer)) return; e.preventDefault(); e.stopPropagation(); setDragging(false); addFiles(Array.from(e.dataTransfer.files)); }}>
         {phase === "starting" && agent && (
           <div className="comp-agent-chat-composer__start mb-2 flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-border/60 px-1 pb-2" role="status">
             <Spinner size={14} className="comp-agent-chat-composer__spinner opacity-70" />
@@ -218,6 +266,27 @@ export function Composer({ agents, agentId, onPickProvider, state, session, text
             <span className="opacity-70">·</span>
             <StartStep done={false} now={state?.startStep === "session"}>Opening the conversation</StartStep>
             <span className="comp-agent-chat-composer__start-time ml-auto whitespace-nowrap opacity-70"><Elapsed since={state!.since} /></span>
+          </div>
+        )}
+        {attachments.length > 0 && (
+          <div className="comp-agent-chat-composer__attachments mb-2 flex flex-wrap gap-2">
+            {attachments.map((a, i) => (
+              <span key={a.id} className={`comp-agent-chat-composer__attachment relative flex items-center gap-1.5 rounded-lg border ${refusals[i] ? "comp-agent-chat-composer__attachment--refused border-destructive" : "border-border"} ${a.kind === "image" ? "p-0.5" : "h-10 max-w-56 pr-7 pl-2"}`}
+                data-rp-id={a.id} data-rp-type="agent-chat.attachment" data-rp-label={a.name} title={refusals[i] ?? a.name}>
+                {a.kind === "image" ? (
+                  <img className="comp-agent-chat-composer__thumb size-14 rounded-md object-cover" src={`data:${a.mimeType};base64,${a.data}`} alt={a.name} />
+                ) : (
+                  <><File size={14} className="shrink-0 opacity-70" /><span className="truncate">{a.name}</span></>
+                )}
+                <button type="button" className="comp-agent-chat-composer__attachment-remove absolute -top-1.5 -right-1.5 flex size-5 items-center justify-center rounded-full border border-border bg-card hover:bg-muted"
+                  aria-label={`Remove ${a.name}`} onClick={() => setAttachments((prev) => prev.filter((x) => x.id !== a.id))}><X size={11} /></button>
+              </span>
+            ))}
+          </div>
+        )}
+        {(blocked || attachError) && (
+          <div className="comp-agent-chat-composer__attach-note mb-1.5 px-1 text-destructive" role="alert">
+            {blocked ? `${blocked}. Remove it to send.` : attachError}
           </div>
         )}
         {mentioned.length > 0 && (
@@ -245,11 +314,19 @@ export function Composer({ agents, agentId, onPickProvider, state, session, text
           onChange={(e) => { onText(e.target.value); setCaret(e.target.selectionStart ?? e.target.value.length); if (e.target.value) onTyping?.(); }}
           onSelect={(e) => setCaret(e.currentTarget.selectionStart ?? 0)}
           onKeyDown={onKeyDown}
+          onPaste={(e) => { const files = Array.from(e.clipboardData.files); if (files.length) { e.preventDefault(); addFiles(files); } }}
         />
         {hintShown && (
           <div className="comp-agent-chat-composer__hint px-1 opacity-70">/{hintShown.name} {hintShown.hint}</div>
         )}
         <div className="comp-agent-chat-composer__row mt-1.5 flex items-center gap-1">
+          <button type="button" className="comp-agent-chat-composer__attach flex size-8 items-center justify-center rounded-lg hover:bg-foreground/5"
+            aria-label="Attach images or files" title="Attach images or files" onClick={() => fileInputRef.current?.click()}>
+            <Paperclip size={16} className="opacity-70" />
+          </button>
+          <input ref={fileInputRef} type="file" multiple hidden className="comp-agent-chat-composer__file-input"
+            autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false}
+            onChange={(e) => { addFiles(Array.from(e.target.files ?? [])); e.target.value = ""; }} />
           {modes.length > 0 && (
             <ChipMenu
               className="comp-agent-chat-composer__mode" label="Mode"
@@ -388,6 +465,10 @@ function ChipMenu({ className, label, trigger, choices, current, onPick }: {
       </DropdownMenuContent>
     </DropdownMenu>
   );
+}
+
+function hasFiles(transfer: DataTransfer | null): boolean {
+  return !!transfer && Array.from(transfer.types).includes("Files");
 }
 
 function folderName(path: string): string {

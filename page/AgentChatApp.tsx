@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { useSidebarHost, type AppletCtx, type SidebarAction, type SidebarHostMenuPresenter, type SidebarModel } from "@rightplace/applet-sdk/v2";
 import { Archive, ArchiveRestore, Pencil, Trash2 } from "lucide-react";
 import { Button, ConfirmDialog, Input, Modal } from "@rightplace/ui";
@@ -7,7 +7,8 @@ import { Composer, Elapsed } from "./Composer.js";
 import { ProviderMark } from "./providerMarks.js";
 import { Spinner } from "./Spinner.js";
 import { Thread } from "./Thread.js";
-import { buildPrompt, type Mention } from "./acp/prompt.js";
+import { buildPrompt, type ContentBlock, type Mention } from "./acp/prompt.js";
+import { attachmentBlocks, recorded, type PendingAttachment } from "./acp/attachments.js";
 import type { EntryList } from "./commands.js";
 
 const A = "@rightplace/agent-chat";
@@ -59,10 +60,11 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
   const sessions = useRef(new Map<string, AgentSession>());
   const savedIds = useRef(new Set<string>());
   const draftSessionIds = useRef(new Map<string, string>());
-  const queued = useRef(new Map<string, { text: string; mentions: Mention[] }>());
+  const queued = useRef(new Map<string, { text: string; mentions: Mention[]; attachments: PendingAttachment[] }>());
   /** Each chat's folder relative to the project folder, for reading the files mentioned in it. */
   const relFolders = useRef(new Map<string, string>());
   const chatsRef = useRef<ChatRecord[]>([]);
+  const draftAttachRef = useRef<((files: File[]) => void) | null>(null);
   chatsRef.current = chats;
   const [states, setStates] = useState<Record<string, SessionState>>({});
 
@@ -246,18 +248,27 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
   }, [call]);
 
   /** Sends a turn with its mentions as ACP content blocks (resource_link, or the file whole when the provider takes it). */
-  const promptWith = useCallback((key: string, text: string, mentions: Mention[]) => {
+  const promptWith = useCallback((key: string, text: string, mentions: Mention[], attachments: PendingAttachment[] = []) => {
     const session = sessions.current.get(key);
     if (!session) return;
     const cwd = session.snapshot.cwd;
-    if (!mentions.length || !cwd) { void session.prompt(text); return; }
+    // Attachments the provider cannot take are left out, and the chat says so.
+    const { blocks: attached, refused } = attachmentBlocks(attachments, session.promptCapabilities, session.agent.name);
+    for (const r of refused) session.notice(`${r.name} was not sent: ${r.reason}.`, "error");
+    const sent = attachments.filter((a) => !refused.some((r) => r.name === a.name));
+    const finish = (blocks: ContentBlock[]) => {
+      const all = [...blocks.filter((b) => b.type !== "text" || b.text), ...attached];
+      if (!all.length) return;
+      void session.prompt(text, all, recorded(sent));
+    };
+    if (!mentions.length || !cwd) { finish([{ type: "text", text }]); return; }
     const base = relFolders.current.get(key) ?? chatsRef.current.find((c) => c.id === key)?.cwd ?? "";
     const read = async (path: string) => {
       const full = [base, path].filter(Boolean).join("/");
       const result = (await call("readFile", { path: full })) as { text?: string } | null;
       return typeof result?.text === "string" ? result.text : null;
     };
-    void buildPrompt(text, mentions, { cwd, embeddedContext: session.embeddedContext, read }).then((blocks) => session.prompt(text, blocks));
+    void buildPrompt(text, mentions, { cwd, embeddedContext: session.embeddedContext, read }).then(finish);
   }, [call]);
 
   const listFolders = useCallback(async (path: string) => {
@@ -276,13 +287,13 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
   }, []);
 
   /** Sends a message; a message sent while the provider is starting goes out once it is ready. */
-  const deliver = useCallback((key: string, text: string, mentions: Mention[] = []) => {
+  const deliver = useCallback((key: string, text: string, mentions: Mention[] = [], attachments: PendingAttachment[] = []) => {
     const session = sessions.current.get(key);
-    if (session && session.snapshot.phase === "ready") promptWith(key, text, mentions);
-    else queued.current.set(key, { text, mentions });
+    if (session && session.snapshot.phase === "ready") promptWith(key, text, mentions, attachments);
+    else queued.current.set(key, { text, mentions, attachments });
   }, [promptWith]);
 
-  const sendFromDraft = useCallback(async (text: string, mentions: Mention[] = []) => {
+  const sendFromDraft = useCallback(async (text: string, mentions: Mention[] = [], attachments: PendingAttachment[] = []) => {
     const agentId = draftAgentId;
     if (!agentId || !agentOf(agentId)) return;
     const draft = draftRef.current;
@@ -299,10 +310,10 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
     const agentSessionId = draftSessionIds.current.get(key) ?? null;
     draftSessionIds.current.delete(key);
     relFolders.current.set(key, cwd);
-    deliver(key, text, mentions);
+    deliver(key, text, mentions, attachments);
     setSelected(key);
     try {
-      const saved = (await call("saveChat", { chat: { id: key, agentId, title: titleFrom(text), titleBy: "first", agentSessionId, cwd: cwd || null } })) as { chat: ChatRecord };
+      const saved = (await call("saveChat", { chat: { id: key, agentId, title: titleFrom(text || attachments.map((a) => a.name).join(", ")), titleBy: "first", agentSessionId, cwd: cwd || null } })) as { chat: ChatRecord };
       setChats((prev) => [saved.chat, ...prev.filter((c) => c.id !== key)]);
     } catch (cause) {
       setError(String(cause));
@@ -311,11 +322,11 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
 
   // A queued message goes out when its session becomes ready; if the start fails it returns to the box.
   useEffect(() => {
-    for (const [key, { text, mentions }] of queued.current) {
+    for (const [key, { text, mentions, attachments }] of queued.current) {
       const phase = states[key]?.phase;
       if (phase === "ready") {
         queued.current.delete(key);
-        promptWith(key, text, mentions);
+        promptWith(key, text, mentions, attachments);
       } else if (phase === "failed" || phase === "ended") {
         queued.current.delete(key);
         setTexts((prev) => ({ ...prev, [key]: prev[key] || text }));
@@ -527,7 +538,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
             text={texts[session.key] ?? ""} onText={(t) => setTexts((prev) => ({ ...prev, [session.key]: t }))}
             agents={agents ?? []}
             openLink={openLink}
-            onSend={(t, mentions) => { setTexts((prev) => ({ ...prev, [session.key]: "" })); deliver(session.key, t, mentions); touch(session.key); }}
+            onSend={(t, mentions, attachments) => { setTexts((prev) => ({ ...prev, [session.key]: "" })); deliver(session.key, t, mentions, attachments); touch(session.key); }}
             listEntries={(dir) => listEntriesIn(chat?.cwd ?? relFolders.current.get(session.key) ?? "", dir)}
             onNewChat={newChat}
             onRename={chat ? () => { setRenameText(chatTitle(chat)); setRenaming(chat); } : undefined}
@@ -546,7 +557,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
             No provider is turned on. Turn one on in Settings &gt; AI tools under Chat in RightPlace.
           </div>
         ) : (
-          <div className="comp-agent-chat-new flex min-h-0 flex-1 flex-col justify-center px-4 pb-[12vh]">
+          <div className="comp-agent-chat-new flex min-h-0 flex-1 flex-col justify-center px-4 pb-[12vh]" {...fileDrop(draftAttachRef)}>
             <div className="comp-agent-chat-new__column mx-auto w-full max-w-4xl">
               {draftAgent && (
                 <div className="comp-agent-chat-new__hello mb-6 flex flex-col items-center gap-2 text-center">
@@ -571,9 +582,10 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
                 onPickFolder={pickDraftFolder}
                 listFolders={listFolders}
                 rootName={projectFolderName}
-                onSend={(t, mentions) => void sendFromDraft(t, mentions)}
+                onSend={(t, mentions, attachments) => void sendFromDraft(t, mentions, attachments)}
                 listEntries={(dir) => listEntriesIn(draftCwd, dir)}
                 onNewChat={newChat}
+                attachRef={draftAttachRef}
                 autoFocus
                 focusKey={newChatTick}
               />
@@ -608,10 +620,11 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
 }
 
 function ChatView({ session, state, text, onText, onSend, agents, openLink, listEntries, onNewChat, onRename }: {
-  session: AgentSession; state: SessionState; text: string; onText: (t: string) => void; onSend: (t: string, mentions: Mention[]) => void; agents: AgentInfo[];
+  session: AgentSession; state: SessionState; text: string; onText: (t: string) => void; onSend: (t: string, mentions: Mention[], attachments: PendingAttachment[]) => void; agents: AgentInfo[];
   openLink: (href: string) => void; listEntries: (dir: string) => Promise<EntryList>; onNewChat: () => void; onRename?: () => void;
 }) {
   const items = state.transcript.items;
+  const attachRef = useRef<((files: File[]) => void) | null>(null);
   // An opened chat loads its conversation first: message skeletons, no input.
   const loading = state.phase === "starting" && items.length === 0;
   if (loading) {
@@ -663,7 +676,7 @@ function ChatView({ session, state, text, onText, onSend, agents, openLink, list
     </>
   ) : null;
   return (
-    <div className="comp-agent-chat-view flex min-h-0 flex-1 flex-col">
+    <div className="comp-agent-chat-view flex min-h-0 flex-1 flex-col" {...fileDrop(attachRef)}>
       <Thread key={session.key} items={items} agent={session.agent} live={state.phase === "turn"}
         followKey={`${state.phase}:${state.permissions.length}`} footer={footer} openLink={openLink} />
       <div className="comp-agent-chat-view__dock shrink-0 px-4 pt-2 pb-4">
@@ -671,12 +684,21 @@ function ChatView({ session, state, text, onText, onSend, agents, openLink, list
           <Composer
             agents={agents} agentId={session.agent.id} state={state} session={session}
             text={text} onText={onText} onSend={onSend} autoFocus
-            listEntries={listEntries} onNewChat={onNewChat} onRename={onRename}
+            listEntries={listEntries} onNewChat={onNewChat} onRename={onRename} attachRef={attachRef}
           />
         </div>
       </div>
     </div>
   );
+}
+
+/** Files dropped anywhere on the chat area go to the composer's attachments. */
+function fileDrop(attach: { current: ((files: File[]) => void) | null }) {
+  const hasFiles = (t: DataTransfer | null) => !!t && Array.from(t.types).includes("Files");
+  return {
+    onDragOver: (e: DragEvent) => { if (hasFiles(e.dataTransfer)) { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; } },
+    onDrop: (e: DragEvent) => { if (!hasFiles(e.dataTransfer)) return; e.preventDefault(); attach.current?.(Array.from(e.dataTransfer.files)); },
+  };
 }
 
 /** A chat's title from its first message: the first line, at most 60 characters. */

@@ -2,13 +2,23 @@
  * Folds ACP `session/update` notifications into chat items. Pure: the view
  * reads items, never agent names (design §1.3: the UI reads capabilities).
  */
+/**
+ * A file or image the person sent with a prompt, as the thread draws it.
+ * `dataUrl` (images only) is the thumbnail source, `data:<mime>;base64,...`.
+ */
+export interface Attachment { id: string; name: string; mimeType: string; size: number; kind: "image" | "file"; dataUrl?: string }
+
 export interface DiffItem { path: string; oldText: string | null; newText: string }
 
+/** An image the agent or a tool returned (an ACP image block): base64 `data` (no data: prefix) and/or a `uri`. */
+export interface ImageRef { mimeType: string; data?: string; uri?: string }
+
 export type ChatItem =
-  | { id: string; kind: "user"; text: string }
+  | { id: string; kind: "user"; text: string; attachments?: Attachment[] }
   | { id: string; kind: "agent"; text: string }
+  | { id: string; kind: "image"; images: ImageRef[] }
   | { id: string; kind: "thought"; text: string }
-  | { id: string; kind: "tool"; toolCallId: string; title: string; toolKind: string; status: string; text: string; diffs: DiffItem[]; locations: string[] }
+  | { id: string; kind: "tool"; toolCallId: string; title: string; toolKind: string; status: string; text: string; diffs: DiffItem[]; locations: string[]; images?: ImageRef[] }
   | { id: string; kind: "plan"; entries: { content: string; status: string; priority?: string }[] }
   | { id: string; kind: "notice"; text: string; tone: "info" | "error" };
 
@@ -31,12 +41,65 @@ const nextId = (prefix: string) => `${prefix}-${++counter}`;
 
 type Json = Record<string, unknown>;
 
+/** The image of an ACP image block, or null. */
+export function imageOf(content: unknown): ImageRef | null {
+  const block = content as Json | undefined;
+  if (!block || block.type !== "image") return null;
+  const data = typeof block.data === "string" && block.data ? block.data : undefined;
+  const uri = typeof block.uri === "string" && block.uri ? block.uri : undefined;
+  if (!data && !uri) return null;
+  return { mimeType: typeof block.mimeType === "string" ? block.mimeType : "image/png", ...(data ? { data } : {}), ...(uri ? { uri } : {}) };
+}
+
 function textOf(content: unknown): string {
   const block = content as Json | undefined;
   if (!block) return "";
   if (block.type === "text" && typeof block.text === "string") return block.text;
+  if (block.type === "image") return "";
   if (block.type === "resource_link" && typeof block.uri === "string") return `[${String(block.name ?? block.uri)}]`;
   return block.type ? `[${String(block.type)}]` : "";
+}
+
+/** An attachment from a replayed prompt block (`image`, `resource`, `resource_link`), or null for text. */
+function attachmentOf(content: unknown): Attachment | null {
+  const block = content as Json | undefined;
+  if (!block) return null;
+  if (block.type === "image" && typeof block.data === "string") {
+    const mimeType = String(block.mimeType ?? "image/png");
+    const name = typeof block.uri === "string" ? nameOfUri(block.uri) : "image";
+    return { id: nextId("att"), name, mimeType, size: Math.floor((block.data.length * 3) / 4), kind: "image", dataUrl: `data:${mimeType};base64,${block.data}` };
+  }
+  if (block.type === "resource_link" && typeof block.uri === "string") {
+    return { id: nextId("att"), name: String(block.name ?? nameOfUri(block.uri)), mimeType: String(block.mimeType ?? ""), size: Number(block.size ?? 0), kind: "file" };
+  }
+  if (block.type === "resource") {
+    const resource = (block.resource ?? {}) as Json;
+    const uri = String(resource.uri ?? "");
+    const size = typeof resource.text === "string" ? resource.text.length : typeof resource.blob === "string" ? Math.floor((resource.blob.length * 3) / 4) : 0;
+    return { id: nextId("att"), name: nameOfUri(uri), mimeType: String(resource.mimeType ?? ""), size, kind: "file" };
+  }
+  return null;
+}
+
+function nameOfUri(uri: string): string {
+  const last = uri.replace(/\/+$/, "").split("/").pop() ?? uri;
+  try { return decodeURIComponent(last) || uri; } catch { return last || uri; }
+}
+
+/** A replayed user block: text joins the prompt; a file or image joins its attachments. */
+function appendUser(items: ChatItem[], content: unknown): ChatItem[] {
+  const attachment = attachmentOf(content);
+  if (!attachment) return appendText(items, "user", textOf(content));
+  const last = items[items.length - 1];
+  if (last && last.kind === "user") return [...items.slice(0, -1), { ...last, attachments: [...(last.attachments ?? []), attachment] }];
+  return [...items, { id: nextId("user"), kind: "user", text: "", attachments: [attachment] }];
+}
+
+/** An image the agent sends joins the image item just before it, else starts one. */
+function appendImage(items: ChatItem[], image: ImageRef): ChatItem[] {
+  const last = items[items.length - 1];
+  if (last && last.kind === "image") return [...items.slice(0, -1), { ...last, images: [...last.images, image] }];
+  return [...items, { id: nextId("image"), kind: "image", images: [image] }];
 }
 
 function appendText(items: ChatItem[], kind: "user" | "agent" | "thought", text: string): ChatItem[] {
@@ -46,19 +109,22 @@ function appendText(items: ChatItem[], kind: "user" | "agent" | "thought", text:
   return [...items, { id: nextId(kind), kind, text }];
 }
 
-function toolContent(content: unknown): { text: string; diffs: DiffItem[] } {
+function toolContent(content: unknown): { text: string; diffs: DiffItem[]; images: ImageRef[] } {
   let text = "";
   const diffs: DiffItem[] = [];
+  const images: ImageRef[] = [];
   for (const part of (Array.isArray(content) ? content : []) as Json[]) {
     if (part.type === "diff") {
       diffs.push({ path: String(part.path ?? ""), oldText: (part.oldText as string | null | undefined) ?? null, newText: String(part.newText ?? "") });
     } else if (part.type === "content") {
-      text += textOf(part.content);
+      const image = imageOf(part.content);
+      if (image) images.push(image);
+      else text += textOf(part.content);
     } else if (part.type === "terminal") {
       text += "[terminal]";
     }
   }
-  return { text, diffs };
+  return { text, diffs, images };
 }
 
 function locationsOf(value: unknown): string[] {
@@ -75,7 +141,7 @@ function upsertTool(items: ChatItem[], update: Json, create: boolean): ChatItem[
       id: nextId("tool"), kind: "tool", toolCallId,
       title: String(update.title ?? update.name ?? "Tool"), toolKind: String(update.kind ?? "other"),
       status: String(update.status ?? "pending"), text: content?.text ?? "", diffs: content?.diffs ?? [],
-      locations: locationsOf(update.locations),
+      locations: locationsOf(update.locations), ...(content?.images.length ? { images: content.images } : {}),
     }];
   }
   const current = items[index] as Extract<ChatItem, { kind: "tool" }>;
@@ -86,6 +152,7 @@ function upsertTool(items: ChatItem[], update: Json, create: boolean): ChatItem[
     status: update.status !== undefined ? String(update.status) : current.status,
     text: content ? content.text : current.text,
     diffs: content ? content.diffs : current.diffs,
+    images: content ? (content.images.length ? content.images : undefined) : current.images,
     locations: update.locations !== undefined ? locationsOf(update.locations) : current.locations,
   };
   return [...items.slice(0, index), next, ...items.slice(index + 1)];
@@ -95,9 +162,12 @@ function upsertTool(items: ChatItem[], update: Json, create: boolean): ChatItem[
 export function applyUpdate(state: Transcript, update: Json): Transcript {
   switch (update.sessionUpdate) {
     case "user_message_chunk":
-      return { ...state, items: appendText(state.items, "user", textOf(update.content)) };
-    case "agent_message_chunk":
+      return { ...state, items: appendUser(state.items, update.content) };
+    case "agent_message_chunk": {
+      const image = imageOf(update.content);
+      if (image) return { ...state, items: appendImage(state.items, image) };
       return { ...state, items: appendText(state.items, "agent", textOf(update.content)) };
+    }
     case "agent_thought_chunk":
       return { ...state, items: appendText(state.items, "thought", textOf(update.content)) };
     case "tool_call":
@@ -127,8 +197,9 @@ export function applyUpdate(state: Transcript, update: Json): Transcript {
   }
 }
 
-export function addUserText(state: Transcript, text: string): Transcript {
-  return { ...state, items: [...state.items, { id: nextId("user"), kind: "user", text }] };
+export function addUserText(state: Transcript, text: string, attachments?: Attachment[]): Transcript {
+  const item: ChatItem = attachments?.length ? { id: nextId("user"), kind: "user", text, attachments } : { id: nextId("user"), kind: "user", text };
+  return { ...state, items: [...state.items, item] };
 }
 
 export function addNotice(state: Transcript, text: string, tone: "info" | "error" = "info"): Transcript {
