@@ -6,6 +6,7 @@ import { AgentSession, type AgentInfo, type SessionHost, type SessionState } fro
 import { Composer, Elapsed } from "./Composer.js";
 import { ProviderMark } from "./providerMarks.js";
 import { Spinner } from "./Spinner.js";
+import { PermissionCard } from "./PermissionCard.js";
 import { Thread } from "./Thread.js";
 import { openWebLink } from "./openLink.js";
 import type { ResolveImage } from "./remoteImages.js";
@@ -714,17 +715,7 @@ function ChatView({ session, state, dropContext, text, onText, onSend, agents, o
   const footer = (state.permissions.length > 0 || (state.authMethods.length > 0 && state.phase === "auth") || state.phase === "turn") ? (
     <>
       {state.permissions.map((ask) => (
-        <div key={ask.id} className="comp-agent-chat-view__permission rounded-lg border border-border p-3" role="group" aria-label="Permission request">
-          <p className="comp-agent-chat-view__permission-title mb-2 font-medium">{ask.title}</p>
-          <div className="flex flex-wrap gap-2">
-            {ask.options.map((option) => (
-              <Button key={option.optionId} size="sm" variant={option.kind.startsWith("allow") ? "default" : "outline"}
-                className="comp-agent-chat-view__permission-option" onClick={() => session.answerPermission(ask.id, option.optionId)}>
-                {option.name}
-              </Button>
-            ))}
-          </div>
-        </div>
+        <PermissionCard key={ask.id} title={ask.title} options={ask.options} onAnswer={(optionId) => session.answerPermission(ask.id, optionId)} />
       ))}
       {state.authMethods.length > 0 && state.phase === "auth" && (
         <div className="comp-agent-chat-view__auth flex flex-wrap gap-2">
