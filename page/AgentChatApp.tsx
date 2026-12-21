@@ -15,7 +15,7 @@ const LAST_CHAT_KEY = "lastChatId";
 /** View state key: whether the Archived section is open (per Resource). */
 const ARCHIVED_OPEN_KEY = "archivedOpen";
 
-interface ChatRecord { id: string; agentId: string; agentSessionId: string | null; title: string; titleBy?: string; createdAt: number; lastUsedAt: number; archivedAt?: number | null }
+interface ChatRecord { id: string; agentId: string; agentSessionId: string | null; title: string; titleBy?: string; createdAt: number; lastUsedAt: number; archivedAt?: number | null; cwd?: string | null }
 
 type Methods = Record<string, (params: Record<string, unknown>) => Promise<unknown>>;
 
@@ -28,7 +28,7 @@ function newId(): string {
 }
 
 /** A new chat before its first message: its provider and, once started, its session key. */
-interface Draft { key: string; agentId: string; started: boolean }
+interface Draft { key: string; agentId: string; started: boolean; cwd: string }
 
 /**
  * Agent Chat: the providers come from Core (Settings > AI tools). A new chat
@@ -113,7 +113,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
   const agentOf = useCallback((id: string | undefined) => agents?.find((a) => a.id === id), [agents]);
 
   /** Starts a session for `key`; the chat record is written only once the chat is saved. */
-  const startSession = useCallback((key: string, agent: AgentInfo, previousSessionId: string | null) => {
+  const startSession = useCallback((key: string, agent: AgentInfo, previousSessionId: string | null, cwd: string | null = null) => {
     const session = new AgentSession(
       host, key, agent,
       (state) => setStates((prev) => ({ ...prev, [key]: state })),
@@ -127,7 +127,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
     );
     sessions.current.set(key, session);
     setStates((prev) => ({ ...prev, [key]: session.snapshot }));
-    void session.start(previousSessionId);
+    void session.start(previousSessionId, cwd);
   }, [host, call, refresh]);
 
   const stopSession = useCallback(async (key: string) => {
@@ -147,7 +147,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
       return;
     }
     setError(null);
-    startSession(chat.id, agent, chat.agentSessionId);
+    startSession(chat.id, agent, chat.agentSessionId, chat.cwd ?? null);
   }, [agentOf, startSession]);
 
   // The chat that was open last time, per Resource (ctx.sdk.viewState, kept in
@@ -188,21 +188,54 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
   /** Starts the new chat's provider (typing has begun, or a provider was picked). */
   const draftRef = useRef(draft);
   draftRef.current = draft;
+  // The folder a new chat runs in, relative to the project folder ("" is the
+  // project folder). It stays for the next new chat on this page.
+  const [draftCwd, setDraftCwd] = useState("");
+  const draftCwdRef = useRef(draftCwd);
+  draftCwdRef.current = draftCwd;
   const warmDraft = useCallback((agentId: string | null) => {
     if (!agentId) return;
     const agent = agentOf(agentId);
     if (!agent) return;
     const current = draftRef.current;
-    if (current?.started && current.agentId === agentId) return;
+    const cwd = draftCwdRef.current;
+    if (current?.started && current.agentId === agentId && current.cwd === cwd) return;
     if (current?.started) void stopSession(current.key);
     const key = current && !current.started ? current.key : newId();
-    const next = { key, agentId, started: true };
+    const next = { key, agentId, started: true, cwd };
     draftRef.current = next;
     setDraft(next);
-    startSession(key, agent, null);
+    startSession(key, agent, null, cwd || null);
   }, [agentOf, startSession, stopSession]);
 
   const pickDraftProvider = warmDraft;
+
+  /** Chooses the new chat's folder; a provider already started for it starts again there. */
+  const pickDraftFolder = useCallback((cwd: string) => {
+    draftCwdRef.current = cwd;
+    setDraftCwd(cwd);
+    const current = draftRef.current;
+    if (current?.started && current.cwd !== cwd) warmDraft(current.agentId);
+  }, [warmDraft]);
+
+  // The project folder's name, learned from any started provider: its folder
+  // minus the part chosen inside the project.
+  const projectFolderName = useMemo(() => {
+    for (const [key, state] of Object.entries(states)) {
+      if (!state.cwd) continue;
+      const relative = draft?.key === key ? draft.cwd : chats.find((c) => c.id === key)?.cwd ?? "";
+      const parts = state.cwd.split(/[\\/]/).filter(Boolean);
+      const depth = relative ? relative.split("/").length : 0;
+      const name = parts[parts.length - 1 - depth];
+      if (name) return name;
+    }
+    return "Project folder";
+  }, [states, draft, chats]);
+
+  const listFolders = useCallback(async (path: string) => {
+    const result = (await call("listFolders", { path })) as { folders?: string[] };
+    return result?.folders ?? [];
+  }, [call]);
 
   // A new chat is always visible: an empty composer, focused, even when the
   // new-chat page is already shown.
@@ -225,11 +258,12 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
     const agentId = draftAgentId;
     if (!agentId || !agentOf(agentId)) return;
     const draft = draftRef.current;
+    const cwd = draftCwdRef.current;
     let key = draft?.key ?? newId();
-    if (!draft?.started || draft.agentId !== agentId) {
+    if (!draft?.started || draft.agentId !== agentId || draft.cwd !== cwd) {
       if (draft?.started) void stopSession(draft.key);
       key = newId();
-      startSession(key, agentOf(agentId)!, null);
+      startSession(key, agentOf(agentId)!, null, cwd || null);
     }
     setDraft(null);
     setTexts((prev) => ({ ...prev, new: "" }));
@@ -239,7 +273,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
     deliver(key, text);
     setSelected(key);
     try {
-      const saved = (await call("saveChat", { chat: { id: key, agentId, title: titleFrom(text), titleBy: "first", agentSessionId } })) as { chat: ChatRecord };
+      const saved = (await call("saveChat", { chat: { id: key, agentId, title: titleFrom(text), titleBy: "first", agentSessionId, cwd: cwd || null } })) as { chat: ChatRecord };
       setChats((prev) => [saved.chat, ...prev.filter((c) => c.id !== key)]);
     } catch (cause) {
       setError(String(cause));
@@ -500,6 +534,10 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
                 text={texts.new ?? ""}
                 onText={(t) => setTexts((prev) => ({ ...prev, new: t }))}
                 onTyping={() => warmDraft(draftAgentId)}
+                folder={draftCwd}
+                onPickFolder={pickDraftFolder}
+                listFolders={listFolders}
+                rootName={projectFolderName}
                 onSend={(t) => void sendFromDraft(t)}
                 autoFocus
                 focusKey={newChatTick}

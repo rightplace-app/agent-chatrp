@@ -29,6 +29,11 @@ const SCHEMA: &str = "CREATE TABLE chats (
 const TITLE_BY_COLUMN: &str = "ALTER TABLE chats ADD COLUMN title_by TEXT NOT NULL DEFAULT ''";
 /// When the person archived the chat (ms); NULL while it is in the list.
 const ARCHIVED_COLUMN: &str = "ALTER TABLE chats ADD COLUMN archived_at INTEGER";
+/// The folder the chat's provider runs in, relative to the project folder
+/// ('' or NULL: the project folder itself). Fixed once the chat is saved.
+const CWD_COLUMN: &str = "ALTER TABLE chats ADD COLUMN cwd TEXT";
+/// Folders not offered in the folder list: hidden ones and package caches.
+const SKIPPED_FOLDERS: [&str; 3] = ["node_modules", "target", "dist"];
 
 rp_applet_guest::methods! {
     health => health,
@@ -36,6 +41,7 @@ rp_applet_guest::methods! {
     listChats => list_chats,
     saveChat => save_chat,
     deleteChat => delete_chat,
+    listFolders => list_folders,
     archiveChat => archive_chat,
     startAgent => start_agent,
     sendToAgent => send_to_agent,
@@ -59,7 +65,7 @@ fn now() -> i64 {
 }
 
 fn migrate(ctx: &Ctx) -> Result<(), MethodError> {
-    ctx.op("resourceDb.migrate", json!({ "database": DB, "migrations": [{ "id": "001", "sql": SCHEMA }, { "id": "002", "sql": TITLE_BY_COLUMN }, { "id": "003", "sql": ARCHIVED_COLUMN }] }))?;
+    ctx.op("resourceDb.migrate", json!({ "database": DB, "migrations": [{ "id": "001", "sql": SCHEMA }, { "id": "002", "sql": TITLE_BY_COLUMN }, { "id": "003", "sql": ARCHIVED_COLUMN }, { "id": "004", "sql": CWD_COLUMN }] }))?;
     Ok(())
 }
 
@@ -69,6 +75,7 @@ fn chat_json(row: &Value) -> Value {
         "title": row["title"], "titleBy": row["title_by"], "folderId": row["folder_id"],
         "createdAt": row["created_at"], "lastUsedAt": row["last_used_at"],
         "archivedAt": row.get("archived_at").cloned().unwrap_or(Value::Null),
+        "cwd": row.get("cwd").cloned().unwrap_or(Value::Null),
     })
 }
 
@@ -95,6 +102,7 @@ fn save_chat(ctx: &Ctx, params: Value) -> R {
     let chat = params.get("chat").filter(|chat| chat.is_object()).ok_or_else(|| bad("chat is required"))?;
     let id = text(chat, "id")?;
     let agent_id = text(chat, "agentId")?;
+    let cwd = relative_folder(chat.get("cwd"))?;
     let title_by = match opt_text(chat, "titleBy").as_deref() {
         None => None,
         Some(by @ ("first" | "agent" | "person")) => Some(by.to_owned()),
@@ -106,15 +114,16 @@ fn save_chat(ctx: &Ctx, params: Value) -> R {
         "resourceDb.execute",
         json!({
             "database": DB,
-            "sql": "INSERT INTO chats (id, agent_id, agent_session_id, title, title_by, folder_id, created_at, last_used_at)
-                    VALUES (?1, ?2, ?3, COALESCE(?4, ''), COALESCE(?7, ''), ?5, ?6, ?6)
+            "sql": "INSERT INTO chats (id, agent_id, agent_session_id, title, title_by, folder_id, created_at, last_used_at, cwd)
+                    VALUES (?1, ?2, ?3, COALESCE(?4, ''), COALESCE(?7, ''), ?5, ?6, ?6, ?8)
                     ON CONFLICT(id) DO UPDATE SET
                       agent_session_id = COALESCE(excluded.agent_session_id, chats.agent_session_id),
                       title = CASE WHEN ?4 IS NULL OR (CASE COALESCE(?7, '') WHEN 'person' THEN 3 WHEN 'agent' THEN 2 WHEN 'first' THEN 1 ELSE 0 END) < (CASE chats.title_by WHEN 'person' THEN 3 WHEN 'agent' THEN 2 WHEN 'first' THEN 1 ELSE 0 END) THEN chats.title ELSE excluded.title END,
                       title_by = CASE WHEN ?4 IS NULL OR (CASE COALESCE(?7, '') WHEN 'person' THEN 3 WHEN 'agent' THEN 2 WHEN 'first' THEN 1 ELSE 0 END) < (CASE chats.title_by WHEN 'person' THEN 3 WHEN 'agent' THEN 2 WHEN 'first' THEN 1 ELSE 0 END) THEN chats.title_by ELSE excluded.title_by END,
                       folder_id = COALESCE(excluded.folder_id, chats.folder_id),
+                      cwd = COALESCE(chats.cwd, excluded.cwd),
                       last_used_at = excluded.last_used_at",
-            "params": [id, agent_id, opt_text(chat, "agentSessionId"), opt_text(chat, "title"), opt_text(chat, "folderId"), at, title_by],
+            "params": [id, agent_id, opt_text(chat, "agentSessionId"), opt_text(chat, "title"), opt_text(chat, "folderId"), at, title_by, cwd],
         }),
     )?;
     let rows = ctx.op("resourceDb.query", json!({ "database": DB, "sql": "SELECT * FROM chats WHERE id = ?1", "params": [id] }))?;
@@ -143,10 +152,54 @@ fn archive_chat(ctx: &Ctx, params: Value) -> R {
     Ok(json!({ "chat": chat_json(&row) }))
 }
 
+/// A folder relative to the project folder: `None` for the project folder
+/// itself; refused when it is absolute or leaves the project (Core checks again).
+fn relative_folder(value: Option<&Value>) -> Result<Option<String>, MethodError> {
+    let path = match value {
+        None | Some(Value::Null) => return Ok(None),
+        Some(Value::String(path)) => path.trim_matches('/').to_owned(),
+        Some(_) => return Err(bad("cwd must be a folder path")),
+    };
+    if path.is_empty() {
+        return Ok(None);
+    }
+    if path.len() > 1024 || path.starts_with('/') || path.contains('\\') || path.contains('\0')
+        || path.split('/').any(|part| part.is_empty() || part == "." || part == "..")
+    {
+        return Err(bad("cwd must be a folder inside the project"));
+    }
+    Ok(Some(path))
+}
+
 fn start_agent(ctx: &Ctx, params: Value) -> R {
     let key = text(&params, "key")?;
     let agent_id = text(&params, "agentId")?;
-    Ok(ctx.op("agents.start", json!({ "key": key, "agentId": agent_id, "event": OUTPUT_EVENT, "statusEvent": STATUS_EVENT }))?)
+    let mut start = json!({ "key": key, "agentId": agent_id, "event": OUTPUT_EVENT, "statusEvent": STATUS_EVENT });
+    if let Some(cwd) = relative_folder(params.get("cwd"))? {
+        start["cwd"] = json!(cwd);
+    }
+    Ok(ctx.op("agents.start", start)?)
+}
+
+/// The folders inside `path` (relative to the project folder, '' for the
+/// project folder), sorted by name; hidden folders and package caches skipped.
+fn list_folders(ctx: &Ctx, params: Value) -> R {
+    let path = relative_folder(params.get("path"))?.unwrap_or_default();
+    let entries = ctx.op("project.readDir", json!({ "path": path }))?;
+    let mut folders: Vec<String> = entries
+        .as_array()
+        .map(|entries| {
+            entries
+                .iter()
+                .filter(|entry| entry["type"] == "directory")
+                .filter_map(|entry| entry["name"].as_str())
+                .filter(|name| !name.starts_with('.') && !SKIPPED_FOLDERS.contains(name))
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default();
+    folders.sort_by_key(|name| name.to_lowercase());
+    Ok(json!({ "path": path, "folders": folders }))
 }
 
 fn send_to_agent(ctx: &Ctx, params: Value) -> R {
@@ -196,6 +249,37 @@ mod tests {
         assert!(save_chat(&ctx(), json!({ "chat": { "id": "c" } })).is_err());
         assert!(delete_chat(&ctx(), json!({})).is_err());
         assert!(archive_chat(&ctx(), json!({ "id": "c" })).is_err());
+    }
+
+    #[test]
+    fn folders_stay_inside_the_project() {
+        assert_eq!(relative_folder(None).unwrap(), None);
+        assert_eq!(relative_folder(Some(&json!(""))).unwrap(), None);
+        assert_eq!(relative_folder(Some(&json!("apps/web/"))).unwrap(), Some("apps/web".into()));
+        for bad_path in ["../x", "a/../b", "a//b", "./a"] {
+            assert!(relative_folder(Some(&json!(bad_path))).is_err(), "{bad_path}");
+        }
+        set_op_handler(|name, params| {
+            assert_eq!(name, "agents.start");
+            assert_eq!(params["cwd"], "apps/web");
+            Ok(json!({ "cwd": "/p/apps/web" }))
+        });
+        start_agent(&ctx(), json!({ "key": "k", "agentId": "opencode", "cwd": "apps/web" })).unwrap();
+    }
+
+    #[test]
+    fn folder_list_keeps_visible_folders_by_name() {
+        set_op_handler(|name, params| {
+            assert_eq!(name, "project.readDir");
+            assert_eq!(params["path"], "apps");
+            Ok(json!([
+                { "name": "web", "type": "directory" }, { "name": ".git", "type": "directory" },
+                { "name": "Api", "type": "directory" }, { "name": "node_modules", "type": "directory" },
+                { "name": "README.md", "type": "file" }
+            ]))
+        });
+        let listed = list_folders(&ctx(), json!({ "path": "apps" })).unwrap();
+        assert_eq!(listed["folders"], json!(["Api", "web"]));
     }
 
     #[test]

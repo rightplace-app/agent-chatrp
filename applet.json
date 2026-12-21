@@ -36,7 +36,8 @@
     "events:emit",
     "events:listen",
     "applet:state",
-    "resources:read"
+    "resources:read",
+    "fs:project"
   ],
   "categories": [
     {
@@ -186,6 +187,13 @@
                     "integer",
                     "null"
                   ]
+                },
+                "cwd": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "maxLength": 1024
                 }
               },
               "required": [
@@ -256,6 +264,13 @@
                   "agent",
                   "person"
                 ]
+              },
+              "cwd": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "maxLength": 1024
               }
             },
             "required": [
@@ -311,6 +326,13 @@
                   "integer",
                   "null"
                 ]
+              },
+              "cwd": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "maxLength": 1024
               }
             },
             "required": [
@@ -330,6 +352,52 @@
       "tags": [
         "kind:action",
         "safety:write"
+      ]
+    },
+    {
+      "name": "@rightplace/agent-chat.listFolders",
+      "category": "chats",
+      "permission": "agentChat:read",
+      "defaultEnabled": true,
+      "description": "The folders inside a folder of the Resource's project (path relative to the project folder, empty for the project folder), for choosing where a chat's provider runs. Hidden folders and package caches are left out.",
+      "handler": "backend",
+      "paramsSchema": {
+        "type": "object",
+        "properties": {
+          "resourceId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "path": {
+            "type": "string",
+            "maxLength": 1024
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "returnsSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "folders": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "path",
+          "folders"
+        ],
+        "additionalProperties": false
+      },
+      "tags": [
+        "kind:getter",
+        "safety:read-only"
       ]
     },
     {
@@ -441,6 +509,13 @@
                   "integer",
                   "null"
                 ]
+              },
+              "cwd": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "maxLength": 1024
               }
             },
             "required": [
@@ -485,6 +560,11 @@
           "agentId": {
             "type": "string",
             "minLength": 1
+          },
+          "cwd": {
+            "type": "string",
+            "maxLength": 1024,
+            "description": "Folder to run in, relative to the project folder; omitted or empty for the project folder."
           }
         },
         "required": [

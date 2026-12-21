@@ -6,6 +6,7 @@ import {
 import type { AgentInfo, AgentSession, SessionState } from "./acp/session.js";
 import { ProviderMark } from "./providerMarks.js";
 import { Spinner } from "./Spinner.js";
+import { FolderPicker } from "./FolderPicker.js";
 import { ModelPicker, selectOptions, splitModelName } from "./ModelPicker.js";
 
 interface Choice { value: string; name: string }
@@ -25,6 +26,13 @@ export interface ComposerProps {
   autoFocus?: boolean;
   /** Focuses the input again whenever it changes (a new chat). */
   focusKey?: number;
+  /** A new chat's folder, relative to the project folder ("" is the project folder). */
+  folder?: string;
+  /** Set only while the chat has no message yet: the folder can still change. */
+  onPickFolder?: (folder: string) => void;
+  listFolders?: (path: string) => Promise<string[]>;
+  /** Name shown for the project folder itself. */
+  rootName?: string;
 }
 
 /**
@@ -32,7 +40,8 @@ export interface ComposerProps {
  * and its model are chips in the box. While the provider starts, its steps
  * show at the top of the box and typing stays open; a turn turns send into stop.
  */
-export function Composer({ agents, agentId, onPickProvider, state, session, text, onText, onTyping, onSend, autoFocus, focusKey }: ComposerProps) {
+export function Composer({ agents, agentId, onPickProvider, state, session, text, onText, onTyping, onSend, autoFocus, focusKey, folder = "", onPickFolder, listFolders, rootName = "Project folder" }: ComposerProps) {
+  const [choosingFolder, setChoosingFolder] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const agent = agents.find((a) => a.id === agentId) ?? session?.agent;
   const phase = state?.phase;
@@ -126,13 +135,22 @@ export function Composer({ agents, agentId, onPickProvider, state, session, text
         </div>
       </div>
       <div className="comp-agent-chat-composer__foot flex flex-wrap items-center gap-x-3 gap-y-1 px-2 pt-2 opacity-70">
-        {state?.cwd && (
-          <span className="comp-agent-chat-composer__folder flex items-center gap-1.5 whitespace-nowrap" title={state.cwd}>
+        {onPickFolder && listFolders ? (
+          <button type="button" className="comp-agent-chat-composer__folder comp-agent-chat-composer__folder--pick -mx-1 flex h-6 items-center gap-1.5 whitespace-nowrap rounded-md px-1 hover:bg-foreground/5"
+            title={`Folder the provider runs in: ${folder || rootName}`} onClick={() => setChoosingFolder(true)}>
+            <Folder size={14} />{folder ? folderName(folder) : rootName}<ChevronDown size={13} />
+          </button>
+        ) : state?.cwd ? (
+          <span className="comp-agent-chat-composer__folder flex items-center gap-1.5 whitespace-nowrap" title={`${state.cwd} (a chat keeps the folder it started in)`}>
             <Folder size={14} />{folderName(state.cwd)}
           </span>
-        )}
+        ) : null}
         <span className="comp-agent-chat-composer__status ml-auto flex items-center gap-1.5 whitespace-nowrap">{statusText(state)}</span>
       </div>
+      {onPickFolder && listFolders && (
+        <FolderPicker open={choosingFolder} onClose={() => { setChoosingFolder(false); inputRef.current?.focus(); }}
+          value={folder} onPick={onPickFolder} listFolders={listFolders} rootName={rootName} />
+      )}
       <ModelPicker open={picking} onClose={() => { setPicking(false); inputRef.current?.focus(); }}
         agents={agents} agentId={agentId} onPickProvider={onPickProvider} state={state} session={session} />
     </div>

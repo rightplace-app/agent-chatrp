@@ -86,10 +86,12 @@ export class AgentSession {
   }
 
   /** Starts the agent and opens (or reopens) its session. */
-  async start(previousSessionId: string | null): Promise<void> {
+  async start(previousSessionId: string | null, folder?: string | null): Promise<void> {
     try {
       type Started = { cwd?: string; alreadyRunning?: boolean };
-      let started = (await this.host.call("startAgent", { key: this.key, agentId: this.agent.id })) as Started;
+      // `folder` is relative to the project folder; none runs the provider in the project folder.
+      const request = { key: this.key, agentId: this.agent.id, ...(folder ? { cwd: folder } : {}) };
+      let started = (await this.host.call("startAgent", request)) as Started;
       // The chat's agent may still run from an earlier page (chats run with
       // the tab closed). This page did not start it and cannot pick up its
       // conversation midway, so it is restarted and the conversation reopened
@@ -97,7 +99,7 @@ export class AgentSession {
       for (let tries = 0; started?.alreadyRunning && tries < 20; tries += 1) {
         if (tries === 0) await this.host.call("stopAgent", { key: this.key }).catch(() => {});
         await new Promise((resolve) => setTimeout(resolve, 250));
-        started = (await this.host.call("startAgent", { key: this.key, agentId: this.agent.id })) as Started;
+        started = (await this.host.call("startAgent", request)) as Started;
       }
       if (started?.alreadyRunning) throw new Error("The chat's provider is still stopping; open the chat again in a moment");
       // Listen once this page's own process runs, so an earlier process's
