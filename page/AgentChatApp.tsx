@@ -159,10 +159,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
     startSession(key, agent, null);
   }, [agentOf, startSession, stopSession]);
 
-  const pickDraftProvider = useCallback((agentId: string) => {
-    if (draft?.started) warmDraft(agentId);
-    else setDraft({ key: draft?.key ?? newId(), agentId, started: false });
-  }, [draft, warmDraft]);
+  const pickDraftProvider = warmDraft;
 
   const newChat = useCallback(() => {
     setSelected(null);
@@ -194,7 +191,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
     deliver(key, text);
     setSelected(key);
     try {
-      const saved = (await call("saveChat", { chat: { id: key, agentId, title: "", agentSessionId } })) as { chat: ChatRecord };
+      const saved = (await call("saveChat", { chat: { id: key, agentId, title: titleFrom(text), agentSessionId } })) as { chat: ChatRecord };
       setChats((prev) => [saved.chat, ...prev.filter((c) => c.id !== key)]);
     } catch (cause) {
       setError(String(cause));
@@ -214,6 +211,14 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
       }
     }
   }, [states]);
+
+  /** Moves a chat to the top of the list when a message is sent in it. */
+  const touch = useCallback((id: string) => {
+    const chat = chats.find((c) => c.id === id);
+    if (!chat) return;
+    setChats((prev) => [{ ...chat, lastUsedAt: Date.now() }, ...prev.filter((c) => c.id !== id)]);
+    void call("saveChat", { chat: { id, agentId: chat.agentId } }).catch(() => {});
+  }, [chats, call]);
 
   const closeChat = useCallback(async (id: string) => {
     setSelected(null);
@@ -244,7 +249,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
         emptyText: "No chats yet.",
         content: {
           type: "list", id: "chats-list", selected: selected ? [selected] : [],
-          items: chats.map((c) => ({ id: c.id, label: chatTitle(c), description: agentName(c.agentId), icon: "MessageSquare", agentIcon: agentOf(c.agentId)?.icon })),
+          items: chats.map((c) => ({ id: c.id, label: chatTitle(c), trailing: ago(c.lastUsedAt), icon: "MessageSquare", agentIcon: agentOf(c.agentId)?.icon })),
         },
       },
     ],
@@ -299,7 +304,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
             session={session} state={current}
             text={texts[session.key] ?? ""} onText={(t) => setTexts((prev) => ({ ...prev, [session.key]: t }))}
             agents={agents ?? []}
-            onSend={(t) => { setTexts((prev) => ({ ...prev, [session.key]: "" })); deliver(session.key, t); }}
+            onSend={(t) => { setTexts((prev) => ({ ...prev, [session.key]: "" })); deliver(session.key, t); touch(session.key); }}
           />
         ) : selected && chat ? (
           <div className="comp-agent-chat-app__unavailable m-auto max-w-md p-6 text-center opacity-70">
@@ -311,7 +316,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
           </div>
         ) : (
           <div className="comp-agent-chat-new flex min-h-0 flex-1 flex-col justify-center px-4 pb-[12vh]">
-            <div className="comp-agent-chat-new__column mx-auto w-full max-w-3xl">
+            <div className="comp-agent-chat-new__column mx-auto w-full max-w-4xl">
               {draftAgent && (
                 <div className="comp-agent-chat-new__hello mb-6 flex flex-col items-center gap-2 text-center">
                   <span className="comp-agent-chat-new__mark flex size-10 items-center justify-center rounded-xl bg-foreground/5">
@@ -352,7 +357,7 @@ function ChatView({ session, state, text, onText, onSend, agents }: {
   return (
     <div className="comp-agent-chat-view flex min-h-0 flex-1 flex-col">
       <div className="comp-agent-chat-view__items min-h-0 flex-1 overflow-auto px-4 pt-6 pb-2">
-        <div className="comp-agent-chat-view__column mx-auto w-full max-w-3xl space-y-4">
+        <div className="comp-agent-chat-view__column mx-auto w-full max-w-4xl space-y-4">
           {items.map((item) => <Item key={item.id} item={item} agent={session.agent} />)}
           {state.permissions.map((ask) => (
             <div key={ask.id} className="comp-agent-chat-view__permission rounded-lg border border-border p-3" role="group" aria-label="Permission request">
@@ -384,7 +389,7 @@ function ChatView({ session, state, text, onText, onSend, agents }: {
         </div>
       </div>
       <div className="comp-agent-chat-view__dock shrink-0 px-4 pt-2 pb-4">
-        <div className="mx-auto w-full max-w-3xl">
+        <div className="mx-auto w-full max-w-4xl">
           <Composer
             agents={agents} agentId={session.agent.id} state={state} session={session}
             text={text} onText={onText} onSend={onSend} autoFocus
@@ -393,6 +398,23 @@ function ChatView({ session, state, text, onText, onSend, agents }: {
       </div>
     </div>
   );
+}
+
+/** A chat's title from its first message: the first line, at most 60 characters. */
+function titleFrom(text: string): string {
+  const line = text.split("\n").find((l) => l.trim())?.trim() ?? "";
+  return line.length > 60 ? `${line.slice(0, 57).trimEnd()}…` : line;
+}
+
+/** Short time since `at`: "now", "5m", "3h", "2d", then the date. */
+function ago(at: number | undefined): string | undefined {
+  if (!at) return undefined;
+  const s = Math.max(0, (Date.now() - at) / 1000);
+  if (s < 60) return "now";
+  if (s < 3600) return `${Math.floor(s / 60)}m`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h`;
+  if (s < 7 * 86400) return `${Math.floor(s / 86400)}d`;
+  return new Date(at).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
 
 function itemLength(item: ChatItem): number {

@@ -5,9 +5,7 @@ import {
 } from "@rightplace/ui";
 import type { AgentInfo, AgentSession, SessionState } from "./acp/session.js";
 import { ProviderMark } from "./providerMarks.js";
-
-/** An ACP session config option of the `select` kind (session/new `configOptions`). */
-interface ConfigSelect { id: string; name: string; category?: string | null; currentValue?: string; options?: { value: string; name: string }[] }
+import { ModelPicker, selectOptions, splitModelName } from "./ModelPicker.js";
 
 interface Choice { value: string; name: string }
 
@@ -52,10 +50,12 @@ export function Composer({ agents, agentId, onPickProvider, state, session, text
     onSend(value);
   };
 
-  const selects = ((state?.transcript.configOptions ?? []) as ConfigSelect[]).filter((o) => Array.isArray(o.options) && o.options.length > 0);
+  const [picking, setPicking] = useState(false);
+  const selects = selectOptions(state);
   const modelOption = selects.find((o) => o.category === "model");
   const modeOption = selects.find((o) => o.category === "mode");
-  const otherOptions = selects.filter((o) => o !== modelOption && o !== modeOption);
+  const sideOption = selects.find((o) => o !== modelOption && o !== modeOption);
+  const sideValue = sideOption?.options?.find((o) => o.value === sideOption.currentValue)?.name;
 
   // Mode: the session's modes (session/set_mode), else a `mode` config option.
   const modes: Choice[] = state?.modes.length ? state.modes.map((m) => ({ value: m.id, name: m.name })) : modeOption?.options ?? [];
@@ -65,7 +65,8 @@ export function Composer({ agents, agentId, onPickProvider, state, session, text
     if (state?.modes.length) void session.setMode(value).catch(() => {});
     else if (modeOption) void session.setOption(modeOption.id, value).catch(() => {});
   };
-  const modelName = modelOption?.options?.find((o) => o.value === modelOption.currentValue)?.name;
+  const modelFull = modelOption?.options?.find((o) => o.value === modelOption.currentValue)?.name;
+  const modelShort = modelFull ? splitModelName(modelFull).short : undefined;
 
   return (
     <div className="comp-agent-chat-composer">
@@ -97,59 +98,16 @@ export function Composer({ agents, agentId, onPickProvider, state, session, text
               choices={modes} current={currentMode ?? undefined} onPick={setMode}
             />
           )}
-          {otherOptions.map((option) => (
-            <ChipMenu
-              key={option.id} className="comp-agent-chat-composer__option" label={option.name}
-              trigger={<span>{option.options!.find((o) => o.value === option.currentValue)?.name ?? option.name}</span>}
-              choices={option.options!} current={option.currentValue}
-              onPick={(value) => { if (session) void session.setOption(option.id, value).catch(() => {}); }}
-            />
-          ))}
           <div className="flex-1" />
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <button type="button" className="comp-agent-chat-composer__provider flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg px-2 hover:bg-foreground/5 data-[state=open]:bg-foreground/5" aria-label="Provider and model">
-                <ProviderMark icon={agent?.icon} size={16} />
-                <span>{modelName ?? agent?.name ?? "Choose a provider"}</span>
-                {modelName && agent && <span className="comp-agent-chat-composer__provider-name hidden opacity-70 sm:inline">{agent.name}</span>}
-                <ChevronDown size={14} className="opacity-70" />
-              </button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent side="top" align="end" className="comp-agent-chat-composer__menu min-w-60">
-              <DropdownMenuLabel className="opacity-70">Provider</DropdownMenuLabel>
-              {agents.map((a) => (
-                <DropdownMenuItem
-                  key={a.id} className="comp-agent-chat-composer__menu-provider"
-                  disabled={!onPickProvider && a.id !== agent?.id}
-                  onSelect={() => { if (onPickProvider && a.id !== agent?.id) onPickProvider(a.id); }}
-                  data-rp-id={a.id} data-rp-type="agent-chat.provider" data-rp-label={a.name}
-                >
-                  <ProviderMark icon={a.icon} size={16} />
-                  <span className="flex flex-col leading-tight">
-                    <span>{a.name}</span>
-                    {a.version && <span className="opacity-70">{a.version}</span>}
-                  </span>
-                  {a.id === agent?.id && <Check className="ml-auto" />}
-                </DropdownMenuItem>
-              ))}
-              {!onPickProvider && (
-                <div className="comp-agent-chat-composer__menu-note px-2 py-1 opacity-70">A chat keeps its provider. Start a new chat for another one.</div>
-              )}
-              {modelOption && (
-                <>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuLabel className="opacity-70">{modelOption.name || "Model"}</DropdownMenuLabel>
-                  {modelOption.options!.map((o) => (
-                    <DropdownMenuItem key={o.value} className="comp-agent-chat-composer__menu-model"
-                      onSelect={() => { if (session) void session.setOption(modelOption.id, o.value).catch(() => {}); }}>
-                      <span>{o.name}</span>
-                      {o.value === modelOption.currentValue && <Check className="ml-auto" />}
-                    </DropdownMenuItem>
-                  ))}
-                </>
-              )}
-            </DropdownMenuContent>
-          </DropdownMenu>
+          <button type="button"
+            className="comp-agent-chat-composer__provider flex h-8 min-w-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2 hover:bg-foreground/5"
+            aria-label="Provider and model" title={modelFull ? `${agent?.name ?? ""} · ${modelFull}` : agent?.name}
+            onClick={() => { onTyping?.(); setPicking(true); }}>
+            <ProviderMark icon={agent?.icon} size={16} />
+            <span className="max-w-56 truncate">{modelShort ?? agent?.name ?? "Choose a provider"}</span>
+            {sideValue && <span className="comp-agent-chat-composer__provider-sub hidden opacity-70 sm:inline">{sideValue}</span>}
+            <ChevronDown size={14} className="shrink-0 opacity-70" />
+          </button>
           {turn ? (
             <button type="button" className="comp-agent-chat-composer__stop ml-1 flex size-8 items-center justify-center rounded-full bg-destructive text-destructive-foreground"
               aria-label="Stop" title="Stop" onClick={() => void session?.cancel()}>
@@ -172,6 +130,8 @@ export function Composer({ agents, agentId, onPickProvider, state, session, text
         )}
         <span className="comp-agent-chat-composer__status ml-auto flex items-center gap-1.5 whitespace-nowrap">{statusText(state)}</span>
       </div>
+      <ModelPicker open={picking} onClose={() => { setPicking(false); inputRef.current?.focus(); }}
+        agents={agents} agentId={agentId} onPickProvider={onPickProvider} state={state} session={session} />
     </div>
   );
 }
