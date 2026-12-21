@@ -5,6 +5,7 @@ import { AgentSession, type AgentInfo, type SessionHost, type SessionState } fro
 import type { ChatItem } from "./acp/transcript.js";
 
 const A = "@rightplace/agent-chat";
+const AGENT_RELOAD_MS = 5000;
 
 interface ChatRecord { id: string; agentId: string; agentSessionId: string | null; title: string; createdAt: number; lastUsedAt: number }
 
@@ -50,6 +51,30 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
     }
   }, [call]);
   useEffect(() => { void refresh(); }, [refresh]);
+
+  // Core sends no event when an agent is turned on or off in Settings > AI
+  // tools, so the agent list is read again when the window regains focus or
+  // becomes visible, and every few seconds while the page is shown.
+  const reloadAgents = useCallback(async () => {
+    try {
+      const agentList = await call("listAgents");
+      const next = ((agentList as { agents?: AgentInfo[] })?.agents ?? []) as AgentInfo[];
+      setAgents((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
+    } catch {
+      // keep the last list; the next reload tries again
+    }
+  }, [call]);
+  useEffect(() => {
+    const onShow = () => { if (document.visibilityState === "visible") void reloadAgents(); };
+    window.addEventListener("focus", onShow);
+    document.addEventListener("visibilitychange", onShow);
+    const timer = window.setInterval(onShow, AGENT_RELOAD_MS);
+    return () => {
+      window.removeEventListener("focus", onShow);
+      document.removeEventListener("visibilitychange", onShow);
+      window.clearInterval(timer);
+    };
+  }, [reloadAgents]);
 
   const host: SessionHost = useMemo(() => ({
     call: (method, params) => call(method, params),
