@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useSidebarHost, type AppletCtx, type SidebarAction, type SidebarModel } from "@rightplace/applet-sdk/v2";
-import { Button } from "@rightplace/ui";
+import { useSidebarHost, type AppletCtx, type SidebarAction, type SidebarHostMenuPresenter, type SidebarModel } from "@rightplace/applet-sdk/v2";
+import { Pencil } from "lucide-react";
+import { Button, Input, Modal } from "@rightplace/ui";
 import { AgentSession, type AgentInfo, type SessionHost, type SessionState } from "./acp/session.js";
 import type { ChatItem } from "./acp/transcript.js";
 import { Composer, Elapsed } from "./Composer.js";
@@ -9,7 +10,7 @@ import { ProviderMark } from "./providerMarks.js";
 const A = "@rightplace/agent-chat";
 const AGENT_RELOAD_MS = 5000;
 
-interface ChatRecord { id: string; agentId: string; agentSessionId: string | null; title: string; createdAt: number; lastUsedAt: number }
+interface ChatRecord { id: string; agentId: string; agentSessionId: string | null; title: string; titleBy?: string; createdAt: number; lastUsedAt: number }
 
 type Methods = Record<string, (params: Record<string, unknown>) => Promise<unknown>>;
 
@@ -204,7 +205,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
     deliver(key, text);
     setSelected(key);
     try {
-      const saved = (await call("saveChat", { chat: { id: key, agentId, title: titleFrom(text), agentSessionId } })) as { chat: ChatRecord };
+      const saved = (await call("saveChat", { chat: { id: key, agentId, title: titleFrom(text), titleBy: "first", agentSessionId } })) as { chat: ChatRecord };
       setChats((prev) => [saved.chat, ...prev.filter((c) => c.id !== key)]);
     } catch (cause) {
       setError(String(cause));
@@ -252,6 +253,29 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
     };
   }, [ctx]);
 
+  const [renaming, setRenaming] = useState<ChatRecord | null>(null);
+  const [renameText, setRenameText] = useState("");
+  const saveTitle = useCallback(async (chat: ChatRecord, title: string, by: "agent" | "person") => {
+    const saved = (await call("saveChat", { chat: { id: chat.id, agentId: chat.agentId, title, titleBy: by } })) as { chat: ChatRecord };
+    setChats((prev) => prev.map((c) => (c.id === chat.id ? { ...c, title: saved.chat.title, titleBy: saved.chat.titleBy } : c)));
+  }, [call]);
+  // A provider that names its conversation (ACP session_info_update) names the
+  // chat, unless the person renamed it.
+  useEffect(() => {
+    for (const chat of chats) {
+      const title = states[chat.id]?.transcript.title?.trim().slice(0, 80);
+      if (title && chat.titleBy !== "person" && chat.title !== title && savedIds.current.has(chat.id)) {
+        void saveTitle(chat, title, "agent").catch(() => {});
+      }
+    }
+  }, [chats, states, saveTitle]);
+  const commitRename = useCallback(() => {
+    const chat = renaming;
+    const title = renameText.trim().slice(0, 80);
+    setRenaming(null);
+    if (chat && title && title !== chat.title) void saveTitle(chat, title, "person").catch((cause) => setError(String(cause)));
+  }, [renaming, renameText, saveTitle]);
+
   // The chat list shows once the chats and the providers (their marks) are in.
   const listReady = chatsLoaded && agents !== null;
   const agentName = (id: string) => agentOf(id)?.name ?? id;
@@ -271,13 +295,22 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }), [agents, chats, listReady, selected, states]);
 
-  const onAction = useCallback((action: SidebarAction) => {
+  const onAction = useCallback((action: SidebarAction, host: SidebarHostMenuPresenter) => {
     if (action.type === "sectionAction" && action.id === "new-chat") newChat();
+    if (action.type === "contextMenu" && action.blockId === "chats-list" && action.id) {
+      const chat = chats.find((c) => c.id === action.id);
+      if (chat) {
+        host.presentMenu(action.token, [
+          { label: "Rename", icon: Pencil, onAction: () => { setRenameText(chatTitle(chat)); setRenaming(chat); } },
+        ]);
+      }
+    }
     if (action.type === "select" && action.blockId === "chats-list") {
       const chat = chats.find((c) => c.id === action.id);
       if (chat) open(chat);
     }
-  }, [chats, open, newChat]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chats, open, newChat, states]);
   const { hostSidebar } = useSidebarHost({ ctx, model, onAction });
 
   const chat = selected ? chats.find((c) => c.id === selected) : undefined;
@@ -364,6 +397,18 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
           </div>
         )}
       </main>
+      <Modal open={renaming !== null} onClose={() => setRenaming(null)} aria-label="Rename chat" maxWidth={420}
+        className="comp-agent-chat-rename p-4">
+        <form className="comp-agent-chat-rename__form flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); commitRename(); }}>
+          <span className="comp-agent-chat-rename__title font-medium">Rename chat</span>
+          <Input className="comp-agent-chat-rename__input" value={renameText} maxLength={80} autoFocus
+            onChange={(e) => setRenameText(e.target.value)} />
+          <div className="comp-agent-chat-rename__actions flex justify-end gap-2">
+            <Button type="button" variant="outline" size="sm" onClick={() => setRenaming(null)}>Cancel</Button>
+            <Button type="submit" size="sm" disabled={!renameText.trim()}>Rename</Button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }
@@ -375,6 +420,26 @@ function ChatView({ session, state, text, onText, onSend, agents }: {
   const items = state.transcript.items;
   const lastLen = items.length ? itemLength(items[items.length - 1]) : 0;
   useEffect(() => { endRef.current?.scrollIntoView({ block: "end" }); }, [items.length, lastLen, state.permissions.length, state.phase]);
+  // An opened chat loads its conversation first: message skeletons, no input.
+  const loading = state.phase === "starting" && items.length === 0;
+  if (loading) {
+    return (
+      <div className="comp-agent-chat-view comp-agent-chat-view--loading flex min-h-0 flex-1 flex-col" aria-busy="true" aria-label="Loading the conversation">
+        <div className="comp-agent-chat-view__items min-h-0 flex-1 overflow-hidden px-4 pt-6">
+          <div className="comp-agent-chat-view__column mx-auto w-full max-w-4xl space-y-6">
+            {[0, 1, 2].map((row) => (
+              <div key={row} className="comp-agent-chat-view__skeleton space-y-3">
+                <div className="flex justify-end"><span className="h-9 w-2/5 animate-pulse rounded-2xl bg-foreground/10" /></div>
+                <span className="block h-4 w-11/12 animate-pulse rounded bg-foreground/10" />
+                <span className="block h-4 w-4/5 animate-pulse rounded bg-foreground/10" />
+                <span className="block h-4 w-3/5 animate-pulse rounded bg-foreground/10" />
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="comp-agent-chat-view flex min-h-0 flex-1 flex-col">
       <div className="comp-agent-chat-view__items min-h-0 flex-1 overflow-auto px-4 pt-6 pb-2">

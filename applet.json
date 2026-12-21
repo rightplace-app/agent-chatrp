@@ -6,7 +6,7 @@
     "methodsEntry": "dist/methods.wasm"
   },
   "id": "@rightplace/agent-chat",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "package": {
     "sdkVersion": "^0.1.0",
     "minHostVersion": "1.0.0-rc.20",
@@ -177,6 +177,9 @@
                 },
                 "lastUsedAt": {
                   "type": "integer"
+                },
+                "titleBy": {
+                  "type": "string"
                 }
               },
               "required": [
@@ -205,7 +208,7 @@
       "category": "chats",
       "permission": "agentChat:write",
       "defaultEnabled": true,
-      "description": "Create or update a chat's record: the agent it uses, the agent's session id, its title and folder.",
+      "description": "Create or update a chat's record: the provider it uses, the provider's session id, its title (and who set it: first message, provider or person; a provider never replaces a person's title) and folder.",
       "handler": "backend",
       "paramsSchema": {
         "type": "object",
@@ -238,6 +241,14 @@
                 "type": [
                   "string",
                   "null"
+                ]
+              },
+              "titleBy": {
+                "type": "string",
+                "enum": [
+                  "first",
+                  "agent",
+                  "person"
                 ]
               }
             },
@@ -285,6 +296,9 @@
               },
               "lastUsedAt": {
                 "type": "integer"
+              },
+              "titleBy": {
+                "type": "string"
               }
             },
             "required": [

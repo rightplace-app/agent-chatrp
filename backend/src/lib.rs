@@ -21,6 +21,11 @@ const SCHEMA: &str = "CREATE TABLE chats (
   last_used_at INTEGER NOT NULL
 );";
 
+/// Who set a chat's title: `first` (its first message), `agent` (the
+/// provider's own title) or `person` (a rename). A provider never replaces a
+/// person's title.
+const TITLE_BY_COLUMN: &str = "ALTER TABLE chats ADD COLUMN title_by TEXT NOT NULL DEFAULT ''";
+
 rp_applet_guest::methods! {
     health => health,
     listAgents => list_agents,
@@ -49,14 +54,14 @@ fn now() -> i64 {
 }
 
 fn migrate(ctx: &Ctx) -> Result<(), MethodError> {
-    ctx.op("resourceDb.migrate", json!({ "database": DB, "migrations": [{ "id": "001", "sql": SCHEMA }] }))?;
+    ctx.op("resourceDb.migrate", json!({ "database": DB, "migrations": [{ "id": "001", "sql": SCHEMA }, { "id": "002", "sql": TITLE_BY_COLUMN }] }))?;
     Ok(())
 }
 
 fn chat_json(row: &Value) -> Value {
     json!({
         "id": row["id"], "agentId": row["agent_id"], "agentSessionId": row["agent_session_id"],
-        "title": row["title"], "folderId": row["folder_id"],
+        "title": row["title"], "titleBy": row["title_by"], "folderId": row["folder_id"],
         "createdAt": row["created_at"], "lastUsedAt": row["last_used_at"],
     })
 }
@@ -84,20 +89,26 @@ fn save_chat(ctx: &Ctx, params: Value) -> R {
     let chat = params.get("chat").filter(|chat| chat.is_object()).ok_or_else(|| bad("chat is required"))?;
     let id = text(chat, "id")?;
     let agent_id = text(chat, "agentId")?;
+    let title_by = match opt_text(chat, "titleBy").as_deref() {
+        None => None,
+        Some(by @ ("first" | "agent" | "person")) => Some(by.to_owned()),
+        Some(_) => return Err(bad("titleBy is first, agent or person")),
+    };
     migrate(ctx)?;
     let at = now();
     ctx.op(
         "resourceDb.execute",
         json!({
             "database": DB,
-            "sql": "INSERT INTO chats (id, agent_id, agent_session_id, title, folder_id, created_at, last_used_at)
-                    VALUES (?1, ?2, ?3, COALESCE(?4, ''), ?5, ?6, ?6)
+            "sql": "INSERT INTO chats (id, agent_id, agent_session_id, title, title_by, folder_id, created_at, last_used_at)
+                    VALUES (?1, ?2, ?3, COALESCE(?4, ''), COALESCE(?7, ''), ?5, ?6, ?6)
                     ON CONFLICT(id) DO UPDATE SET
                       agent_session_id = COALESCE(excluded.agent_session_id, chats.agent_session_id),
-                      title = CASE WHEN ?4 IS NULL THEN chats.title ELSE excluded.title END,
-                      folder_id = excluded.folder_id,
+                      title = CASE WHEN ?4 IS NULL OR (?7 = 'agent' AND chats.title_by = 'person') THEN chats.title ELSE excluded.title END,
+                      title_by = CASE WHEN ?4 IS NULL OR (?7 = 'agent' AND chats.title_by = 'person') THEN chats.title_by ELSE excluded.title_by END,
+                      folder_id = COALESCE(excluded.folder_id, chats.folder_id),
                       last_used_at = excluded.last_used_at",
-            "params": [id, agent_id, opt_text(chat, "agentSessionId"), opt_text(chat, "title"), opt_text(chat, "folderId"), at],
+            "params": [id, agent_id, opt_text(chat, "agentSessionId"), opt_text(chat, "title"), opt_text(chat, "folderId"), at, title_by],
         }),
     )?;
     let rows = ctx.op("resourceDb.query", json!({ "database": DB, "sql": "SELECT * FROM chats WHERE id = ?1", "params": [id] }))?;
