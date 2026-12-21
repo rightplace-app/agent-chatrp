@@ -9,6 +9,8 @@ import { ProviderMark } from "./providerMarks.js";
 
 const A = "@rightplace/agent-chat";
 const AGENT_RELOAD_MS = 5000;
+/** View state key of the chat that was open last (per Resource). */
+const LAST_CHAT_KEY = "lastChatId";
 
 interface ChatRecord { id: string; agentId: string; agentSessionId: string | null; title: string; titleBy?: string; createdAt: number; lastUsedAt: number }
 
@@ -145,6 +147,34 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
     startSession(chat.id, agent, chat.agentSessionId);
   }, [agentOf, startSession]);
 
+  // The chat that was open last time, per Resource (ctx.sdk.viewState, kept in
+  // Core's appcache.db). It is read at once and reopened when the chats and
+  // providers are in; a chat that is gone leaves the new-chat page.
+  const viewState = ctx.sdk.viewState;
+  const lastChat = useRef<Promise<string | null> | null>(null);
+  if (lastChat.current === null) {
+    lastChat.current = viewState ? viewState.get<string>(LAST_CHAT_KEY).catch(() => null) : Promise.resolve(null);
+  }
+  const [restored, setRestored] = useState(false);
+  const touchedRef = useRef(false);
+  useEffect(() => {
+    if (restored || !chatsLoaded || agents === null) return;
+    let live = true;
+    void lastChat.current!.then((id) => {
+      if (!live) return;
+      setRestored(true);
+      if (touchedRef.current || !id) return;
+      const chat = chats.find((c) => c.id === id);
+      if (chat) open(chat);
+    });
+    return () => { live = false; };
+  }, [restored, chatsLoaded, agents, chats, open]);
+  useEffect(() => {
+    if (!restored || !viewState) return;
+    const saved = selected && savedIds.current.has(selected) ? selected : null;
+    void (saved ? viewState.set(LAST_CHAT_KEY, saved) : viewState.delete(LAST_CHAT_KEY)).catch(() => {});
+  }, [restored, selected, viewState]);
+
   // The provider a new chat starts with: the one of the latest chat, else the first one turned on.
   const defaultAgentId = useMemo(() => {
     const latest = chats.find((c) => agentOf(c.agentId));
@@ -174,6 +204,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
   // A new chat is always visible: an empty composer, focused, even when the
   // new-chat page is already shown.
   const newChat = useCallback(() => {
+    touchedRef.current = true;
     setSelected(null);
     setError(null);
     setTexts((prev) => ({ ...prev, new: "" }));
@@ -307,7 +338,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
     }
     if (action.type === "select" && action.blockId === "chats-list") {
       const chat = chats.find((c) => c.id === action.id);
-      if (chat) open(chat);
+      if (chat) { touchedRef.current = true; open(chat); }
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chats, open, newChat, states]);
@@ -358,7 +389,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
           <div className="comp-agent-chat-app__unavailable m-auto max-w-md p-6 text-center opacity-70">
             This chat's provider, {agentName(chat.agentId)}, is not turned on. Turn it on in Settings &gt; AI tools.
           </div>
-        ) : !listReady ? (
+        ) : !listReady || !restored ? (
           <div className="comp-agent-chat-app__loading m-auto flex items-center gap-2 opacity-70" role="status">
             <span className="comp-agent-chat-app__spinner size-4 shrink-0 animate-spin rounded-full border-2 border-foreground border-r-transparent" />
             Loading…
