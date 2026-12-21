@@ -37,7 +37,8 @@
     "events:listen",
     "applet:state",
     "resources:read",
-    "fs:project"
+    "fs:project",
+    "places:write"
   ],
   "categories": [
     {

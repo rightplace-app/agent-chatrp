@@ -7,6 +7,7 @@ import { Composer, Elapsed } from "./Composer.js";
 import { ProviderMark } from "./providerMarks.js";
 import { Spinner } from "./Spinner.js";
 import { Thread } from "./Thread.js";
+import { openWebLink } from "./openLink.js";
 import { buildPrompt, type ContentBlock, type Mention } from "./acp/prompt.js";
 import { attachmentBlocks, recorded, type PendingAttachment } from "./acp/attachments.js";
 import type { EntryList } from "./commands.js";
@@ -530,9 +531,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
     };
   }, [ctx, tabTitle, tabMark]);
   // Links in a reply open through the host, in the default browser; nothing opens inside the page.
-  const openLink = useCallback((href: string) => {
-    if (/^https?:\/\//i.test(href)) void ctx.sdk.openExternal?.(href)?.catch(() => {});
-  }, [ctx]);
+  const openLink = useCallback((href: string) => { void openWebLink(ctx, href); }, [ctx]);
   const current = selected ? states[selected] : undefined;
   const session = selected ? sessions.current.get(selected) : undefined;
   const draftState = draft?.started ? states[draft.key] : undefined;
