@@ -74,7 +74,7 @@ describe("transcript", () => {
 function fakeHost(script: (message: { id?: number; method?: string; params?: Record<string, unknown> }, emit: (line: object) => void) => void) {
   const listeners = new Map<string, (payload: unknown) => void>();
   const calls: [string, Record<string, unknown>][] = [];
-  const emit = (line: object) => listeners.get("agentChat.output")?.({ key: "chat-1", stream: "stdout", chunk: `${JSON.stringify(line)}\n` });
+  const emit = (line: object) => listeners.get("@rightplace/agent-chat.output")?.({ key: "chat-1", stream: "stdout", chunk: `${JSON.stringify(line)}\n` });
   const host: SessionHost = {
     async call(method, params) {
       calls.push([method, params]);
@@ -89,7 +89,7 @@ function fakeHost(script: (message: { id?: number; method?: string; params?: Rec
       return () => listeners.delete(event);
     },
   };
-  return { host, calls, status: (status: string) => listeners.get("agentChat.status")?.({ key: "chat-1", status }) };
+  return { host, calls, status: (status: string) => listeners.get("@rightplace/agent-chat.status")?.({ key: "chat-1", status }) };
 }
 
 describe("AgentSession", () => {

@@ -8,8 +8,8 @@ import { LineSplitter } from "./lines.js";
 import { addNotice, addUserText, applyUpdate, emptyTranscript, type Transcript } from "./transcript.js";
 
 export const PROTOCOL_VERSION = 1;
-const OUTPUT_EVENT = "agentChat.output";
-const STATUS_EVENT = "agentChat.status";
+const OUTPUT_EVENT = "@rightplace/agent-chat.output";
+const STATUS_EVENT = "@rightplace/agent-chat.status";
 
 export interface AgentInfo { id: string; name: string; icon: string; version?: string | null; initialModeId?: string | null }
 export interface PermissionOption { optionId: string; name: string; kind: string }

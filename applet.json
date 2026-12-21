@@ -351,7 +351,7 @@
       "category": "agents",
       "permission": "agentChat:write",
       "defaultEnabled": true,
-      "description": "Start an agent the person turned on in AI tools for a chat. Output arrives as agentChat.output events (stdout and stderr chunks).",
+      "description": "Start an agent the person turned on in AI tools for a chat. Output arrives as @rightplace/agent-chat.output events (stdout and stderr chunks).",
       "handler": "backend",
       "paramsSchema": {
         "type": "object",
@@ -462,12 +462,12 @@
   "skills": [],
   "events": {
     "publishes": [
-      "agentChat.output",
-      "agentChat.status"
+      "@rightplace/agent-chat.output",
+      "@rightplace/agent-chat.status"
     ],
     "subscribes": [
-      "agentChat.output",
-      "agentChat.status"
+      "@rightplace/agent-chat.output",
+      "@rightplace/agent-chat.status"
     ]
   },
   "sync": {

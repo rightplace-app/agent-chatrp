@@ -9,8 +9,8 @@ type R = Result<Value, MethodError>;
 const APPLET_ID: &str = "@rightplace/agent-chat";
 /// The chat index: device-only (`deviceOnly`, no synced tables), decision D3.
 const DB: &str = "chats";
-const OUTPUT_EVENT: &str = "agentChat.output";
-const STATUS_EVENT: &str = "agentChat.status";
+const OUTPUT_EVENT: &str = "@rightplace/agent-chat.output";
+const STATUS_EVENT: &str = "@rightplace/agent-chat.status";
 const SCHEMA: &str = "CREATE TABLE chats (
   id TEXT PRIMARY KEY,
   agent_id TEXT NOT NULL,
