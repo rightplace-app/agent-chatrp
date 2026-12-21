@@ -131,11 +131,6 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
   const model: SidebarModel = useMemo(() => ({
     body: [
       {
-        type: "section", id: "agents", label: "Agents", count: agents?.length ?? 0,
-        emptyText: "Turn on an agent in Settings > AI tools.",
-        content: { type: "list", id: "agents-list", items: (agents ?? []).map((a) => ({ id: a.id, label: a.name, description: a.version ?? undefined, icon: "Bot", agentIcon: a.icon })) },
-      },
-      {
         type: "section", id: "chats", label: "Chats", count: chats.length,
         actions: [{ type: "button", id: "new-chat", icon: "Plus", label: "New chat" }],
         emptyText: "No chats yet.",
@@ -153,8 +148,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
       const chat = chats.find((c) => c.id === action.id);
       if (chat) open(chat);
     }
-    if (action.type === "select" && action.blockId === "agents-list") void startNew(action.id);
-  }, [chats, open, startNew]);
+  }, [chats, open]);
   const { hostSidebar } = useSidebarHost({ ctx, model, onAction });
 
   const current = selected ? states[selected] : undefined;
