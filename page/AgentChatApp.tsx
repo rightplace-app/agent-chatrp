@@ -34,6 +34,9 @@ function newId(): string {
 }
 
 /** A new chat before its first message: its provider and, once started, its session key. */
+/** What a failed call says, without the error's class name. */
+const messageOf = (cause: unknown): string => (cause instanceof Error ? cause.message : String(cause));
+
 interface Draft { key: string; agentId: string; started: boolean; cwd: string }
 
 /**
@@ -53,6 +56,8 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
   );
 
   const [agents, setAgents] = useState<AgentInfo[] | null>(null);
+  /** Why the providers could not be listed, while no list has come yet (a paired browser is refused them). */
+  const [agentsError, setAgentsError] = useState<string | null>(null);
   const [chats, setChats] = useState<ChatRecord[]>([]);
   const [chatsLoaded, setChatsLoaded] = useState(false);
   const [newChatTick, setNewChatTick] = useState(0);
@@ -85,21 +90,24 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
       setAgents(((agentList as { agents?: AgentInfo[] })?.agents ?? []) as AgentInfo[]);
     })();
     const [chatsResult, agentsResult] = await Promise.allSettled([chatsLoaded, agentsLoaded]);
-    for (const result of [chatsResult, agentsResult]) {
-      if (result.status === "rejected") setError(String(result.reason));
+    if (chatsResult.status === "rejected") setError(String(chatsResult.reason));
+    if (agentsResult.status === "rejected") {
+      setAgentsError(messageOf(agentsResult.reason));
+      setAgents((prev) => prev ?? []);
     }
-    if (agentsResult.status === "rejected") setAgents((prev) => prev ?? []);
   }, [call]);
   useEffect(() => { void refresh(); }, [refresh]);
 
   // Core sends no event when a provider is turned on or off in Settings > AI
   // tools, so the list is read again when the window regains focus or becomes
-  // visible, and every few seconds while the page is shown.
+  // visible, and every few seconds while the page is shown. While the list is
+  // refused, only a return to the window asks again.
   const reloadAgents = useCallback(async () => {
     try {
       const agentList = await call("listAgents");
       const next = ((agentList as { agents?: AgentInfo[] })?.agents ?? []) as AgentInfo[];
       setAgents((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
+      setAgentsError(null);
     } catch {
       // keep the last list; the next reload tries again
     }
@@ -108,13 +116,13 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
     const onShow = () => { if (document.visibilityState === "visible") void reloadAgents(); };
     window.addEventListener("focus", onShow);
     document.addEventListener("visibilitychange", onShow);
-    const timer = window.setInterval(onShow, AGENT_RELOAD_MS);
+    const timer = agentsError === null ? window.setInterval(onShow, AGENT_RELOAD_MS) : undefined;
     return () => {
       window.removeEventListener("focus", onShow);
       document.removeEventListener("visibilitychange", onShow);
       window.clearInterval(timer);
     };
-  }, [reloadAgents]);
+  }, [reloadAgents, agentsError]);
 
   const host: SessionHost = useMemo(() => ({
     call: (method, params) => call(method, params),
@@ -154,7 +162,8 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
     if (sessions.current.has(chat.id)) return;
     const agent = agentOf(chat.agentId);
     if (!agent) {
-      setError("This chat's provider is not turned on in Settings > Providers.");
+      // The page body says why: the provider is off, or the providers could not be listed.
+      setError(null);
       return;
     }
     setError(null);
@@ -595,7 +604,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
           />
         ) : selected && chat ? (
           <div className="comp-agent-chat-app__unavailable m-auto max-w-md p-6 text-center opacity-70">
-            This chat's provider, {agentName(chat.agentId)}, is not turned on. Turn it on in Settings &gt; Providers.
+            {agentsError ?? `This chat's provider, ${agentName(chat.agentId)}, is not turned on. Turn it on in Settings > Providers.`}
           </div>
         ) : !listReady || !restored ? (
           <div className="comp-agent-chat-app__loading m-auto flex items-center gap-2 opacity-70" role="status">
@@ -604,7 +613,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
           </div>
         ) : agents && agents.length === 0 ? (
           <div className="comp-agent-chat-app__empty m-auto max-w-md p-6 text-center opacity-70">
-            No provider is turned on. Turn one on in Settings &gt; Providers.
+            {agentsError ?? "No provider is turned on. Turn one on in Settings > Providers."}
           </div>
         ) : (
           <div className="comp-agent-chat-new flex min-h-0 flex-1 flex-col justify-center px-4 pb-[12vh]" {...fileDrop(draftAttachRef)}>
