@@ -180,6 +180,12 @@
                 },
                 "titleBy": {
                   "type": "string"
+                },
+                "archivedAt": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
                 }
               },
               "required": [
@@ -299,6 +305,12 @@
               },
               "titleBy": {
                 "type": "string"
+              },
+              "archivedAt": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
               }
             },
             "required": [
@@ -358,6 +370,97 @@
       "tags": [
         "kind:action",
         "safety:destructive"
+      ]
+    },
+    {
+      "name": "@rightplace/agent-chat.archiveChat",
+      "category": "chats",
+      "permission": "agentChat:write",
+      "defaultEnabled": true,
+      "description": "Archive a chat (archived: true) or put it back in the chat list (archived: false). The chat's record stays.",
+      "handler": "backend",
+      "paramsSchema": {
+        "type": "object",
+        "properties": {
+          "resourceId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "archived": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "archived"
+        ],
+        "additionalProperties": false
+      },
+      "returnsSchema": {
+        "type": "object",
+        "properties": {
+          "chat": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "agentId": {
+                "type": "string"
+              },
+              "agentSessionId": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "title": {
+                "type": "string"
+              },
+              "folderId": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "createdAt": {
+                "type": "integer"
+              },
+              "lastUsedAt": {
+                "type": "integer"
+              },
+              "titleBy": {
+                "type": "string"
+              },
+              "archivedAt": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "agentId",
+              "title",
+              "createdAt",
+              "lastUsedAt"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "chat"
+        ],
+        "additionalProperties": false
+      },
+      "tags": [
+        "kind:action",
+        "safety:write"
       ]
     },
     {

@@ -25,6 +25,8 @@ const SCHEMA: &str = "CREATE TABLE chats (
 /// provider's own title) or `person` (a rename). A provider never replaces a
 /// person's title.
 const TITLE_BY_COLUMN: &str = "ALTER TABLE chats ADD COLUMN title_by TEXT NOT NULL DEFAULT ''";
+/// When the person archived the chat (ms); NULL while it is in the list.
+const ARCHIVED_COLUMN: &str = "ALTER TABLE chats ADD COLUMN archived_at INTEGER";
 
 rp_applet_guest::methods! {
     health => health,
@@ -32,6 +34,7 @@ rp_applet_guest::methods! {
     listChats => list_chats,
     saveChat => save_chat,
     deleteChat => delete_chat,
+    archiveChat => archive_chat,
     startAgent => start_agent,
     sendToAgent => send_to_agent,
     stopAgent => stop_agent,
@@ -54,7 +57,7 @@ fn now() -> i64 {
 }
 
 fn migrate(ctx: &Ctx) -> Result<(), MethodError> {
-    ctx.op("resourceDb.migrate", json!({ "database": DB, "migrations": [{ "id": "001", "sql": SCHEMA }, { "id": "002", "sql": TITLE_BY_COLUMN }] }))?;
+    ctx.op("resourceDb.migrate", json!({ "database": DB, "migrations": [{ "id": "001", "sql": SCHEMA }, { "id": "002", "sql": TITLE_BY_COLUMN }, { "id": "003", "sql": ARCHIVED_COLUMN }] }))?;
     Ok(())
 }
 
@@ -63,6 +66,7 @@ fn chat_json(row: &Value) -> Value {
         "id": row["id"], "agentId": row["agent_id"], "agentSessionId": row["agent_session_id"],
         "title": row["title"], "titleBy": row["title_by"], "folderId": row["folder_id"],
         "createdAt": row["created_at"], "lastUsedAt": row["last_used_at"],
+        "archivedAt": row.get("archived_at").cloned().unwrap_or(Value::Null),
     })
 }
 
@@ -124,6 +128,19 @@ fn delete_chat(ctx: &Ctx, params: Value) -> R {
     Ok(json!({ "deleted": changed > 0 }))
 }
 
+/// Archives a chat (`archived: true`) or puts it back in the list. Its record,
+/// title and last use stay as they were.
+fn archive_chat(ctx: &Ctx, params: Value) -> R {
+    let id = text(&params, "id")?;
+    let archived = params.get("archived").and_then(Value::as_bool).ok_or_else(|| bad("archived is required"))?;
+    migrate(ctx)?;
+    let at: Value = if archived { json!(now()) } else { Value::Null };
+    ctx.op("resourceDb.execute", json!({ "database": DB, "sql": "UPDATE chats SET archived_at = ?2 WHERE id = ?1", "params": [id, at] }))?;
+    let rows = ctx.op("resourceDb.query", json!({ "database": DB, "sql": "SELECT * FROM chats WHERE id = ?1", "params": [id] }))?;
+    let row = rows.as_array().and_then(|rows| rows.first()).cloned().ok_or_else(|| MethodError::coded("not_found", "no such chat"))?;
+    Ok(json!({ "chat": chat_json(&row) }))
+}
+
 fn start_agent(ctx: &Ctx, params: Value) -> R {
     let key = text(&params, "key")?;
     let agent_id = text(&params, "agentId")?;
@@ -176,6 +193,26 @@ mod tests {
         assert!(send_to_agent(&ctx(), json!({ "key": "k" })).is_err());
         assert!(save_chat(&ctx(), json!({ "chat": { "id": "c" } })).is_err());
         assert!(delete_chat(&ctx(), json!({})).is_err());
+        assert!(archive_chat(&ctx(), json!({ "id": "c" })).is_err());
+    }
+
+    #[test]
+    fn archiving_sets_and_clears_archived_at() {
+        let writes: Rc<RefCell<Vec<Value>>> = Rc::default();
+        let log = writes.clone();
+        set_op_handler(move |name, params| {
+            Ok(match name {
+                "resourceDb.execute" => { log.borrow_mut().push(params["params"].clone()); json!({ "changes": 1 }) }
+                "resourceDb.query" => json!([{ "id": "c1", "agent_id": "gemini-cli", "title": "", "created_at": 1, "last_used_at": 2, "archived_at": 5 }]),
+                _ => json!({}),
+            })
+        });
+        let archived = archive_chat(&ctx(), json!({ "id": "c1", "archived": true })).unwrap();
+        assert_eq!(archived["chat"]["archivedAt"], 5);
+        archive_chat(&ctx(), json!({ "id": "c1", "archived": false })).unwrap();
+        let writes = writes.borrow();
+        assert!(writes[0][1].is_i64());
+        assert!(writes[1][1].is_null());
     }
 
     #[test]

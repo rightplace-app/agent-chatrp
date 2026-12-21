@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSidebarHost, type AppletCtx, type SidebarAction, type SidebarHostMenuPresenter, type SidebarModel } from "@rightplace/applet-sdk/v2";
-import { Pencil } from "lucide-react";
-import { Button, Input, Modal } from "@rightplace/ui";
+import { Archive, ArchiveRestore, Pencil, Trash2 } from "lucide-react";
+import { Button, ConfirmDialog, Input, Modal } from "@rightplace/ui";
 import { AgentSession, type AgentInfo, type SessionHost, type SessionState } from "./acp/session.js";
 import type { ChatItem } from "./acp/transcript.js";
 import { Composer, Elapsed } from "./Composer.js";
@@ -11,8 +11,10 @@ const A = "@rightplace/agent-chat";
 const AGENT_RELOAD_MS = 5000;
 /** View state key of the chat that was open last (per Resource). */
 const LAST_CHAT_KEY = "lastChatId";
+/** View state key: whether the Archived section is open (per Resource). */
+const ARCHIVED_OPEN_KEY = "archivedOpen";
 
-interface ChatRecord { id: string; agentId: string; agentSessionId: string | null; title: string; titleBy?: string; createdAt: number; lastUsedAt: number }
+interface ChatRecord { id: string; agentId: string; agentSessionId: string | null; title: string; titleBy?: string; createdAt: number; lastUsedAt: number; archivedAt?: number | null }
 
 type Methods = Record<string, (params: Record<string, unknown>) => Promise<unknown>>;
 
@@ -300,6 +302,36 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
       }
     }
   }, [chats, states, saveTitle]);
+  // Archive keeps the chat's record out of the list; Delete removes it (the
+  // provider keeps its own history). Either one closes the chat if it is open.
+  const [deleting, setDeleting] = useState<ChatRecord | null>(null);
+  const leaveChat = useCallback(async (id: string) => {
+    if (selected === id) newChat();
+    if (sessions.current.has(id)) await stopSession(id);
+  }, [selected, newChat, stopSession]);
+  const archive = useCallback(async (chat: ChatRecord, archived: boolean) => {
+    try {
+      const saved = (await call("archiveChat", { id: chat.id, archived })) as { chat: ChatRecord };
+      setChats((prev) => prev.map((c) => (c.id === chat.id ? { ...c, archivedAt: saved.chat.archivedAt ?? null } : c)));
+      if (archived) await leaveChat(chat.id);
+    } catch (cause) {
+      setError(String(cause));
+    }
+  }, [call, leaveChat]);
+  const confirmDelete = useCallback(async () => {
+    const chat = deleting;
+    setDeleting(null);
+    if (!chat) return;
+    try {
+      await leaveChat(chat.id);
+      await call("deleteChat", { id: chat.id });
+      savedIds.current.delete(chat.id);
+      setChats((prev) => prev.filter((c) => c.id !== chat.id));
+    } catch (cause) {
+      setError(String(cause));
+    }
+  }, [deleting, leaveChat, call]);
+
   const commitRename = useCallback(() => {
     const chat = renaming;
     const title = renameText.trim().slice(0, 80);
@@ -311,37 +343,60 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
   const listReady = chatsLoaded && agents !== null;
   const agentName = (id: string) => agentOf(id)?.name ?? id;
   const chatTitle = (c: ChatRecord) => c.title || states[c.id]?.transcript.title || "New chat";
+  // The Archived section starts closed; whether it is open is kept per Resource.
+  const [archivedOpen, setArchivedOpen] = useState(false);
+  useEffect(() => {
+    void viewState?.get<boolean>(ARCHIVED_OPEN_KEY).then((open) => { if (open) setArchivedOpen(true); }).catch(() => {});
+  }, [viewState]);
+  const toggleArchived = useCallback((open: boolean) => {
+    setArchivedOpen(open);
+    void viewState?.set(ARCHIVED_OPEN_KEY, open).catch(() => {});
+  }, [viewState]);
+  const activeChats = chats.filter((c) => !c.archivedAt);
+  const archivedChats = chats.filter((c) => c.archivedAt);
+  const row = (c: ChatRecord) => ({ id: c.id, label: chatTitle(c), trailing: ago(c.lastUsedAt), icon: "MessageSquare", agentIcon: agentOf(c.agentId)?.icon ?? c.agentId });
   const model: SidebarModel = useMemo(() => ({
     body: [
       {
-        type: "section", id: "chats", label: "Chats", count: listReady ? chats.length : undefined, loading: !listReady,
+        type: "section", id: "chats", label: "Chats", count: listReady ? activeChats.length : undefined, loading: !listReady,
         actions: [{ type: "button", id: "new-chat", icon: "Plus", label: "New chat" }],
         emptyText: listReady ? "No chats yet." : "Loading chats…",
         content: {
           type: "list", id: "chats-list", selected: selected ? [selected] : [],
-          items: !listReady ? [] : chats.map((c) => ({ id: c.id, label: chatTitle(c), trailing: ago(c.lastUsedAt), icon: "MessageSquare", agentIcon: agentOf(c.agentId)?.icon ?? c.agentId })),
+          items: !listReady ? [] : activeChats.map(row),
         },
       },
+      ...(listReady && archivedChats.length > 0 ? [{
+        type: "section" as const, id: "archived", label: "Archived", count: archivedChats.length, collapsible: true, collapsed: !archivedOpen,
+        content: { type: "list" as const, id: "archived-list", selected: selected ? [selected] : [], items: archivedChats.map(row) },
+      }] : []),
     ],
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }), [agents, chats, listReady, selected, states]);
+  }), [agents, chats, listReady, selected, states, archivedOpen]);
 
   const onAction = useCallback((action: SidebarAction, host: SidebarHostMenuPresenter) => {
     if (action.type === "sectionAction" && action.id === "new-chat") newChat();
-    if (action.type === "contextMenu" && action.blockId === "chats-list" && action.id) {
+    if (action.type === "sectionToggle" && action.id === "archived") toggleArchived(!action.collapsed);
+    const chatList = action.type !== "sectionAction" && "blockId" in action && (action.blockId === "chats-list" || action.blockId === "archived-list");
+    if (action.type === "contextMenu" && chatList && action.id) {
       const chat = chats.find((c) => c.id === action.id);
       if (chat) {
         host.presentMenu(action.token, [
           { label: "Rename", icon: Pencil, onAction: () => { setRenameText(chatTitle(chat)); setRenaming(chat); } },
+          chat.archivedAt
+            ? { label: "Unarchive", icon: ArchiveRestore, onAction: () => void archive(chat, false) }
+            : { label: "Archive", icon: Archive, onAction: () => void archive(chat, true) },
+          { separator: true },
+          { label: "Delete", icon: Trash2, danger: true, onAction: () => setDeleting(chat) },
         ]);
       }
     }
-    if (action.type === "select" && action.blockId === "chats-list") {
+    if (action.type === "select" && chatList) {
       const chat = chats.find((c) => c.id === action.id);
       if (chat) { touchedRef.current = true; open(chat); }
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chats, open, newChat, states]);
+  }, [chats, open, newChat, states, archive, toggleArchived]);
   const { hostSidebar } = useSidebarHost({ ctx, model, onAction });
 
   const chat = selected ? chats.find((c) => c.id === selected) : undefined;
@@ -428,6 +483,16 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
           </div>
         )}
       </main>
+      <ConfirmDialog
+        open={deleting !== null}
+        kind="agent-chat.delete-chat"
+        variant="danger"
+        title="Delete this chat?"
+        description={deleting ? `"${chatTitle(deleting)}" is removed from Agent Chat on this device. ${agentName(deleting.agentId)} keeps its own history of the conversation.` : ""}
+        confirmLabel="Delete"
+        onConfirm={() => void confirmDelete()}
+        onCancel={() => setDeleting(null)}
+      />
       <Modal open={renaming !== null} onClose={() => setRenaming(null)} aria-label="Rename chat" maxWidth={420}
         className="comp-agent-chat-rename p-4">
         <form className="comp-agent-chat-rename__form flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); commitRename(); }}>
