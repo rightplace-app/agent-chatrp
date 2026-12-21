@@ -401,6 +401,120 @@
       ]
     },
     {
+      "name": "@rightplace/agent-chat.listEntries",
+      "category": "chats",
+      "permission": "agentChat:read",
+      "defaultEnabled": true,
+      "description": "The folders and files inside a folder of the Resource's project (path relative to the project folder, empty for the project folder), for mentioning them in a chat with @. Hidden entries and package caches are left out; files carry their size.",
+      "handler": "backend",
+      "paramsSchema": {
+        "type": "object",
+        "properties": {
+          "resourceId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "path": {
+            "type": "string",
+            "maxLength": 1024
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "returnsSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "folders": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "size": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "name"
+              ]
+            }
+          }
+        },
+        "required": [
+          "path",
+          "folders",
+          "files"
+        ]
+      },
+      "tags": [
+        "kind:getter",
+        "safety:read-only"
+      ]
+    },
+    {
+      "name": "@rightplace/agent-chat.readFile",
+      "category": "chats",
+      "permission": "agentChat:read",
+      "defaultEnabled": true,
+      "description": "A text file of the Resource's project (path relative to the project folder), at most 256 KB, for sending a file mentioned in a chat to the provider whole.",
+      "handler": "backend",
+      "paramsSchema": {
+        "type": "object",
+        "properties": {
+          "resourceId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "additionalProperties": false
+      },
+      "returnsSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "size": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "path",
+          "text"
+        ]
+      },
+      "tags": [
+        "kind:getter",
+        "safety:read-only"
+      ]
+    },
+    {
       "name": "@rightplace/agent-chat.deleteChat",
       "category": "chats",
       "permission": "agentChat:write",

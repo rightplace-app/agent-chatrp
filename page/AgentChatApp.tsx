@@ -7,6 +7,8 @@ import { Composer, Elapsed } from "./Composer.js";
 import { ProviderMark } from "./providerMarks.js";
 import { Spinner } from "./Spinner.js";
 import { Thread } from "./Thread.js";
+import { buildPrompt, type Mention } from "./acp/prompt.js";
+import type { EntryList } from "./commands.js";
 
 const A = "@rightplace/agent-chat";
 const AGENT_RELOAD_MS = 5000;
@@ -57,7 +59,11 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
   const sessions = useRef(new Map<string, AgentSession>());
   const savedIds = useRef(new Set<string>());
   const draftSessionIds = useRef(new Map<string, string>());
-  const queued = useRef(new Map<string, string>());
+  const queued = useRef(new Map<string, { text: string; mentions: Mention[] }>());
+  /** Each chat's folder relative to the project folder, for reading the files mentioned in it. */
+  const relFolders = useRef(new Map<string, string>());
+  const chatsRef = useRef<ChatRecord[]>([]);
+  chatsRef.current = chats;
   const [states, setStates] = useState<Record<string, SessionState>>({});
 
   // The chats and the providers load apart: the chat list comes at once, the
@@ -232,6 +238,28 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
     return "Project folder";
   }, [states, draft, chats]);
 
+  /** The "@" picker's listing: `dir` inside the chat's folder `base` (both relative to the project folder). */
+  const listEntriesIn = useCallback(async (base: string, dir: string): Promise<EntryList> => {
+    const path = [base, dir].filter(Boolean).join("/").replace(/\/+$/, "");
+    const result = (await call("listEntries", { path })) as Partial<EntryList> | null;
+    return { folders: result?.folders ?? [], files: result?.files ?? [] };
+  }, [call]);
+
+  /** Sends a turn with its mentions as ACP content blocks (resource_link, or the file whole when the provider takes it). */
+  const promptWith = useCallback((key: string, text: string, mentions: Mention[]) => {
+    const session = sessions.current.get(key);
+    if (!session) return;
+    const cwd = session.snapshot.cwd;
+    if (!mentions.length || !cwd) { void session.prompt(text); return; }
+    const base = relFolders.current.get(key) ?? chatsRef.current.find((c) => c.id === key)?.cwd ?? "";
+    const read = async (path: string) => {
+      const full = [base, path].filter(Boolean).join("/");
+      const result = (await call("readFile", { path: full })) as { text?: string } | null;
+      return typeof result?.text === "string" ? result.text : null;
+    };
+    void buildPrompt(text, mentions, { cwd, embeddedContext: session.embeddedContext, read }).then((blocks) => session.prompt(text, blocks));
+  }, [call]);
+
   const listFolders = useCallback(async (path: string) => {
     const result = (await call("listFolders", { path })) as { folders?: string[] };
     return result?.folders ?? [];
@@ -248,13 +276,13 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
   }, []);
 
   /** Sends a message; a message sent while the provider is starting goes out once it is ready. */
-  const deliver = useCallback((key: string, text: string) => {
+  const deliver = useCallback((key: string, text: string, mentions: Mention[] = []) => {
     const session = sessions.current.get(key);
-    if (session && session.snapshot.phase === "ready") void session.prompt(text);
-    else queued.current.set(key, text);
-  }, []);
+    if (session && session.snapshot.phase === "ready") promptWith(key, text, mentions);
+    else queued.current.set(key, { text, mentions });
+  }, [promptWith]);
 
-  const sendFromDraft = useCallback(async (text: string) => {
+  const sendFromDraft = useCallback(async (text: string, mentions: Mention[] = []) => {
     const agentId = draftAgentId;
     if (!agentId || !agentOf(agentId)) return;
     const draft = draftRef.current;
@@ -270,7 +298,8 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
     savedIds.current.add(key);
     const agentSessionId = draftSessionIds.current.get(key) ?? null;
     draftSessionIds.current.delete(key);
-    deliver(key, text);
+    relFolders.current.set(key, cwd);
+    deliver(key, text, mentions);
     setSelected(key);
     try {
       const saved = (await call("saveChat", { chat: { id: key, agentId, title: titleFrom(text), titleBy: "first", agentSessionId, cwd: cwd || null } })) as { chat: ChatRecord };
@@ -282,17 +311,17 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
 
   // A queued message goes out when its session becomes ready; if the start fails it returns to the box.
   useEffect(() => {
-    for (const [key, text] of queued.current) {
+    for (const [key, { text, mentions }] of queued.current) {
       const phase = states[key]?.phase;
       if (phase === "ready") {
         queued.current.delete(key);
-        void sessions.current.get(key)?.prompt(text);
+        promptWith(key, text, mentions);
       } else if (phase === "failed" || phase === "ended") {
         queued.current.delete(key);
         setTexts((prev) => ({ ...prev, [key]: prev[key] || text }));
       }
     }
-  }, [states]);
+  }, [states, promptWith]);
 
   /** Moves a chat to the top of the list when a message is sent in it. */
   const touch = useCallback((id: string) => {
@@ -498,7 +527,10 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
             text={texts[session.key] ?? ""} onText={(t) => setTexts((prev) => ({ ...prev, [session.key]: t }))}
             agents={agents ?? []}
             openLink={openLink}
-            onSend={(t) => { setTexts((prev) => ({ ...prev, [session.key]: "" })); deliver(session.key, t); touch(session.key); }}
+            onSend={(t, mentions) => { setTexts((prev) => ({ ...prev, [session.key]: "" })); deliver(session.key, t, mentions); touch(session.key); }}
+            listEntries={(dir) => listEntriesIn(chat?.cwd ?? relFolders.current.get(session.key) ?? "", dir)}
+            onNewChat={newChat}
+            onRename={chat ? () => { setRenameText(chatTitle(chat)); setRenaming(chat); } : undefined}
           />
         ) : selected && chat ? (
           <div className="comp-agent-chat-app__unavailable m-auto max-w-md p-6 text-center opacity-70">
@@ -539,7 +571,9 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
                 onPickFolder={pickDraftFolder}
                 listFolders={listFolders}
                 rootName={projectFolderName}
-                onSend={(t) => void sendFromDraft(t)}
+                onSend={(t, mentions) => void sendFromDraft(t, mentions)}
+                listEntries={(dir) => listEntriesIn(draftCwd, dir)}
+                onNewChat={newChat}
                 autoFocus
                 focusKey={newChatTick}
               />
@@ -573,9 +607,9 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
   );
 }
 
-function ChatView({ session, state, text, onText, onSend, agents, openLink }: {
-  session: AgentSession; state: SessionState; text: string; onText: (t: string) => void; onSend: (t: string) => void; agents: AgentInfo[];
-  openLink: (href: string) => void;
+function ChatView({ session, state, text, onText, onSend, agents, openLink, listEntries, onNewChat, onRename }: {
+  session: AgentSession; state: SessionState; text: string; onText: (t: string) => void; onSend: (t: string, mentions: Mention[]) => void; agents: AgentInfo[];
+  openLink: (href: string) => void; listEntries: (dir: string) => Promise<EntryList>; onNewChat: () => void; onRename?: () => void;
 }) {
   const items = state.transcript.items;
   // An opened chat loads its conversation first: message skeletons, no input.
@@ -637,6 +671,7 @@ function ChatView({ session, state, text, onText, onSend, agents, openLink }: {
           <Composer
             agents={agents} agentId={session.agent.id} state={state} session={session}
             text={text} onText={onText} onSend={onSend} autoFocus
+            listEntries={listEntries} onNewChat={onNewChat} onRename={onRename}
           />
         </div>
       </div>

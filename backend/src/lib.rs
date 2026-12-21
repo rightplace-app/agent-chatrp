@@ -34,6 +34,8 @@ const ARCHIVED_COLUMN: &str = "ALTER TABLE chats ADD COLUMN archived_at INTEGER"
 const CWD_COLUMN: &str = "ALTER TABLE chats ADD COLUMN cwd TEXT";
 /// Folders not offered in the folder list: hidden ones and package caches.
 const SKIPPED_FOLDERS: [&str; 3] = ["node_modules", "target", "dist"];
+/// The largest file `readFile` returns (a mention sent as embedded context).
+const MAX_READ_BYTES: u64 = 256 * 1024;
 
 rp_applet_guest::methods! {
     health => health,
@@ -42,6 +44,8 @@ rp_applet_guest::methods! {
     saveChat => save_chat,
     deleteChat => delete_chat,
     listFolders => list_folders,
+    listEntries => list_entries,
+    readFile => read_file,
     archiveChat => archive_chat,
     startAgent => start_agent,
     sendToAgent => send_to_agent,
@@ -202,6 +206,44 @@ fn list_folders(ctx: &Ctx, params: Value) -> R {
     Ok(json!({ "path": path, "folders": folders }))
 }
 
+/// The folders and files inside `path` (relative to the project folder),
+/// for the composer's @ picker: hidden entries and package caches skipped,
+/// folders first, each sorted by name; files carry their size in bytes.
+fn list_entries(ctx: &Ctx, params: Value) -> R {
+    let path = relative_folder(params.get("path"))?.unwrap_or_default();
+    let entries = ctx.op("project.readDir", json!({ "path": path }))?;
+    let mut folders: Vec<String> = Vec::new();
+    let mut files: Vec<Value> = Vec::new();
+    for entry in entries.as_array().into_iter().flatten() {
+        let Some(name) = entry["name"].as_str() else { continue };
+        if name.starts_with('.') {
+            continue;
+        }
+        match entry["type"].as_str() {
+            Some("directory") if !SKIPPED_FOLDERS.contains(&name) => folders.push(name.to_owned()),
+            Some("file") => files.push(json!({ "name": name, "size": entry["size"].as_u64() })),
+            _ => {}
+        }
+    }
+    folders.sort_by_key(|name| name.to_lowercase());
+    files.sort_by_key(|file| file["name"].as_str().unwrap_or_default().to_lowercase());
+    Ok(json!({ "path": path, "folders": folders, "files": files }))
+}
+
+/// A text file of the project folder (path relative to it), at most
+/// MAX_READ_BYTES, for sending a mentioned file as embedded context.
+fn read_file(ctx: &Ctx, params: Value) -> R {
+    let path = relative_folder(params.get("path"))?.ok_or_else(|| bad("path is required"))?;
+    let stat = ctx.op("project.stat", json!({ "path": path }))?;
+    let size = stat["size"].as_u64().unwrap_or(u64::MAX);
+    if size > MAX_READ_BYTES {
+        return Err(MethodError::coded("too_large", "the file is too large to send whole"));
+    }
+    let text = ctx.op("project.readFile", json!({ "path": path }))?;
+    let text = text.as_str().ok_or_else(|| MethodError::coded("not_text", "the file is not text"))?;
+    Ok(json!({ "path": path, "text": text, "size": size }))
+}
+
 fn send_to_agent(ctx: &Ctx, params: Value) -> R {
     let key = text(&params, "key")?;
     let message = params.get("text").and_then(Value::as_str).ok_or_else(|| bad("text is required"))?;
@@ -280,6 +322,37 @@ mod tests {
         });
         let listed = list_folders(&ctx(), json!({ "path": "apps" })).unwrap();
         assert_eq!(listed["folders"], json!(["Api", "web"]));
+    }
+
+    #[test]
+    fn entry_list_has_folders_then_files_by_name() {
+        set_op_handler(|name, params| {
+            assert_eq!(name, "project.readDir");
+            assert_eq!(params["path"], "");
+            Ok(json!([
+                { "name": "src", "type": "directory" }, { "name": ".env", "type": "file", "size": 3 },
+                { "name": "b.md", "type": "file", "size": 20 }, { "name": "A.ts", "type": "file", "size": 9 },
+                { "name": "target", "type": "directory" }
+            ]))
+        });
+        let listed = list_entries(&ctx(), json!({})).unwrap();
+        assert_eq!(listed["folders"], json!(["src"]));
+        assert_eq!(listed["files"], json!([{ "name": "A.ts", "size": 9 }, { "name": "b.md", "size": 20 }]));
+    }
+
+    #[test]
+    fn read_file_refuses_large_files_and_paths_outside() {
+        set_op_handler(|name, _| Ok(match name {
+            "project.stat" => json!({ "size": MAX_READ_BYTES + 1 }),
+            _ => panic!("read after a too-large stat"),
+        }));
+        assert!(read_file(&ctx(), json!({ "path": "big.log" })).is_err());
+        assert!(read_file(&ctx(), json!({ "path": "../x" })).is_err());
+        set_op_handler(|name, _| Ok(match name {
+            "project.stat" => json!({ "size": 5 }),
+            _ => json!("hello"),
+        }));
+        assert_eq!(read_file(&ctx(), json!({ "path": "a.md" })).unwrap()["text"], "hello");
     }
 
     #[test]

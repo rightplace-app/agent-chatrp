@@ -17,7 +17,8 @@ export interface Usage { used: number; size: number; cost?: { amount: number; cu
 export interface Transcript {
   items: ChatItem[];
   usage: Usage | null;
-  commands: { name: string; description: string }[];
+  /** The provider's slash commands; `hint` describes the input a command takes, if any. */
+  commands: { name: string; description: string; hint?: string | null }[];
   currentModeId: string | null;
   configOptions: unknown[] | null;
   title: string | null;
@@ -109,7 +110,10 @@ export function applyUpdate(state: Transcript, update: Json): Transcript {
       return { ...state, items: [...without, { id: nextId("plan"), kind: "plan", entries }] };
     }
     case "available_commands_update":
-      return { ...state, commands: ((update.availableCommands as Json[]) ?? []).map((c) => ({ name: String(c.name ?? ""), description: String(c.description ?? "") })) };
+      return { ...state, commands: ((update.availableCommands as Json[]) ?? []).map((c) => {
+        const hint = (c.input as Json | null | undefined)?.hint;
+        return { name: String(c.name ?? ""), description: String(c.description ?? ""), hint: typeof hint === "string" ? hint : null };
+      }) };
     case "current_mode_update":
       return { ...state, currentModeId: (update.currentModeId as string) ?? state.currentModeId };
     case "config_option_update":

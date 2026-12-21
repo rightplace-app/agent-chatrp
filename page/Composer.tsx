@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ArrowUp, Check, ChevronDown, Folder, Settings2, Square } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { ArrowUp, Check, ChevronDown, File, Folder, Settings2, Square, X } from "lucide-react";
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
 } from "@rightplace/ui";
@@ -8,6 +8,8 @@ import { ProviderMark } from "./providerMarks.js";
 import { Spinner } from "./Spinner.js";
 import { FolderPicker } from "./FolderPicker.js";
 import { ModelPicker, selectOptions, splitModelName } from "./ModelPicker.js";
+import { mentionsInText, mentionToken, type Mention } from "./acp/prompt.js";
+import { commandList, commandPrompt, entryList, triggerAt, type CommandItem, type EntryItem, type EntryList, type OwnCommandId } from "./commands.js";
 
 interface Choice { value: string; name: string }
 
@@ -22,7 +24,14 @@ export interface ComposerProps {
   onText: (text: string) => void;
   /** Called on the first keystroke of a new chat, to start its provider early. */
   onTyping?: () => void;
-  onSend: (text: string) => void;
+  /** Sends the text with the files and folders mentioned in it (paths relative to the chat's folder). */
+  onSend: (text: string, mentions: Mention[]) => void;
+  /** The folders and files in a folder of the chat's folder (relative path, "" for the chat's folder), for "@". */
+  listEntries?: (dir: string) => Promise<EntryList>;
+  /** "/new": a new chat. */
+  onNewChat?: () => void;
+  /** "/rename": rename the chat (a saved chat only). */
+  onRename?: () => void;
   autoFocus?: boolean;
   /** Focuses the input again whenever it changes (a new chat). */
   focusKey?: number;
@@ -40,9 +49,16 @@ export interface ComposerProps {
  * and its model are chips in the box. While the provider starts, its steps
  * show at the top of the box and typing stays open; a turn turns send into stop.
  */
-export function Composer({ agents, agentId, onPickProvider, state, session, text, onText, onTyping, onSend, autoFocus, focusKey, folder = "", onPickFolder, listFolders, rootName = "Project folder" }: ComposerProps) {
+export function Composer({ agents, agentId, onPickProvider, state, session, text, onText, onTyping, onSend, listEntries, onNewChat, onRename, autoFocus, focusKey, folder = "", onPickFolder, listFolders, rootName = "Project folder" }: ComposerProps) {
   const [choosingFolder, setChoosingFolder] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  // Files and folders picked with "@"; one is sent while its token is still in the text.
+  const picked = useRef(new Map<string, Mention>());
+  const [caret, setCaret] = useState(0);
+  const [dismissed, setDismissed] = useState<string | null>(null);
+  const [active, setActive] = useState(0);
+  const [entries, setEntries] = useState<Record<string, EntryList>>({});
+  const [hint, setHint] = useState<{ name: string; hint: string } | null>(null);
   const agent = agents.find((a) => a.id === agentId) ?? session?.agent;
   const phase = state?.phase;
   const turn = phase === "turn";
@@ -59,8 +75,110 @@ export function Composer({ agents, agentId, onPickProvider, state, session, text
   const send = () => {
     const value = text.trim();
     if (!value || !canSend) return;
-    onSend(value);
+    onSend(value, mentionsInText(value, picked.current.values()));
+    setHint(null);
   };
+
+  // The "/" menu or "@" picker at the caret, unless Esc closed it for this query.
+  const trigger = triggerAt(text, caret);
+  const triggerKey = trigger ? (trigger.kind === "command" ? `c:${trigger.query}` : `m:${trigger.start}:${trigger.dir}${trigger.filter}`) : null;
+  const shown = trigger && triggerKey !== dismissed && (trigger.kind === "command" || listEntries) ? trigger : null;
+  const mentionDir = shown?.kind === "mention" ? shown.dir : null;
+  const listRef = useRef(listEntries);
+  listRef.current = listEntries;
+  useEffect(() => {
+    const list = listRef.current;
+    if (mentionDir === null || !list || entries[mentionDir]) return;
+    let live = true;
+    list(mentionDir).then(
+      (list) => { if (live) setEntries((prev) => ({ ...prev, [mentionDir]: list })); },
+      () => { if (live) setEntries((prev) => ({ ...prev, [mentionDir]: { folders: [], files: [] } })); },
+    );
+    return () => { live = false; };
+  }, [mentionDir, entries]);
+  // A new chat folder lists other entries.
+  useEffect(() => { setEntries({}); }, [folder, state?.cwd]);
+
+  const ownAvailable = useMemo(() => {
+    const ids = new Set<OwnCommandId>(["model"]);
+    if (onNewChat) ids.add("new");
+    if (onRename) ids.add("rename");
+    if (onPickFolder && listFolders) ids.add("folder");
+    return ids;
+  }, [onNewChat, onRename, onPickFolder, listFolders]);
+  const providerCommands = state?.transcript.commands ?? [];
+  const commandRows: CommandItem[] = shown?.kind === "command" ? commandList(shown.query, providerCommands, ownAvailable) : [];
+  const entryRows: EntryItem[] = shown?.kind === "mention" && entries[shown.dir] ? entryList(shown.dir, shown.filter, entries[shown.dir]) : [];
+  const rowCount = shown?.kind === "command" ? commandRows.length : entryRows.length;
+  useEffect(() => { setActive(0); }, [triggerKey]);
+
+  /** Replaces text[from, caret) with `insert` and puts the caret after it. */
+  const replaceAtCaret = useCallback((from: number, insert: string) => {
+    const next = text.slice(0, from) + insert + text.slice(caret);
+    const at = from + insert.length;
+    onText(next);
+    if (next) onTyping?.();
+    setCaret(at);
+    requestAnimationFrame(() => { inputRef.current?.focus(); inputRef.current?.setSelectionRange(at, at); });
+  }, [text, caret, onText, onTyping]);
+
+  const runCommand = (item: CommandItem) => {
+    if (item.source === "provider") {
+      if (item.hint) {
+        // A command that takes input: written into the box for the input, sent with Enter.
+        replaceAtCaret(0, `/${item.name} `);
+        setHint({ name: item.name, hint: item.hint });
+      } else {
+        if (!canSendNow()) { replaceAtCaret(0, `/${item.name}`); return; }
+        onText("");
+        onSend(commandPrompt(item.name), []);
+      }
+      return;
+    }
+    onText("");
+    setCaret(0);
+    if (item.id === "new") onNewChat?.();
+    else if (item.id === "rename") onRename?.();
+    else if (item.id === "model") { onTyping?.(); setPicking(true); }
+    else if (item.id === "folder") setChoosingFolder(true);
+  };
+  const canSendNow = () => phase === undefined || phase === "ready" || phase === "starting";
+
+  const pickEntry = (item: EntryItem) => {
+    if (!shown || shown.kind !== "mention") return;
+    if (item.kind === "folder" && !item.self) {
+      // Into the folder: keep the picker open there; its own first row mentions the folder.
+      replaceAtCaret(shown.start, `@${item.path}`);
+      return;
+    }
+    picked.current.set(item.path, { path: item.path, kind: item.kind });
+    replaceAtCaret(shown.start, `${mentionToken(item.path)} `);
+  };
+
+  const choose = (index: number) => {
+    if (shown?.kind === "command") { const row = commandRows[index]; if (row) runCommand(row); }
+    else if (shown?.kind === "mention") { const row = entryRows[index]; if (row) pickEntry(row); }
+  };
+
+  const onKeyDown = (e: ReactKeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.nativeEvent.isComposing) return;
+    if (shown && rowCount > 0) {
+      if (e.key === "ArrowDown") { e.preventDefault(); setActive((i) => (i + 1) % rowCount); return; }
+      if (e.key === "ArrowUp") { e.preventDefault(); setActive((i) => (i - 1 + rowCount) % rowCount); return; }
+      if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); choose(Math.min(active, rowCount - 1)); return; }
+    }
+    if (shown && e.key === "Escape") { e.preventDefault(); e.stopPropagation(); setDismissed(triggerKey); return; }
+    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); }
+  };
+
+  const mentioned = mentionsInText(text, picked.current.values());
+  const removeMention = (mention: Mention) => {
+    const token = mentionToken(mention.path);
+    const next = text.split(token).join("").replace(/ {2,}/g, " ");
+    onText(next);
+    picked.current.delete(mention.path);
+  };
+  const hintShown = hint && text.startsWith(`/${hint.name} `) && !text.slice(hint.name.length + 2).trim() ? hint : null;
 
   const [picking, setPicking] = useState(false);
   const selects = selectOptions(state);
@@ -81,7 +199,17 @@ export function Composer({ agents, agentId, onPickProvider, state, session, text
   const modelShort = modelFull ? splitModelName(modelFull).short : undefined;
 
   return (
-    <div className="comp-agent-chat-composer">
+    <div className="comp-agent-chat-composer relative">
+      {shown && (
+        <ComposerMenu
+          rows={shown.kind === "command" ? commandRows : entryRows}
+          kind={shown.kind} active={Math.min(active, Math.max(0, rowCount - 1))}
+          providerName={agent?.name ?? "Provider"}
+          loading={shown.kind === "mention" && !entries[shown.dir]}
+          emptyText={shown.kind === "command" ? "No command matches" : shown.filter ? "No file matches" : "This folder is empty"}
+          onHover={setActive} onChoose={choose}
+        />
+      )}
       <div className="comp-agent-chat-composer__box rounded-2xl border border-border bg-card px-3 pt-3 pb-2 shadow-sm">
         {phase === "starting" && agent && (
           <div className="comp-agent-chat-composer__start mb-2 flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-border/60 px-1 pb-2" role="status">
@@ -92,16 +220,35 @@ export function Composer({ agents, agentId, onPickProvider, state, session, text
             <span className="comp-agent-chat-composer__start-time ml-auto whitespace-nowrap opacity-70"><Elapsed since={state!.since} /></span>
           </div>
         )}
+        {mentioned.length > 0 && (
+          <div className="comp-agent-chat-composer__mentions mb-1.5 flex flex-wrap gap-1.5">
+            {mentioned.map((m) => (
+              <span key={m.path} className="comp-agent-chat-composer__mention flex h-6 max-w-72 items-center gap-1 rounded-md bg-foreground/5 pr-0.5 pl-1.5"
+                data-rp-id={m.path} data-rp-type={m.kind === "folder" ? "folder" : "file"} data-rp-label={m.path} title={m.path}>
+                {m.kind === "folder" ? <Folder size={13} className="shrink-0 opacity-70" /> : <File size={13} className="shrink-0 opacity-70" />}
+                <span className="truncate">{m.path}</span>
+                <button type="button" className="comp-agent-chat-composer__mention-remove flex size-5 items-center justify-center rounded hover:bg-foreground/10"
+                  aria-label={`Remove ${m.path}`} onClick={() => removeMention(m)}><X size={12} /></button>
+              </span>
+            ))}
+          </div>
+        )}
         <textarea
           ref={inputRef}
           className="comp-agent-chat-composer__input block max-h-60 min-h-12 w-full resize-none bg-transparent px-1 py-0.5 outline-none placeholder:text-foreground/70"
           rows={2}
           value={text}
-          placeholder={agent ? `Ask ${agent.name} anything. / for commands` : "Ask anything. / for commands"}
+          placeholder={agent ? `Ask ${agent.name} anything. @ files, / commands` : "Ask anything. @ files, / commands"}
           autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false}
-          onChange={(e) => { onText(e.target.value); if (e.target.value) onTyping?.(); }}
-          onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); } }}
+          role="combobox" aria-expanded={!!shown && rowCount > 0} aria-controls="comp-agent-chat-composer-menu"
+          aria-activedescendant={shown && rowCount > 0 ? `comp-agent-chat-composer-row-${Math.min(active, rowCount - 1)}` : undefined}
+          onChange={(e) => { onText(e.target.value); setCaret(e.target.selectionStart ?? e.target.value.length); if (e.target.value) onTyping?.(); }}
+          onSelect={(e) => setCaret(e.currentTarget.selectionStart ?? 0)}
+          onKeyDown={onKeyDown}
         />
+        {hintShown && (
+          <div className="comp-agent-chat-composer__hint px-1 opacity-70">/{hintShown.name} {hintShown.hint}</div>
+        )}
         <div className="comp-agent-chat-composer__row mt-1.5 flex items-center gap-1">
           {modes.length > 0 && (
             <ChipMenu
@@ -153,6 +300,53 @@ export function Composer({ agents, agentId, onPickProvider, state, session, text
       )}
       <ModelPicker open={picking} onClose={() => { setPicking(false); inputRef.current?.focus(); }}
         agents={agents} agentId={agentId} onPickProvider={onPickProvider} state={state} session={session} />
+    </div>
+  );
+}
+
+/** The "/" menu or "@" picker over the box: one look for every provider. */
+function ComposerMenu({ rows, kind, active, providerName, loading, emptyText, onHover, onChoose }: {
+  rows: (CommandItem | EntryItem)[]; kind: "command" | "mention"; active: number; providerName: string;
+  loading: boolean; emptyText: string; onHover: (index: number) => void; onChoose: (index: number) => void;
+}) {
+  const listRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    listRef.current?.querySelector(`#comp-agent-chat-composer-row-${active}`)?.scrollIntoView({ block: "nearest" });
+  }, [active]);
+  let lastSection: string | null = null;
+  return (
+    <div ref={listRef} id="comp-agent-chat-composer-menu" role="listbox"
+      aria-label={kind === "command" ? "Commands" : "Files and folders"}
+      className={`comp-agent-chat-composer__menu comp-agent-chat-composer__menu--${kind} absolute right-0 bottom-full left-0 z-20 mb-2 max-h-72 overflow-auto rounded-xl border border-border bg-popover p-1 text-popover-foreground shadow-lg`}
+      onMouseDown={(e) => e.preventDefault()}>
+      {loading ? (
+        <div className="comp-agent-chat-composer__menu-empty flex items-center gap-2 px-2 py-1.5 opacity-70"><Spinner size={14} />Loading…</div>
+      ) : rows.length === 0 ? (
+        <div className="comp-agent-chat-composer__menu-empty px-2 py-1.5 opacity-70">{emptyText}</div>
+      ) : rows.map((row, index) => {
+        const section = "source" in row ? (row.source === "own" ? "Chat" : providerName) : null;
+        const heading = section && section !== lastSection ? section : null;
+        lastSection = section;
+        const label = "source" in row ? `/${row.name}` : row.self ? `${row.name} (this folder)` : row.name;
+        const type = "source" in row ? `agent-chat.command.${row.source}` : row.kind === "folder" ? "folder" : "file";
+        const id = "source" in row ? row.key : row.path;
+        return (
+          <div key={row.key}>
+            {heading && <div className="comp-agent-chat-composer__menu-section px-2 pt-1.5 pb-0.5 font-medium opacity-70">{heading}</div>}
+            <div id={`comp-agent-chat-composer-row-${index}`} role="option" aria-selected={index === active}
+              className={`comp-agent-chat-composer__menu-row flex cursor-default items-center gap-2 rounded-lg px-2 py-1.5 ${index === active ? "comp-agent-chat-composer__menu-row--active bg-foreground/10" : ""}`}
+              data-rp-id={id} data-rp-type={type} data-rp-label={label}
+              onMouseMove={() => { if (index !== active) onHover(index); }} onClick={() => onChoose(index)}>
+              {"source" in row ? null : row.kind === "folder" ? <Folder size={14} className="shrink-0 opacity-70" /> : <File size={14} className="shrink-0 opacity-70" />}
+              <span className="comp-agent-chat-composer__menu-name shrink-0 font-medium">{label}</span>
+              {"source" in row && <span className="comp-agent-chat-composer__menu-desc min-w-0 truncate opacity-70">{row.description}</span>}
+              {"source" in row || !row.path.includes("/") || row.self ? null : (
+                <span className="comp-agent-chat-composer__menu-desc ml-auto min-w-0 truncate opacity-70">{row.path.slice(0, row.path.lastIndexOf("/", row.path.length - 2) + 1)}</span>
+              )}
+            </div>
+          </div>
+        );
+      })}
     </div>
   );
 }

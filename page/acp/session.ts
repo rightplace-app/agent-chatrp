@@ -6,6 +6,7 @@
 import { AcpRpc, AcpRpcError } from "./rpc.js";
 import { LineSplitter } from "./lines.js";
 import { addNotice, addUserText, applyUpdate, emptyTranscript, type Transcript } from "./transcript.js";
+import type { ContentBlock } from "./prompt.js";
 
 export const PROTOCOL_VERSION = 1;
 const OUTPUT_EVENT = "@rightplace/agent-chat.output";
@@ -147,13 +148,21 @@ export class AgentSession {
     }
   }
 
-  async prompt(text: string): Promise<void> {
+  /** Whether the agent takes a mentioned file whole (`promptCapabilities.embeddedContext`). */
+  get embeddedContext(): boolean {
+    const prompt = this.agentCapabilities.promptCapabilities as { embeddedContext?: unknown } | undefined;
+    return prompt?.embeddedContext === true;
+  }
+
+  /** Sends one turn: `text`, or the given content blocks (text first, then mentions; see prompt.ts). */
+  async prompt(text: string, blocks?: ContentBlock[]): Promise<void> {
     const sessionId = this.state.sessionId;
     if (!sessionId || this.state.phase === "turn") return;
     this.update((t) => addUserText(t, text));
     this.set({ phase: "turn", error: null });
     try {
-      const result = await this.rpc.request<{ stopReason?: string }>("session/prompt", { sessionId, prompt: [{ type: "text", text }] });
+      const prompt = blocks?.length ? blocks : [{ type: "text", text }];
+      const result = await this.rpc.request<{ stopReason?: string }>("session/prompt", { sessionId, prompt });
       if (result?.stopReason && result.stopReason !== "end_turn") this.update((t) => addNotice(t, `Stopped: ${result.stopReason}`));
       this.set({ phase: "ready" });
     } catch (error) {
