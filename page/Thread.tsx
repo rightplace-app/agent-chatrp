@@ -187,7 +187,7 @@ export function Thread({ items, agent, live, followKey, footer, openLink, resolv
     <ImageResolverContext.Provider value={resolveImage}>
     <div className="comp-agent-chat-thread relative min-h-0 flex-1">
       <div ref={scrollRef} onScroll={onScroll} onWheel={onWheel}
-        className="comp-agent-chat-thread__scroll absolute inset-0 overflow-y-auto px-4 pt-6 pb-4 [overflow-anchor:none]">
+        className={`comp-agent-chat-thread__scroll absolute inset-0 overflow-y-auto pt-6 pr-4 pb-4 [overflow-anchor:none] ${prompts.length > 1 ? "pl-9" : "pl-4"}`}>
         <div ref={contentRef} className="comp-agent-chat-thread__column mx-auto w-full max-w-4xl">
           {hidden > 0 && (
             <div className="comp-agent-chat-thread__earlier flex justify-center pb-4">
@@ -207,13 +207,13 @@ export function Thread({ items, agent, live, followKey, footer, openLink, resolv
         </div>
       </div>
       {prompts.length > 1 && (
-        <nav className="comp-agent-chat-thread__rail absolute top-1/2 right-1 flex max-h-[80%] -translate-y-1/2 flex-col items-end gap-1 overflow-hidden py-1" aria-label="Prompts">
+        <nav className="comp-agent-chat-thread__rail absolute top-1/2 left-2 flex max-h-[80%] -translate-y-1/2 flex-col items-start gap-1 overflow-hidden py-1" aria-label="Prompts">
           {prompts.map(({ section, index }) => {
             const active = section.id === (activeId ?? sections[lastIndex]?.id);
             const label = section.prompt!.text.trim().split("\n")[0].slice(0, 120);
             return (
               <button key={section.id} type="button" title={label} aria-label={label} aria-current={active ? "true" : undefined}
-                className="comp-agent-chat-thread__tick flex h-2 w-5 shrink-0 items-center justify-end"
+                className="comp-agent-chat-thread__tick flex h-2 w-5 shrink-0 items-center justify-start"
                 data-rp-id={section.id} data-rp-type="agent-chat.prompt" data-rp-label={label}
                 onClick={() => jumpToSection(index)}>
                 <span className={`block h-0.5 rounded-full ${active ? "w-4 bg-foreground" : "w-2.5 bg-muted-foreground hover:w-4 hover:bg-foreground"}`} />
