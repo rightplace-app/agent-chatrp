@@ -440,7 +440,8 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
   // on the new-chat page. Sent again when the page becomes visible, since the
   // host ignores updates from a hidden page.
   const tabTitle = chat ? chatTitle(chat) : "New chat";
-  const tabMark = chat ? agentOf(chat.agentId)?.icon ?? chat.agentId : "";
+  // On the new-chat page the mark is the provider picked there; cleared only when none is.
+  const tabMark = chat ? agentOf(chat.agentId)?.icon ?? chat.agentId : (draftAgentId ? agentOf(draftAgentId)?.icon ?? draftAgentId : "");
   useEffect(() => {
     // `agentIcon` is newer than the SDK build this repository links; older hosts ignore it.
     const meta = { title: tabTitle, agentIcon: tabMark } as { title: string };
