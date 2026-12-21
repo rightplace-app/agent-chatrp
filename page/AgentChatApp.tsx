@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSidebarHost, type AppletCtx, type SidebarAction, type SidebarModel } from "@rightplace/applet-sdk/v2";
-import { Button, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Textarea } from "@rightplace/ui";
+import { Button } from "@rightplace/ui";
 import { AgentSession, type AgentInfo, type SessionHost, type SessionState } from "./acp/session.js";
 import type { ChatItem } from "./acp/transcript.js";
+import { Composer, Elapsed } from "./Composer.js";
+import { ProviderMark } from "./providerMarks.js";
 
 const A = "@rightplace/agent-chat";
 const AGENT_RELOAD_MS = 5000;
@@ -19,10 +21,16 @@ function newId(): string {
   return `chat-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
+/** A new chat before its first message: its provider and, once started, its session key. */
+interface Draft { key: string; agentId: string; started: boolean }
+
 /**
- * Agent Chat: the agents come from Core (Settings > AI tools); the sidebar
- * lists them and this Resource's chats; a new chat asks which agent to use.
- * Design: rightplace-project docs/proposals/2026-12-19-acp-client-design.md §4.1.
+ * Agent Chat: the providers come from Core (Settings > AI tools). A new chat
+ * opens with the composer in the middle of the empty page; the provider is
+ * picked in the composer, and is started while the first message is typed.
+ * The chat is saved when that message is sent.
+ * Design: rightplace-project docs/proposals/2026-12-19-acp-client-design.md §4.1;
+ * look: mockups/chat-composer.html (owner approved 2026-12-21).
  */
 export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
   const resourceId = ctx.resourceId ?? undefined;
@@ -35,16 +43,22 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
   const [agents, setAgents] = useState<AgentInfo[] | null>(null);
   const [chats, setChats] = useState<ChatRecord[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
-  const [choosing, setChoosing] = useState(false);
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [texts, setTexts] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
   const sessions = useRef(new Map<string, AgentSession>());
+  const savedIds = useRef(new Set<string>());
+  const draftSessionIds = useRef(new Map<string, string>());
+  const queued = useRef(new Map<string, string>());
   const [states, setStates] = useState<Record<string, SessionState>>({});
 
   const refresh = useCallback(async () => {
     try {
       const [agentList, chatList] = await Promise.all([call("listAgents"), call("listChats")]);
       setAgents(((agentList as { agents?: AgentInfo[] })?.agents ?? []) as AgentInfo[]);
-      setChats(((chatList as { chats?: ChatRecord[] })?.chats ?? []) as ChatRecord[]);
+      const list = ((chatList as { chats?: ChatRecord[] })?.chats ?? []) as ChatRecord[];
+      for (const chat of list) savedIds.current.add(chat.id);
+      setChats(list);
     } catch (cause) {
       setError(String(cause));
       setAgents([]);
@@ -52,9 +66,9 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
   }, [call]);
   useEffect(() => { void refresh(); }, [refresh]);
 
-  // Core sends no event when an agent is turned on or off in Settings > AI
-  // tools, so the agent list is read again when the window regains focus or
-  // becomes visible, and every few seconds while the page is shown.
+  // Core sends no event when a provider is turned on or off in Settings > AI
+  // tools, so the list is read again when the window regains focus or becomes
+  // visible, and every few seconds while the page is shown.
   const reloadAgents = useCallback(async () => {
     try {
       const agentList = await call("listAgents");
@@ -81,39 +95,132 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
     listen: (event, handler) => ctx.sdk.events.listen(event, handler),
   }), [call, ctx]);
 
-  const open = useCallback((chat: ChatRecord) => {
-    setSelected(chat.id);
-    if (sessions.current.has(chat.id)) return;
-    const agent = agents?.find((a) => a.id === chat.agentId);
-    if (!agent) {
-      setError("This chat's agent is not turned on in Settings > AI tools.");
-      return;
-    }
+  const agentOf = useCallback((id: string | undefined) => agents?.find((a) => a.id === id), [agents]);
+
+  /** Starts a session for `key`; the chat record is written only once the chat is saved. */
+  const startSession = useCallback((key: string, agent: AgentInfo, previousSessionId: string | null) => {
     const session = new AgentSession(
-      host, chat.id, agent,
-      (state) => setStates((prev) => ({ ...prev, [chat.id]: state })),
-      (sessionId) => { void call("saveChat", { chat: { id: chat.id, agentId: chat.agentId, agentSessionId: sessionId } }).then(() => refresh()); },
+      host, key, agent,
+      (state) => setStates((prev) => ({ ...prev, [key]: state })),
+      (sessionId) => {
+        if (savedIds.current.has(key)) {
+          void call("saveChat", { chat: { id: key, agentId: agent.id, agentSessionId: sessionId } }).then(() => refresh());
+        } else {
+          draftSessionIds.current.set(key, sessionId);
+        }
+      },
     );
-    sessions.current.set(chat.id, session);
-    setStates((prev) => ({ ...prev, [chat.id]: session.snapshot }));
-    void session.start(chat.agentSessionId);
-  }, [agents, host, call, refresh]);
+    sessions.current.set(key, session);
+    setStates((prev) => ({ ...prev, [key]: session.snapshot }));
+    void session.start(previousSessionId);
+  }, [host, call, refresh]);
 
-  const startNew = useCallback(async (agentId: string) => {
-    setChoosing(false);
-    const id = newId();
-    const saved = (await call("saveChat", { chat: { id, agentId, title: "" } })) as { chat: ChatRecord };
-    setChats((prev) => [saved.chat, ...prev]);
-    open(saved.chat);
-  }, [call, open]);
-
-  const closeChat = useCallback(async (id: string) => {
-    const session = sessions.current.get(id);
-    sessions.current.delete(id);
+  const stopSession = useCallback(async (key: string) => {
+    const session = sessions.current.get(key);
+    sessions.current.delete(key);
+    queued.current.delete(key);
+    setStates((prev) => { const next = { ...prev }; delete next[key]; return next; });
     await session?.stop();
   }, []);
 
-  // Stop every agent when the page goes away; hold the page during a turn.
+  const open = useCallback((chat: ChatRecord) => {
+    setSelected(chat.id);
+    if (sessions.current.has(chat.id)) return;
+    const agent = agentOf(chat.agentId);
+    if (!agent) {
+      setError("This chat's provider is not turned on in Settings > AI tools.");
+      return;
+    }
+    setError(null);
+    startSession(chat.id, agent, chat.agentSessionId);
+  }, [agentOf, startSession]);
+
+  // The provider a new chat starts with: the one of the latest chat, else the first one turned on.
+  const defaultAgentId = useMemo(() => {
+    const latest = chats.find((c) => agentOf(c.agentId));
+    return latest?.agentId ?? agents?.[0]?.id ?? null;
+  }, [chats, agents, agentOf]);
+  const draftAgentId = draft?.agentId ?? defaultAgentId;
+
+  /** Starts the new chat's provider (typing has begun, or a provider was picked). */
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+  const warmDraft = useCallback((agentId: string | null) => {
+    if (!agentId) return;
+    const agent = agentOf(agentId);
+    if (!agent) return;
+    const current = draftRef.current;
+    if (current?.started && current.agentId === agentId) return;
+    if (current?.started) void stopSession(current.key);
+    const key = current && !current.started ? current.key : newId();
+    const next = { key, agentId, started: true };
+    draftRef.current = next;
+    setDraft(next);
+    startSession(key, agent, null);
+  }, [agentOf, startSession, stopSession]);
+
+  const pickDraftProvider = useCallback((agentId: string) => {
+    if (draft?.started) warmDraft(agentId);
+    else setDraft({ key: draft?.key ?? newId(), agentId, started: false });
+  }, [draft, warmDraft]);
+
+  const newChat = useCallback(() => {
+    setSelected(null);
+    setError(null);
+  }, []);
+
+  /** Sends a message; a message sent while the provider is starting goes out once it is ready. */
+  const deliver = useCallback((key: string, text: string) => {
+    const session = sessions.current.get(key);
+    if (session && session.snapshot.phase === "ready") void session.prompt(text);
+    else queued.current.set(key, text);
+  }, []);
+
+  const sendFromDraft = useCallback(async (text: string) => {
+    const agentId = draftAgentId;
+    if (!agentId || !agentOf(agentId)) return;
+    const draft = draftRef.current;
+    let key = draft?.key ?? newId();
+    if (!draft?.started || draft.agentId !== agentId) {
+      if (draft?.started) void stopSession(draft.key);
+      key = newId();
+      startSession(key, agentOf(agentId)!, null);
+    }
+    setDraft(null);
+    setTexts((prev) => ({ ...prev, new: "" }));
+    savedIds.current.add(key);
+    const agentSessionId = draftSessionIds.current.get(key) ?? null;
+    draftSessionIds.current.delete(key);
+    deliver(key, text);
+    setSelected(key);
+    try {
+      const saved = (await call("saveChat", { chat: { id: key, agentId, title: "", agentSessionId } })) as { chat: ChatRecord };
+      setChats((prev) => [saved.chat, ...prev.filter((c) => c.id !== key)]);
+    } catch (cause) {
+      setError(String(cause));
+    }
+  }, [draftAgentId, agentOf, startSession, stopSession, deliver, call]);
+
+  // A queued message goes out when its session becomes ready; if the start fails it returns to the box.
+  useEffect(() => {
+    for (const [key, text] of queued.current) {
+      const phase = states[key]?.phase;
+      if (phase === "ready") {
+        queued.current.delete(key);
+        void sessions.current.get(key)?.prompt(text);
+      } else if (phase === "failed" || phase === "ended") {
+        queued.current.delete(key);
+        setTexts((prev) => ({ ...prev, [key]: prev[key] || text }));
+      }
+    }
+  }, [states]);
+
+  const closeChat = useCallback(async (id: string) => {
+    setSelected(null);
+    await stopSession(id);
+  }, [stopSession]);
+
+  // Stop every provider when the page goes away; hold the page during a turn.
   useEffect(() => {
     const guard = ctx.viewActivity?.registerExitGuard(async () => {
       const busy = [...sessions.current.values()].some((s) => s.busy);
@@ -127,7 +234,8 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
     };
   }, [ctx]);
 
-  const agentName = (id: string) => agents?.find((a) => a.id === id)?.name ?? id;
+  const agentName = (id: string) => agentOf(id)?.name ?? id;
+  const chatTitle = (c: ChatRecord) => c.title || states[c.id]?.transcript.title || "New chat";
   const model: SidebarModel = useMemo(() => ({
     body: [
       {
@@ -136,170 +244,187 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
         emptyText: "No chats yet.",
         content: {
           type: "list", id: "chats-list", selected: selected ? [selected] : [],
-          items: chats.map((c) => ({ id: c.id, label: c.title || states[c.id]?.transcript.title || "New chat", description: agentName(c.agentId), icon: "MessageSquare", agentIcon: agents?.find((a) => a.id === c.agentId)?.icon })),
+          items: chats.map((c) => ({ id: c.id, label: chatTitle(c), description: agentName(c.agentId), icon: "MessageSquare", agentIcon: agentOf(c.agentId)?.icon })),
         },
       },
     ],
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }), [agents, chats, selected, states]);
 
   const onAction = useCallback((action: SidebarAction) => {
-    if (action.type === "sectionAction" && action.id === "new-chat") setChoosing(true);
+    if (action.type === "sectionAction" && action.id === "new-chat") newChat();
     if (action.type === "select" && action.blockId === "chats-list") {
       const chat = chats.find((c) => c.id === action.id);
       if (chat) open(chat);
     }
-  }, [chats, open]);
+  }, [chats, open, newChat]);
   const { hostSidebar } = useSidebarHost({ ctx, model, onAction });
 
+  const chat = selected ? chats.find((c) => c.id === selected) : undefined;
   const current = selected ? states[selected] : undefined;
   const session = selected ? sessions.current.get(selected) : undefined;
+  const draftState = draft?.started ? states[draft.key] : undefined;
+  const draftAgent = agentOf(draftAgentId ?? undefined);
 
   return (
     <div className="comp-agent-chat-app flex h-full min-h-0">
       {!hostSidebar && (
         <aside className="comp-agent-chat-app__aside w-60 shrink-0 overflow-auto border-r border-border/40 p-2">
-          <Button size="sm" className="comp-agent-chat-app__new w-full" onClick={() => setChoosing(true)}>New chat</Button>
+          <Button size="sm" className="comp-agent-chat-app__new w-full" onClick={newChat}>New chat</Button>
           {chats.map((c) => (
-            <button key={c.id} type="button" className="comp-agent-chat-app__chat block w-full truncate rounded px-2 py-1 text-left hover:bg-foreground/5"
-              data-rp-id={c.id} data-rp-type="agent-chat.chat" data-rp-label={c.title || agentName(c.agentId)} onClick={() => open(c)}>
-              {c.title || states[c.id]?.transcript.title || "New chat"} · {agentName(c.agentId)}
+            <button key={c.id} type="button" className={`comp-agent-chat-app__chat flex w-full items-center gap-2 truncate rounded px-2 py-1 text-left hover:bg-foreground/5 ${c.id === selected ? "bg-foreground/5" : ""}`}
+              data-rp-id={c.id} data-rp-type="agent-chat.chat" data-rp-label={chatTitle(c)} onClick={() => open(c)}>
+              <ProviderMark icon={agentOf(c.agentId)?.icon} size={14} />
+              <span className="truncate">{chatTitle(c)}</span>
             </button>
           ))}
         </aside>
       )}
       <main className="comp-agent-chat-app__main flex min-w-0 flex-1 flex-col">
+        <div className="comp-agent-chat-app__toolbar flex shrink-0 items-center gap-2 border-b border-border/40 px-3" style={{ height: "var(--toolbar-height)" }}>
+          <span className="comp-agent-chat-app__title truncate font-medium">{chat ? chatTitle(chat) : "New chat"}</span>
+          {session && (
+            <span className="comp-agent-chat-app__provider ml-auto flex items-center gap-1.5 whitespace-nowrap opacity-70">
+              <ProviderMark icon={session.agent.icon} size={14} />
+              {session.agent.name}{session.agent.version ? ` ${session.agent.version}` : ""}
+            </span>
+          )}
+          {session && (
+            <Button variant="ghost" size="sm" className="comp-agent-chat-app__close h-6" onClick={() => void closeChat(session.key)}>Close</Button>
+          )}
+        </div>
         {error && <p className="comp-agent-chat-app__error px-4 py-2 text-destructive" role="alert">{error}</p>}
-        {choosing && (
-          <AgentPicker agents={agents ?? []} onPick={(id) => void startNew(id)} onCancel={() => setChoosing(false)} />
-        )}
-        {!choosing && session && current ? (
-          <ChatView session={session} state={current} onClose={() => { void closeChat(session.key); setSelected(null); }} />
+        {selected && session && current ? (
+          <ChatView
+            session={session} state={current}
+            text={texts[session.key] ?? ""} onText={(t) => setTexts((prev) => ({ ...prev, [session.key]: t }))}
+            agents={agents ?? []}
+            onSend={(t) => { setTexts((prev) => ({ ...prev, [session.key]: "" })); deliver(session.key, t); }}
+          />
+        ) : selected && chat ? (
+          <div className="comp-agent-chat-app__unavailable m-auto max-w-md p-6 text-center opacity-70">
+            This chat's provider, {agentName(chat.agentId)}, is not turned on. Turn it on in Settings &gt; AI tools.
+          </div>
+        ) : agents && agents.length === 0 ? (
+          <div className="comp-agent-chat-app__empty m-auto max-w-md p-6 text-center opacity-70">
+            No provider is turned on. Turn one on in Settings &gt; AI tools under Chat in RightPlace.
+          </div>
         ) : (
-          !choosing && (
-            <div className="comp-agent-chat-app__empty m-auto max-w-md p-6 text-center text-muted-foreground">
-              {agents && agents.length === 0
-                ? "No agent is turned on. Turn one on in Settings > AI tools under Chat in RightPlace."
-                : "Start a new chat and pick an agent."}
+          <div className="comp-agent-chat-new flex min-h-0 flex-1 flex-col justify-center px-4 pb-[12vh]">
+            <div className="comp-agent-chat-new__column mx-auto w-full max-w-3xl">
+              {draftAgent && (
+                <div className="comp-agent-chat-new__hello mb-6 flex flex-col items-center gap-2 text-center">
+                  <span className="comp-agent-chat-new__mark flex size-10 items-center justify-center rounded-xl bg-foreground/5">
+                    <ProviderMark icon={draftAgent.icon} size={24} />
+                  </span>
+                  <span className="comp-agent-chat-new__title text-xl font-semibold tracking-tight">
+                    {draftState?.phase === "starting" ? `Starting ${draftAgent.name}` : `Chat with ${draftAgent.name}`}
+                  </span>
+                </div>
+              )}
+              <Composer
+                agents={agents ?? []}
+                agentId={draftAgentId}
+                onPickProvider={pickDraftProvider}
+                state={draftState}
+                session={draft?.started ? sessions.current.get(draft.key) : undefined}
+                text={texts.new ?? ""}
+                onText={(t) => setTexts((prev) => ({ ...prev, new: t }))}
+                onTyping={() => warmDraft(draftAgentId)}
+                onSend={(t) => void sendFromDraft(t)}
+                autoFocus
+              />
             </div>
-          )
+          </div>
         )}
       </main>
     </div>
   );
 }
 
-function AgentPicker({ agents, onPick, onCancel }: { agents: AgentInfo[]; onPick: (id: string) => void; onCancel: () => void }) {
-  return (
-    <div className="comp-agent-chat-picker m-auto w-full max-w-md space-y-2 p-6" role="dialog" aria-label="Choose an agent">
-      <p className="comp-agent-chat-picker__title font-medium">Which agent should this chat use?</p>
-      {agents.length === 0 && <p className="comp-agent-chat-picker__empty text-muted-foreground">Turn an agent on in Settings &gt; AI tools first.</p>}
-      {agents.map((agent) => (
-        <Button key={agent.id} variant="outline" className="comp-agent-chat-picker__agent w-full justify-between" onClick={() => onPick(agent.id)}
-          data-rp-id={agent.id} data-rp-type="agent-chat.agent" data-rp-label={agent.name}>
-          <span>{agent.name}</span>
-          {agent.version && <span className="text-muted-foreground">{agent.version}</span>}
-        </Button>
-      ))}
-      <Button variant="ghost" className="comp-agent-chat-picker__cancel w-full" onClick={onCancel}>Cancel</Button>
-    </div>
-  );
-}
-
-interface ConfigSelect { id: string; name: string; category?: string; type?: string; currentValue?: string; options?: { value: string; name: string }[] }
-
-function ChatView({ session, state, onClose }: { session: AgentSession; state: SessionState; onClose: () => void }) {
-  const [draft, setDraft] = useState("");
+function ChatView({ session, state, text, onText, onSend, agents }: {
+  session: AgentSession; state: SessionState; text: string; onText: (t: string) => void; onSend: (t: string) => void; agents: AgentInfo[];
+}) {
   const endRef = useRef<HTMLDivElement>(null);
-  useEffect(() => { endRef.current?.scrollIntoView({ block: "end" }); }, [state.transcript.items.length, state.permissions.length]);
-  const send = () => {
-    const text = draft.trim();
-    if (!text) return;
-    setDraft("");
-    void session.prompt(text);
-  };
-  const selects = ((state.transcript.configOptions ?? []) as ConfigSelect[]).filter((o) => Array.isArray(o.options));
-  const turn = state.phase === "turn";
+  const items = state.transcript.items;
+  const lastLen = items.length ? itemLength(items[items.length - 1]) : 0;
+  useEffect(() => { endRef.current?.scrollIntoView({ block: "end" }); }, [items.length, lastLen, state.permissions.length, state.phase]);
   return (
     <div className="comp-agent-chat-view flex min-h-0 flex-1 flex-col">
-      <div className="comp-agent-chat-view__bar flex items-center gap-2 border-b border-border/40 px-3" style={{ height: "var(--toolbar-height)" }}>
-        <span className="comp-agent-chat-view__agent font-medium">{session.agent.name}</span>
-        <span className="comp-agent-chat-view__phase text-muted-foreground">{phaseText(state.phase)}</span>
-        <div className="ml-auto flex items-center gap-2">
-          {state.modes.length > 0 && (
-            <Select value={state.transcript.currentModeId ?? undefined} onValueChange={(v) => void session.setMode(v)}>
-              <SelectTrigger className="comp-agent-chat-view__mode h-7 w-40" aria-label="Mode"><SelectValue placeholder="Mode" /></SelectTrigger>
-              <SelectContent>{state.modes.map((m) => <SelectItem key={m.id} value={m.id}>{m.name}</SelectItem>)}</SelectContent>
-            </Select>
-          )}
-          {selects.map((option) => (
-            <Select key={option.id} value={option.currentValue} onValueChange={(v) => void session.setOption(option.id, v)}>
-              <SelectTrigger className="comp-agent-chat-view__option h-7 w-48" aria-label={option.name}><SelectValue placeholder={option.name} /></SelectTrigger>
-              <SelectContent>{option.options!.map((o) => <SelectItem key={o.value} value={o.value}>{o.name}</SelectItem>)}</SelectContent>
-            </Select>
+      <div className="comp-agent-chat-view__items min-h-0 flex-1 overflow-auto px-4 pt-6 pb-2">
+        <div className="comp-agent-chat-view__column mx-auto w-full max-w-3xl space-y-4">
+          {items.map((item) => <Item key={item.id} item={item} agent={session.agent} />)}
+          {state.permissions.map((ask) => (
+            <div key={ask.id} className="comp-agent-chat-view__permission rounded-lg border border-border p-3" role="group" aria-label="Permission request">
+              <p className="comp-agent-chat-view__permission-title mb-2 font-medium">{ask.title}</p>
+              <div className="flex flex-wrap gap-2">
+                {ask.options.map((option) => (
+                  <Button key={option.optionId} size="sm" variant={option.kind.startsWith("allow") ? "default" : "outline"}
+                    className="comp-agent-chat-view__permission-option" onClick={() => session.answerPermission(ask.id, option.optionId)}>
+                    {option.name}
+                  </Button>
+                ))}
+              </div>
+            </div>
           ))}
-          <Button variant="ghost" size="sm" className="comp-agent-chat-view__close h-7" onClick={onClose}>Close</Button>
-        </div>
-      </div>
-      <div className="comp-agent-chat-view__items min-h-0 flex-1 space-y-3 overflow-auto p-4">
-        {state.transcript.items.map((item) => <Item key={item.id} item={item} />)}
-        {state.permissions.map((ask) => (
-          <div key={ask.id} className="comp-agent-chat-view__permission rounded border border-border p-3" role="group" aria-label="Permission request">
-            <p className="comp-agent-chat-view__permission-title mb-2 font-medium">{ask.title}</p>
-            <div className="flex flex-wrap gap-2">
-              {ask.options.map((option) => (
-                <Button key={option.optionId} size="sm" variant={option.kind.startsWith("allow") ? "default" : "outline"}
-                  className="comp-agent-chat-view__permission-option" onClick={() => session.answerPermission(ask.id, option.optionId)}>
-                  {option.name}
-                </Button>
+          {state.authMethods.length > 0 && state.phase === "auth" && (
+            <div className="comp-agent-chat-view__auth flex flex-wrap gap-2">
+              {state.authMethods.filter((m) => m.type !== "terminal").map((m) => (
+                <Button key={m.id} size="sm" variant="outline" onClick={() => void session.authenticate(m.id)}>{m.name}</Button>
               ))}
             </div>
-          </div>
-        ))}
-        {state.authMethods.length > 0 && state.phase === "auth" && (
-          <div className="comp-agent-chat-view__auth flex flex-wrap gap-2">
-            {state.authMethods.filter((m) => m.type !== "terminal").map((m) => (
-              <Button key={m.id} size="sm" variant="outline" onClick={() => void session.authenticate(m.id)}>{m.name}</Button>
-            ))}
-          </div>
-        )}
-        <div ref={endRef} />
+          )}
+          {state.phase === "turn" && state.permissions.length === 0 && (
+            <div className="comp-agent-chat-view__working flex items-center gap-2 opacity-70" role="status">
+              <span className="comp-agent-chat-view__pulse size-1.5 animate-pulse rounded-full bg-foreground" />
+              Working · <Elapsed since={state.since} />
+            </div>
+          )}
+          <div ref={endRef} />
+        </div>
       </div>
-      <div className="comp-agent-chat-view__composer flex items-end gap-2 border-t border-border/40 p-3">
-        <Textarea className="comp-agent-chat-view__input min-h-[2.5rem] flex-1" value={draft} placeholder={`Message ${session.agent.name}`}
-          disabled={state.phase === "starting" || state.phase === "ended" || state.phase === "failed"}
-          onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }} />
-        {turn ? (
-          <Button className="comp-agent-chat-view__stop" variant="outline" onClick={() => void session.cancel()}>Stop</Button>
-        ) : (
-          <Button className="comp-agent-chat-view__send" onClick={send} disabled={!draft.trim() || state.phase !== "ready"}>Send</Button>
-        )}
+      <div className="comp-agent-chat-view__dock shrink-0 px-4 pt-2 pb-4">
+        <div className="mx-auto w-full max-w-3xl">
+          <Composer
+            agents={agents} agentId={session.agent.id} state={state} session={session}
+            text={text} onText={onText} onSend={onSend} autoFocus
+          />
+        </div>
       </div>
     </div>
   );
 }
 
-function phaseText(phase: SessionState["phase"]): string {
-  return { starting: "Starting…", ready: "", turn: "Working…", auth: "Sign-in needed", ended: "Stopped", failed: "Could not start" }[phase];
+function itemLength(item: ChatItem): number {
+  return "text" in item ? item.text.length : 0;
 }
 
-function Item({ item }: { item: ChatItem }) {
+function Item({ item, agent }: { item: ChatItem; agent: AgentInfo }) {
   switch (item.kind) {
     case "user":
-      return <div className="comp-agent-chat-item comp-agent-chat-item--user ml-auto max-w-[80%] whitespace-pre-wrap rounded bg-foreground/5 px-3 py-2">{item.text}</div>;
+      return (
+        <div className="comp-agent-chat-item comp-agent-chat-item--user flex justify-end">
+          <div className="max-w-[80%] whitespace-pre-wrap rounded-2xl bg-foreground/5 px-3.5 py-2">{item.text}</div>
+        </div>
+      );
     case "agent":
-      return <div className="comp-agent-chat-item comp-agent-chat-item--agent whitespace-pre-wrap">{item.text}</div>;
+      return (
+        <div className="comp-agent-chat-item comp-agent-chat-item--agent">
+          <div className="comp-agent-chat-item__who mb-1 flex items-center gap-1.5 font-semibold"><ProviderMark icon={agent.icon} size={16} />{agent.name}</div>
+          <div className="whitespace-pre-wrap">{item.text}</div>
+        </div>
+      );
     case "thought":
-      return <details className="comp-agent-chat-item comp-agent-chat-item--thought text-muted-foreground"><summary>Thinking</summary><div className="whitespace-pre-wrap">{item.text}</div></details>;
+      return <details className="comp-agent-chat-item comp-agent-chat-item--thought opacity-70"><summary className="cursor-pointer">Thinking</summary><div className="whitespace-pre-wrap">{item.text}</div></details>;
     case "tool":
       return (
-        <div className="comp-agent-chat-item comp-agent-chat-item--tool rounded border border-border/60 px-3 py-2" data-rp-id={item.toolCallId} data-rp-type="agent-chat.tool-call" data-rp-label={item.title}>
-          <div className="flex items-center justify-between gap-2"><span className="font-medium">{item.title}</span><span className="text-muted-foreground">{item.status}</span></div>
-          {item.locations.length > 0 && <div className="text-muted-foreground">{item.locations.join(", ")}</div>}
-          {item.text && <div className="mt-1 whitespace-pre-wrap text-muted-foreground">{item.text}</div>}
+        <div className="comp-agent-chat-item comp-agent-chat-item--tool rounded-lg border border-border px-3 py-2" data-rp-id={item.toolCallId} data-rp-type="agent-chat.tool-call" data-rp-label={item.title}>
+          <div className="flex items-center justify-between gap-2"><span className="truncate">{item.title}</span><span className="shrink-0 opacity-70">{item.status}</span></div>
+          {item.locations.length > 0 && <div className="opacity-70">{item.locations.join(", ")}</div>}
+          {item.text && <div className="mt-1 whitespace-pre-wrap opacity-70">{item.text}</div>}
           {item.diffs.map((diff) => (
             <div key={diff.path} className="comp-agent-chat-item__diff mt-2">
-              <div className="text-muted-foreground">{diff.path}</div>
+              <div className="opacity-70">{diff.path}</div>
               {diff.oldText && <div className="comp-agent-chat-item__old overflow-auto whitespace-pre-wrap bg-red-500/10 p-2">{diff.oldText}</div>}
               <div className="comp-agent-chat-item__new overflow-auto whitespace-pre-wrap bg-green-500/10 p-2">{diff.newText}</div>
             </div>
@@ -313,6 +438,6 @@ function Item({ item }: { item: ChatItem }) {
         </ol>
       );
     case "notice":
-      return <div className={`comp-agent-chat-item comp-agent-chat-item--notice ${item.tone === "error" ? "text-destructive" : "text-muted-foreground"}`} role={item.tone === "error" ? "alert" : "status"}>{item.text}</div>;
+      return <div className={`comp-agent-chat-item comp-agent-chat-item--notice ${item.tone === "error" ? "text-destructive" : "opacity-70"}`} role={item.tone === "error" ? "alert" : "status"}>{item.text}</div>;
   }
 }

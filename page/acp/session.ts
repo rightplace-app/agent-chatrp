@@ -19,6 +19,9 @@ export interface AuthMethod { id: string; name: string; description?: string | n
 
 export type Phase = "starting" | "ready" | "turn" | "auth" | "ended" | "failed";
 
+/** While starting: the agent's program is starting, or its conversation is being opened. */
+export type StartStep = "process" | "session";
+
 export interface SessionState {
   phase: Phase;
   transcript: Transcript;
@@ -27,6 +30,12 @@ export interface SessionState {
   permissions: PermissionAsk[];
   authMethods: AuthMethod[];
   error: string | null;
+  /** The step of `starting`; null in every other phase. */
+  startStep: StartStep | null;
+  /** The folder the agent runs in, once Core has started it. */
+  cwd: string | null;
+  /** When the current phase began (ms since epoch), for elapsed time. */
+  since: number;
 }
 
 /** What the session needs from the Applet: its own methods and event listening. */
@@ -36,7 +45,7 @@ export interface SessionHost {
 }
 
 export class AgentSession {
-  private state: SessionState = { phase: "starting", transcript: emptyTranscript(), sessionId: null, modes: [], permissions: [], authMethods: [], error: null };
+  private state: SessionState = { phase: "starting", transcript: emptyTranscript(), sessionId: null, modes: [], permissions: [], authMethods: [], error: null, startStep: "process", cwd: null, since: Date.now() };
   private readonly splitter = new LineSplitter();
   private readonly rpc: AcpRpc;
   private unlisten: (() => void)[] = [];
@@ -63,7 +72,12 @@ export class AgentSession {
   }
 
   private set(patch: Partial<SessionState>): void {
-    this.state = { ...this.state, ...patch };
+    const next = { ...this.state, ...patch };
+    if (patch.phase && patch.phase !== this.state.phase) {
+      next.since = Date.now();
+      if (patch.phase !== "starting") next.startStep = null;
+    }
+    this.state = next;
     this.onChange(this.state);
   }
 
@@ -79,6 +93,7 @@ export class AgentSession {
       const started = (await this.host.call("startAgent", { key: this.key, agentId: this.agent.id })) as { cwd?: string };
       const cwd = started?.cwd;
       if (!cwd) throw new Error("Core did not report the agent's folder");
+      this.set({ cwd, startStep: "session" });
       const init = await this.rpc.request<{ agentCapabilities?: Record<string, unknown>; authMethods?: AuthMethod[] }>("initialize", {
         protocolVersion: PROTOCOL_VERSION,
         clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false, auth: { terminal: true } },
