@@ -80,18 +80,8 @@ export function ModelPicker({ open, onClose, agents, agentId, onPickProvider, st
 
   return (
     <Modal open={open} onClose={onClose} aria-label="Choose a provider and model" maxWidth={820} height={520}
-      className="comp-agent-chat-picker flex flex-col overflow-hidden">
-      <div className="comp-agent-chat-picker__search flex shrink-0 items-center gap-2 border-b border-border px-4" style={{ height: 48 }}>
-        <Search size={16} className="opacity-70" />
-        <input
-          className="comp-agent-chat-picker__input min-w-0 flex-1 bg-transparent outline-none placeholder:text-foreground/70"
-          placeholder={agent ? `Search ${agent.name} models` : "Search models"}
-          value={query} onChange={(e) => { setQuery(e.target.value); setActive(0); }} onKeyDown={onKeyDown}
-          autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false} autoFocus
-        />
-      </div>
-      <div className="comp-agent-chat-picker__body flex min-h-0 flex-1">
-        <nav className="comp-agent-chat-picker__providers w-48 shrink-0 overflow-y-auto border-r border-border p-2" aria-label="Providers">
+      className="comp-agent-chat-picker flex overflow-hidden">
+      <nav className="comp-agent-chat-picker__providers w-52 shrink-0 overflow-y-auto border-r border-border p-2" aria-label="Providers">
           <div className="px-2 pt-1 pb-1.5 opacity-70">Providers</div>
           {agents.map((a) => {
             const current = a.id === agent?.id;
@@ -113,6 +103,17 @@ export function ModelPicker({ open, onClose, agents, agentId, onPickProvider, st
             <p className="comp-agent-chat-picker__locked px-2 pt-2 opacity-70">A chat keeps its provider. Start a new chat for another one.</p>
           )}
         </nav>
+      <div className="comp-agent-chat-picker__main flex min-w-0 flex-1 flex-col">
+        <div className="comp-agent-chat-picker__search flex shrink-0 items-center gap-2 border-b border-border px-4" style={{ height: 48 }}>
+          <Search size={16} className="opacity-70" />
+          <input
+            className="comp-agent-chat-picker__input min-w-0 flex-1 bg-transparent outline-none placeholder:text-foreground/70"
+            placeholder={agent ? `Search ${agent.name} models` : "Search models"}
+            value={query} onChange={(e) => { setQuery(e.target.value); setActive(0); }} onKeyDown={onKeyDown}
+            autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false} autoFocus
+          />
+        </div>
+        <div className="comp-agent-chat-picker__body flex min-h-0 flex-1">
         <div ref={listRef} className="comp-agent-chat-picker__models min-w-0 flex-1 overflow-y-auto p-2" role="listbox" aria-label="Models">
           {empty ? (
             <p className="comp-agent-chat-picker__empty flex items-center gap-2 px-2 py-3 opacity-70">
@@ -157,6 +158,7 @@ export function ModelPicker({ open, onClose, agents, agentId, onPickProvider, st
       <div className="comp-agent-chat-picker__foot flex shrink-0 items-center gap-3 border-t border-border px-4 opacity-70" style={{ height: 36 }}>
         <span>↑↓ to move · Enter to choose · Esc to close</span>
         <span className="ml-auto">Providers are set up in Settings › AI tools</span>
+      </div>
       </div>
     </Modal>
   );

@@ -52,17 +52,24 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
   const queued = useRef(new Map<string, string>());
   const [states, setStates] = useState<Record<string, SessionState>>({});
 
+  // The chats and the providers load apart: the chat list comes at once, the
+  // provider list can take seconds (Core reads each program's version).
   const refresh = useCallback(async () => {
-    try {
-      const [agentList, chatList] = await Promise.all([call("listAgents"), call("listChats")]);
-      setAgents(((agentList as { agents?: AgentInfo[] })?.agents ?? []) as AgentInfo[]);
+    const chatsLoaded = (async () => {
+      const chatList = await call("listChats");
       const list = ((chatList as { chats?: ChatRecord[] })?.chats ?? []) as ChatRecord[];
       for (const chat of list) savedIds.current.add(chat.id);
       setChats(list);
-    } catch (cause) {
-      setError(String(cause));
-      setAgents([]);
+    })();
+    const agentsLoaded = (async () => {
+      const agentList = await call("listAgents");
+      setAgents(((agentList as { agents?: AgentInfo[] })?.agents ?? []) as AgentInfo[]);
+    })();
+    const [chatsResult, agentsResult] = await Promise.allSettled([chatsLoaded, agentsLoaded]);
+    for (const result of [chatsResult, agentsResult]) {
+      if (result.status === "rejected") setError(String(result.reason));
     }
+    if (agentsResult.status === "rejected") setAgents((prev) => prev ?? []);
   }, [call]);
   useEffect(() => { void refresh(); }, [refresh]);
 
