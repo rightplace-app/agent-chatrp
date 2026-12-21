@@ -18,7 +18,7 @@ const LAST_CHAT_KEY = "lastChatId";
 /** View state key: whether the Archived section is open (per Resource). */
 const ARCHIVED_OPEN_KEY = "archivedOpen";
 
-interface ChatRecord { id: string; agentId: string; agentSessionId: string | null; title: string; titleBy?: string; createdAt: number; lastUsedAt: number; archivedAt?: number | null; cwd?: string | null }
+interface ChatRecord { id: string; agentId: string; agentSessionId: string | null; title: string; titleBy?: string; createdAt: number; lastUsedAt: number; archivedAt?: number | null; cwd?: string | null; seenAt?: number | null }
 
 type Methods = Record<string, (params: Record<string, unknown>) => Promise<unknown>>;
 
@@ -335,12 +335,42 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
   }, [states, promptWith]);
 
   /** Moves a chat to the top of the list when a message is sent in it. */
-  const touch = useCallback((id: string) => {
-    const chat = chats.find((c) => c.id === id);
+  // A chat's time moves only on activity: the person sends a message, or a
+  // turn of its provider ends. Opening a chat marks it seen without moving it.
+  // A chat is unread when its last activity is later than when it was seen.
+  const touch = useCallback((id: string, seen: boolean) => {
+    const chat = chatsRef.current.find((c) => c.id === id);
     if (!chat) return;
-    setChats((prev) => [{ ...chat, lastUsedAt: Date.now() }, ...prev.filter((c) => c.id !== id)]);
-    void call("saveChat", { chat: { id, agentId: chat.agentId } }).catch(() => {});
-  }, [chats, call]);
+    const at = Date.now();
+    setChats((prev) => [{ ...chat, lastUsedAt: at, seenAt: seen ? at : chat.seenAt }, ...prev.filter((c) => c.id !== id)]);
+    void call("saveChat", { chat: { id, agentId: chat.agentId, touch: true, seen } }).catch(() => {});
+  }, [call]);
+  const markSeen = useCallback((id: string) => {
+    const chat = chatsRef.current.find((c) => c.id === id);
+    if (!chat || !isUnread(chat)) return;
+    setChats((prev) => prev.map((c) => (c.id === id ? { ...c, seenAt: Date.now() } : c)));
+    void call("saveChat", { chat: { id, agentId: chat.agentId, seen: true } }).catch(() => {});
+  }, [call]);
+  // A turn that ends is activity: the chat moves up, and it is seen only when
+  // it is the open chat and the page is shown.
+  const lastPhase = useRef(new Map<string, string>());
+  useEffect(() => {
+    for (const [key, state] of Object.entries(states)) {
+      const before = lastPhase.current.get(key);
+      lastPhase.current.set(key, state.phase);
+      if (before === "turn" && state.phase !== "turn" && savedIds.current.has(key)) {
+        touch(key, key === selected && document.visibilityState === "visible");
+      }
+    }
+  }, [states, selected, touch]);
+  // The open chat is seen while the page is shown.
+  useEffect(() => {
+    if (!selected) return;
+    const look = () => { if (document.visibilityState === "visible") markSeen(selected); };
+    look();
+    document.addEventListener("visibilitychange", look);
+    return () => document.removeEventListener("visibilitychange", look);
+  }, [selected, chats, markSeen]);
 
   const closeChat = useCallback(async (id: string) => {
     setSelected(null);
@@ -429,7 +459,11 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
   }, [viewState]);
   const activeChats = chats.filter((c) => !c.archivedAt);
   const archivedChats = chats.filter((c) => c.archivedAt);
-  const row = (c: ChatRecord) => ({ id: c.id, label: chatTitle(c), trailing: ago(c.lastUsedAt), icon: "MessageSquare", agentIcon: agentOf(c.agentId)?.icon ?? c.agentId });
+  const row = (c: ChatRecord) => ({
+    id: c.id, label: chatTitle(c), trailing: ago(c.lastUsedAt), icon: "MessageSquare", agentIcon: agentOf(c.agentId)?.icon ?? c.agentId,
+    working: states[c.id]?.phase === "turn" || undefined,
+    unread: (c.id !== selected && isUnread(c)) || undefined,
+  });
   const model: SidebarModel = useMemo(() => ({
     body: [
       {
@@ -538,7 +572,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
             text={texts[session.key] ?? ""} onText={(t) => setTexts((prev) => ({ ...prev, [session.key]: t }))}
             agents={agents ?? []}
             openLink={openLink}
-            onSend={(t, mentions, attachments) => { setTexts((prev) => ({ ...prev, [session.key]: "" })); deliver(session.key, t, mentions, attachments); touch(session.key); }}
+            onSend={(t, mentions, attachments) => { setTexts((prev) => ({ ...prev, [session.key]: "" })); deliver(session.key, t, mentions, attachments); touch(session.key, true); }}
             listEntries={(dir) => listEntriesIn(chat?.cwd ?? relFolders.current.get(session.key) ?? "", dir)}
             onNewChat={newChat}
             onRename={chat ? () => { setRenameText(chatTitle(chat)); setRenaming(chat); } : undefined}
@@ -702,6 +736,11 @@ function fileDrop(attach: { current: ((files: File[]) => void) | null }) {
 }
 
 /** A chat's title from its first message: the first line, at most 60 characters. */
+/** Activity after the person last looked at the chat. */
+function isUnread(chat: ChatRecord): boolean {
+  return chat.seenAt != null && chat.lastUsedAt > chat.seenAt;
+}
+
 function titleFrom(text: string): string {
   const line = text.split("\n").find((l) => l.trim())?.trim() ?? "";
   return line.length > 60 ? `${line.slice(0, 57).trimEnd()}…` : line;

@@ -194,6 +194,12 @@
                     "null"
                   ],
                   "maxLength": 1024
+                },
+                "seenAt": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
                 }
               },
               "required": [
@@ -271,6 +277,14 @@
                   "null"
                 ],
                 "maxLength": 1024
+              },
+              "touch": {
+                "type": "boolean",
+                "description": "Activity happened (a sent message, a finished turn): move the chat's last-used time to now."
+              },
+              "seen": {
+                "type": "boolean",
+                "description": "The person looked at the chat now."
               }
             },
             "required": [
@@ -333,6 +347,12 @@
                   "null"
                 ],
                 "maxLength": 1024
+              },
+              "seenAt": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
               }
             },
             "required": [
@@ -630,6 +650,12 @@
                   "null"
                 ],
                 "maxLength": 1024
+              },
+              "seenAt": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
               }
             },
             "required": [

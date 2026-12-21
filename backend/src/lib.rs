@@ -32,6 +32,10 @@ const ARCHIVED_COLUMN: &str = "ALTER TABLE chats ADD COLUMN archived_at INTEGER"
 /// The folder the chat's provider runs in, relative to the project folder
 /// ('' or NULL: the project folder itself). Fixed once the chat is saved.
 const CWD_COLUMN: &str = "ALTER TABLE chats ADD COLUMN cwd TEXT";
+/// When the person last looked at the chat (ms). A chat whose last activity
+/// is later shows as unread. Existing chats count as seen.
+const SEEN_COLUMN: &str = "ALTER TABLE chats ADD COLUMN seen_at INTEGER";
+const SEEN_BACKFILL: &str = "UPDATE chats SET seen_at = last_used_at WHERE seen_at IS NULL";
 /// Folders not offered in the folder list: hidden ones and package caches.
 const SKIPPED_FOLDERS: [&str; 3] = ["node_modules", "target", "dist"];
 /// The largest file `readFile` returns (a mention sent as embedded context).
@@ -69,7 +73,7 @@ fn now() -> i64 {
 }
 
 fn migrate(ctx: &Ctx) -> Result<(), MethodError> {
-    ctx.op("resourceDb.migrate", json!({ "database": DB, "migrations": [{ "id": "001", "sql": SCHEMA }, { "id": "002", "sql": TITLE_BY_COLUMN }, { "id": "003", "sql": ARCHIVED_COLUMN }, { "id": "004", "sql": CWD_COLUMN }] }))?;
+    ctx.op("resourceDb.migrate", json!({ "database": DB, "migrations": [{ "id": "001", "sql": SCHEMA }, { "id": "002", "sql": TITLE_BY_COLUMN }, { "id": "003", "sql": ARCHIVED_COLUMN }, { "id": "004", "sql": CWD_COLUMN }, { "id": "005", "sql": SEEN_COLUMN }, { "id": "006", "sql": SEEN_BACKFILL }] }))?;
     Ok(())
 }
 
@@ -80,6 +84,7 @@ fn chat_json(row: &Value) -> Value {
         "createdAt": row["created_at"], "lastUsedAt": row["last_used_at"],
         "archivedAt": row.get("archived_at").cloned().unwrap_or(Value::Null),
         "cwd": row.get("cwd").cloned().unwrap_or(Value::Null),
+        "seenAt": row.get("seen_at").cloned().unwrap_or(Value::Null),
     })
 }
 
@@ -107,6 +112,10 @@ fn save_chat(ctx: &Ctx, params: Value) -> R {
     let id = text(chat, "id")?;
     let agent_id = text(chat, "agentId")?;
     let cwd = relative_folder(chat.get("cwd"))?;
+    // Only activity (a sent message, a finished turn) moves the chat's time;
+    // saving its session id or title does not. `seen` marks it looked at.
+    let touch = chat.get("touch").and_then(Value::as_bool).unwrap_or(false);
+    let seen = chat.get("seen").and_then(Value::as_bool).unwrap_or(false);
     let title_by = match opt_text(chat, "titleBy").as_deref() {
         None => None,
         Some(by @ ("first" | "agent" | "person")) => Some(by.to_owned()),
@@ -118,16 +127,17 @@ fn save_chat(ctx: &Ctx, params: Value) -> R {
         "resourceDb.execute",
         json!({
             "database": DB,
-            "sql": "INSERT INTO chats (id, agent_id, agent_session_id, title, title_by, folder_id, created_at, last_used_at, cwd)
-                    VALUES (?1, ?2, ?3, COALESCE(?4, ''), COALESCE(?7, ''), ?5, ?6, ?6, ?8)
+            "sql": "INSERT INTO chats (id, agent_id, agent_session_id, title, title_by, folder_id, created_at, last_used_at, cwd, seen_at)
+                    VALUES (?1, ?2, ?3, COALESCE(?4, ''), COALESCE(?7, ''), ?5, ?6, ?6, ?8, ?6)
                     ON CONFLICT(id) DO UPDATE SET
                       agent_session_id = COALESCE(excluded.agent_session_id, chats.agent_session_id),
                       title = CASE WHEN ?4 IS NULL OR (CASE COALESCE(?7, '') WHEN 'person' THEN 3 WHEN 'agent' THEN 2 WHEN 'first' THEN 1 ELSE 0 END) < (CASE chats.title_by WHEN 'person' THEN 3 WHEN 'agent' THEN 2 WHEN 'first' THEN 1 ELSE 0 END) THEN chats.title ELSE excluded.title END,
                       title_by = CASE WHEN ?4 IS NULL OR (CASE COALESCE(?7, '') WHEN 'person' THEN 3 WHEN 'agent' THEN 2 WHEN 'first' THEN 1 ELSE 0 END) < (CASE chats.title_by WHEN 'person' THEN 3 WHEN 'agent' THEN 2 WHEN 'first' THEN 1 ELSE 0 END) THEN chats.title_by ELSE excluded.title_by END,
                       folder_id = COALESCE(excluded.folder_id, chats.folder_id),
                       cwd = COALESCE(chats.cwd, excluded.cwd),
-                      last_used_at = excluded.last_used_at",
-            "params": [id, agent_id, opt_text(chat, "agentSessionId"), opt_text(chat, "title"), opt_text(chat, "folderId"), at, title_by, cwd],
+                      last_used_at = CASE WHEN ?9 = 1 THEN excluded.last_used_at ELSE chats.last_used_at END,
+                      seen_at = CASE WHEN ?10 = 1 THEN excluded.last_used_at ELSE chats.seen_at END",
+            "params": [id, agent_id, opt_text(chat, "agentSessionId"), opt_text(chat, "title"), opt_text(chat, "folderId"), at, title_by, cwd, i64::from(touch), i64::from(seen)],
         }),
     )?;
     let rows = ctx.op("resourceDb.query", json!({ "database": DB, "sql": "SELECT * FROM chats WHERE id = ?1", "params": [id] }))?;
@@ -291,6 +301,24 @@ mod tests {
         assert!(save_chat(&ctx(), json!({ "chat": { "id": "c" } })).is_err());
         assert!(delete_chat(&ctx(), json!({})).is_err());
         assert!(archive_chat(&ctx(), json!({ "id": "c" })).is_err());
+    }
+
+    #[test]
+    fn only_activity_moves_a_chat_and_seen_is_explicit() {
+        let writes: Rc<RefCell<Vec<Value>>> = Rc::default();
+        let log = writes.clone();
+        set_op_handler(move |name, params| {
+            Ok(match name {
+                "resourceDb.execute" => { log.borrow_mut().push(params["params"].clone()); json!({ "changes": 1 }) }
+                "resourceDb.query" => json!([{ "id": "c1", "agent_id": "opencode", "title": "", "created_at": 1, "last_used_at": 2 }]),
+                _ => json!({}),
+            })
+        });
+        save_chat(&ctx(), json!({ "chat": { "id": "c1", "agentId": "opencode", "agentSessionId": "s" } })).unwrap();
+        save_chat(&ctx(), json!({ "chat": { "id": "c1", "agentId": "opencode", "touch": true, "seen": true } })).unwrap();
+        let writes = writes.borrow();
+        assert_eq!((writes[0][8].clone(), writes[0][9].clone()), (json!(0), json!(0)));
+        assert_eq!((writes[1][8].clone(), writes[1][9].clone()), (json!(1), json!(1)));
     }
 
     #[test]
