@@ -88,9 +88,23 @@ export class AgentSession {
   /** Starts the agent and opens (or reopens) its session. */
   async start(previousSessionId: string | null): Promise<void> {
     try {
+      type Started = { cwd?: string; alreadyRunning?: boolean };
+      let started = (await this.host.call("startAgent", { key: this.key, agentId: this.agent.id })) as Started;
+      // The chat's agent may still run from an earlier page (chats run with
+      // the tab closed). This page did not start it and cannot pick up its
+      // conversation midway, so it is restarted and the conversation reopened
+      // with session/load. Stopping takes a moment; wait for it.
+      for (let tries = 0; started?.alreadyRunning && tries < 20; tries += 1) {
+        if (tries === 0) await this.host.call("stopAgent", { key: this.key }).catch(() => {});
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        started = (await this.host.call("startAgent", { key: this.key, agentId: this.agent.id })) as Started;
+      }
+      if (started?.alreadyRunning) throw new Error("The chat's provider is still stopping; open the chat again in a moment");
+      // Listen once this page's own process runs, so an earlier process's
+      // "stopped" never ends this session. The agent speaks only after
+      // initialize, which is sent below.
       this.unlisten.push(await this.host.listen(OUTPUT_EVENT, (payload) => this.onOutput(payload)));
       this.unlisten.push(await this.host.listen(STATUS_EVENT, (payload) => this.onStatus(payload)));
-      const started = (await this.host.call("startAgent", { key: this.key, agentId: this.agent.id })) as { cwd?: string };
       const cwd = started?.cwd;
       if (!cwd) throw new Error("Core did not report the agent's folder");
       this.set({ cwd, startStep: "session" });
