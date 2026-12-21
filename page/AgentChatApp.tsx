@@ -252,22 +252,24 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
     };
   }, [ctx]);
 
+  // The chat list shows once the chats and the providers (their marks) are in.
+  const listReady = chatsLoaded && agents !== null;
   const agentName = (id: string) => agentOf(id)?.name ?? id;
   const chatTitle = (c: ChatRecord) => c.title || states[c.id]?.transcript.title || "New chat";
   const model: SidebarModel = useMemo(() => ({
     body: [
       {
-        type: "section", id: "chats", label: "Chats", count: chats.length, loading: !chatsLoaded,
+        type: "section", id: "chats", label: "Chats", count: listReady ? chats.length : undefined, loading: !listReady,
         actions: [{ type: "button", id: "new-chat", icon: "Plus", label: "New chat" }],
-        emptyText: "No chats yet.",
+        emptyText: listReady ? "No chats yet." : "Loading chats…",
         content: {
           type: "list", id: "chats-list", selected: selected ? [selected] : [],
-          items: chats.map((c) => ({ id: c.id, label: chatTitle(c), trailing: ago(c.lastUsedAt), icon: "MessageSquare", agentIcon: agentOf(c.agentId)?.icon })),
+          items: !listReady ? [] : chats.map((c) => ({ id: c.id, label: chatTitle(c), trailing: ago(c.lastUsedAt), icon: "MessageSquare", agentIcon: agentOf(c.agentId)?.icon ?? c.agentId })),
         },
       },
     ],
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }), [agents, chats, chatsLoaded, selected, states]);
+  }), [agents, chats, listReady, selected, states]);
 
   const onAction = useCallback((action: SidebarAction) => {
     if (action.type === "sectionAction" && action.id === "new-chat") newChat();
@@ -323,13 +325,10 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
           <div className="comp-agent-chat-app__unavailable m-auto max-w-md p-6 text-center opacity-70">
             This chat's provider, {agentName(chat.agentId)}, is not turned on. Turn it on in Settings &gt; AI tools.
           </div>
-        ) : !chatsLoaded || agents === null ? (
-          <div className="comp-agent-chat-new comp-agent-chat-new--loading flex min-h-0 flex-1 flex-col justify-center px-4 pb-[12vh]" aria-busy="true" aria-label="Loading chats">
-            <div className="comp-agent-chat-new__column mx-auto flex w-full max-w-4xl flex-col items-center gap-6">
-              <span className="comp-agent-chat-new__skeleton-mark size-10 animate-pulse rounded-xl bg-foreground/10" />
-              <span className="comp-agent-chat-new__skeleton-title h-5 w-48 animate-pulse rounded bg-foreground/10" />
-              <span className="comp-agent-chat-new__skeleton-box h-28 w-full animate-pulse rounded-2xl bg-foreground/10" />
-            </div>
+        ) : !listReady ? (
+          <div className="comp-agent-chat-app__loading m-auto flex items-center gap-2 opacity-70" role="status">
+            <span className="comp-agent-chat-app__spinner size-4 shrink-0 animate-spin rounded-full border-2 border-foreground border-r-transparent" />
+            Loading…
           </div>
         ) : agents && agents.length === 0 ? (
           <div className="comp-agent-chat-app__empty m-auto max-w-md p-6 text-center opacity-70">
