@@ -102,13 +102,3 @@ export function stepSummary(items: readonly ChatItem[]): string {
     .map(([key, n]) => `${n} ${STEP_NOUNS[key][n === 1 ? 0 : 1]}`)
     .join(", ");
 }
-
-/** The complete ```html fenced blocks of a Markdown text, in order. */
-export function htmlBlocks(text: string): string[] {
-  const found: string[] = [];
-  const pattern = /^```html[^\n]*\n([\s\S]*?)^```[ \t]*$/gim;
-  for (let match = pattern.exec(text); match; match = pattern.exec(text)) {
-    if (match[1].trim()) found.push(match[1]);
-  }
-  return found;
-}

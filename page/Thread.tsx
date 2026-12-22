@@ -10,21 +10,23 @@
  *   back down.
  * - Thinking, tool calls and their output are one-line rows that open on
  *   click; their bodies are not rendered while closed.
- * - Agent replies are Markdown (MarkdownViewer: no raw HTML); links open
- *   through the host.
+ * - Agent replies are Markdown (Markdown.tsx: no raw HTML, code blocks as
+ *   cards); links open through the host.
  */
-import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Button, MarkdownViewer } from "@rightplace/ui";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Button } from "@rightplace/ui";
 import {
-  AppWindow, ArrowDown, ArrowRightLeft, Brain, ChevronRight, FilePen, FileText, Globe, Image as ImageIcon, Link2, ListChecks, Paperclip, Search,
+  ArrowDown, ArrowRightLeft, Brain, ChevronRight, FilePen, FileText, Globe, Image as ImageIcon, Link2, ListChecks, Paperclip, Search,
   SquareTerminal, Trash2, Wrench, type LucideIcon,
 } from "lucide-react";
 import type { AgentInfo } from "./acp/session.js";
 import type { ChatItem, ImageRef } from "./acp/transcript.js";
-import { groupSections, groupSteps, htmlBlocks, initialHidden, isStep, sameItems, stepSummary, type Block, type Section } from "./acp/sections.js";
+import { groupSections, groupSteps, initialHidden, isStep, sameItems, stepSummary, type Block, type Section } from "./acp/sections.js";
 import { Spinner } from "./Spinner.js";
 import { splitContext } from "./acp/contextLines.js";
-import { ImageResolverContext, isRemoteImageAddress, resolveOnce, settledImage, type ResolveImage } from "./remoteImages.js";
+import { ImageResolverContext, type ResolveImage } from "./remoteImages.js";
+import { HtmlCard, KeptContext } from "./CodeCards.js";
+import { Markdown } from "./Markdown.js";
 
 /** A chat opens with its last sections, until they hold this many items. */
 const INITIAL_ITEMS = 40;
@@ -57,6 +59,7 @@ export function Thread({ items, agent, live, followKey, footer, openLink, resolv
   const [hasNew, setHasNew] = useState(false);
   const [activeId, setActiveId] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const [kept] = useState(() => new Map<string, unknown>());
   const contentRef = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
   const anchor = useRef<{ height: number; top: number } | null>(null);
@@ -186,6 +189,7 @@ export function Thread({ items, agent, live, followKey, footer, openLink, resolv
 
   return (
     <ImageResolverContext.Provider value={resolveImage}>
+    <KeptContext.Provider value={kept}>
     <div className="comp-agent-chat-thread relative min-h-0 flex-1">
       <div ref={scrollRef} onScroll={onScroll} onWheel={onWheel}
         className={`comp-agent-chat-thread__scroll absolute inset-0 overflow-y-auto pt-6 pr-4 pb-4 [overflow-anchor:none] ${prompts.length > 1 ? "pl-9" : "pl-4"}`}>
@@ -231,6 +235,7 @@ export function Thread({ items, agent, live, followKey, footer, openLink, resolv
         </Button>
       )}
     </div>
+    </KeptContext.Provider>
     </ImageResolverContext.Provider>
   );
 }
@@ -391,43 +396,7 @@ function ToolOutputs({ tools, openLink }: { tools: Extract<ChatItem, { kind: "to
   return (
     <div className="comp-agent-chat-item__outputs mt-2 space-y-2">
       {images.length > 0 && <ImageGallery images={images} openLink={openLink} />}
-      {[...pages].map(([path, html]) => <HtmlPreview key={path} label={path.split(/[\\/]/).pop() || path} html={html} />)}
-    </div>
-  );
-}
-
-/**
- * A preview of HTML the agent produced, in Core's isolated preview page
- * (public/_rp-html-preview.html): a frame sandboxed without same-origin, so
- * its scripts cannot reach this page, with no network, frames or forms. It
- * is the one frame an Applet page may open (rpFramePolicy frame-src).
- */
-export function HtmlPreview({ label, html }: { label: string; html: string }) {
-  const [open, setOpen] = useState(false);
-  const frame = useRef<HTMLIFrameElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const onMessage = (event: MessageEvent) => {
-      const target = frame.current?.contentWindow;
-      if (!target || event.source !== target) return;
-      if ((event.data as { type?: string } | null)?.type === "rp-html-preview:ready") {
-        target.postMessage({ type: "rp-html-preview:render", html }, "*");
-      }
-    };
-    window.addEventListener("message", onMessage);
-    return () => window.removeEventListener("message", onMessage);
-  }, [open, html]);
-  return (
-    <div className="comp-agent-chat-preview">
-      <Toggle open={open} onClick={() => setOpen((o) => !o)}>
-        <AppWindow size={14} className="shrink-0" />
-        <span className="comp-agent-chat-preview__label min-w-0 truncate">Preview {label}</span>
-      </Toggle>
-      {open && (
-        <iframe ref={frame} title={`Preview of ${label}`} sandbox="allow-scripts"
-          src={new URL("/_rp-html-preview.html", window.location.href).href}
-          className="comp-agent-chat-preview__frame mt-1 block h-[28rem] w-full resize-y rounded-lg border border-border bg-white" />
-      )}
+      {[...pages].map(([path, html]) => <HtmlCard key={path} id={`${tools[0].id}:${path}`} label={path.split(/[\\/]/).pop() || path} html={html} />)}
     </div>
   );
 }
@@ -444,8 +413,7 @@ const StepView = memo(function StepView({ item, live, openLink, bare = false }: 
       return (
         <div className="comp-agent-chat-item comp-agent-chat-item--agent min-w-0 break-words"
           data-rp-id={item.id} data-rp-type="agent-chat.message" data-rp-label={item.text.slice(0, 80)}>
-          <Markdown text={item.text} openLink={openLink} />
-          <AgentHtml text={item.text} />
+          <Markdown id={item.id} text={item.text} live={live} openLink={openLink} />
         </div>
       );
     case "image":
@@ -470,71 +438,6 @@ const StepView = memo(function StepView({ item, live, openLink, bare = false }: 
   }
 });
 
-/** One preview per complete html code block of a reply. */
-function AgentHtml({ text }: { text: string }) {
-  const blocks = useMemo(() => (text.includes("```") ? htmlBlocks(text) : []), [text]);
-  if (!blocks.length) return null;
-  return (
-    <div className="comp-agent-chat-item__previews mt-2 space-y-1">
-      {blocks.map((html, i) => <HtmlPreview key={i} label={blocks.length > 1 ? `HTML ${i + 1}` : "HTML"} html={html} />)}
-    </div>
-  );
-}
-
-/**
- * Draws a reply's remote images from Core's copy (remoteImages.ts). The
- * Markdown renderer keeps only http(s) image addresses, so the rendered
- * <img> is pointed at Core's rpresource address once Core has it; until then,
- * and when Core refuses, it shows its alt text, and a refused image's address
- * is listed under the reply as a link.
- */
-function useRemoteImages(root: React.RefObject<HTMLElement | null>): string[] {
-  const resolve = useContext(ImageResolverContext);
-  const [, setTick] = useState(0);
-  const [failed, setFailed] = useState<string[]>([]);
-  useLayoutEffect(() => {
-    const element = root.current;
-    if (!element || !resolve) return;
-    let live = true;
-    for (const img of element.querySelectorAll<HTMLImageElement>("img")) {
-      const src = img.dataset.rpRemote ?? img.getAttribute("src") ?? "";
-      if (!isRemoteImageAddress(src)) continue;
-      img.dataset.rpRemote = src;
-      const settled = settledImage(src);
-      if (settled) {
-        if (img.getAttribute("src") !== settled) img.setAttribute("src", settled);
-      } else if (settled === null) {
-        setFailed((prev) => (prev.includes(src) ? prev : [...prev, src]));
-      } else {
-        void resolveOnce(src, resolve).then(() => { if (live) setTick((t) => t + 1); });
-      }
-    }
-    return () => { live = false; };
-  });
-  return failed;
-}
-
-/** Markdown with the page's own font size; links go to the host (http and https only). */
-export const Markdown = memo(function Markdown({ text, openLink }: { text: string; openLink: OpenLink }) {
-  const root = useRef<HTMLDivElement>(null);
-  const failed = useRemoteImages(root);
-  return (
-    <div ref={root} className="comp-agent-chat-markdown-box">
-      <MarkdownViewer markdown={text} onOpenLink={openLink} className="comp-agent-chat-markdown text-[length:inherit] [&_code]:[font-family:inherit] [&_pre]:[font-family:inherit] [&_img]:inline-block [&_img]:max-h-80 [&_img]:max-w-full [&_img]:rounded-lg" />
-      {failed.length > 0 && (
-        <div className="comp-agent-chat-markdown__failed mt-1 space-y-0.5 opacity-70">
-          {failed.map((url) => (
-            <button key={url} type="button" className="comp-agent-chat-markdown__failed-link block max-w-full truncate text-left underline underline-offset-2"
-              title={url} onClick={() => openLink(url)}>
-              Image not shown: {url}
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-});
-
 function Toggle({ open, onClick, children, className = "" }: { open: boolean; onClick: () => void; children: ReactNode; className?: string }) {
   return (
     <button type="button" aria-expanded={open} onClick={onClick}
@@ -556,7 +459,7 @@ function ThoughtRow({ item, live, openLink }: { item: Extract<ChatItem, { kind: 
       </Toggle>
       {open && (
         <div className="comp-agent-chat-item__body mt-1 border-l-2 border-border pl-3 opacity-70">
-          <Markdown text={item.text} openLink={openLink} />
+          <Markdown id={item.id} text={item.text} live={live} openLink={openLink} />
         </div>
       )}
     </div>

@@ -9,11 +9,14 @@
   },
   "dependencies": {
     "@rightplace/applet-sdk": "link:../../rightplace-project/apps/rightplace-applet-sdk",
+    "@rightplace/code-editor": "link:../../rightplace-project/packages/code-editor",
     "@rightplace/markdown-editor": "link:../../rightplace-project/packages/markdown-editor",
     "@rightplace/ui": "link:../../rightplace-project/packages/ui",
     "lucide-react": "0.563.0",
     "react": "19.2.4",
-    "react-dom": "19.2.4"
+    "react-dom": "19.2.4",
+    "react-markdown": "9.1.0",
+    "remark-gfm": "4.0.1"
   },
   "devDependencies": {
     "@testing-library/react": "16.3.0",

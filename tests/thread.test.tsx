@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
-import { groupSections, groupSteps, htmlBlocks, initialHidden, stepSummary } from "../page/acp/sections";
+import { groupSections, groupSteps, initialHidden, stepSummary } from "../page/acp/sections";
 import { applyUpdate, emptyTranscript, addUserText, type ChatItem } from "../page/acp/transcript";
 import { Thread } from "../page/Thread";
 
@@ -100,9 +100,6 @@ describe("step runs", () => {
     expect(stepSummary([thought("a"), tool("b", "execute"), thought("c"), tool("d", "read"), tool("e", "read"), thought("f")]))
       .toBe("3 thoughts, 2 reads, 1 command");
   });
-  it("finds complete html code blocks only", () => {
-    expect(htmlBlocks("a\n```html\n<p>x</p>\n```\nb\n```html\n<p>open")).toEqual(["<p>x</p>\n"]);
-  });
 });
 
 describe("images and HTML", () => {
@@ -119,16 +116,6 @@ describe("images and HTML", () => {
     const sources = [...container.querySelectorAll("img")].map((img) => img.getAttribute("src"));
     expect(sources).toEqual(["data:image/png;base64,AAA", "data:image/png;base64,BBB", "data:image/jpeg;base64,CCC"]);
     expect(screen.getByText("notes.md")).toBeTruthy();
-  });
-
-  it("previews an html block in Core's sandboxed preview page", () => {
-    const items = transcriptOf([{ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "```html\n<h1>Hi</h1>\n```" } }]);
-    const { container } = render(<Thread items={items} agent={agent} live={false} followKey="" openLink={() => {}} />);
-    expect(container.querySelector("iframe")).toBeNull();
-    fireEvent.click(screen.getByText("Preview HTML"));
-    const frame = container.querySelector("iframe")!;
-    expect(frame.getAttribute("sandbox")).toBe("allow-scripts");
-    expect(frame.getAttribute("src")).toMatch(/\/_rp-html-preview\.html$/);
   });
 });
 

@@ -1,0 +1,231 @@
+/**
+ * The code in a chat.
+ *
+ * - HtmlCard: one card for HTML the agent wrote. An eye and a code switch
+ *   replace each other in the same place; the eye (the preview) comes first.
+ * - CodeCard: any other code block, one row until it is opened.
+ *
+ * The code view is the shared CodeEditor (Monaco), loaded the first time a
+ * block is opened, so a chat without open code does not load it. What the
+ * person opened or switched, and the heights, are kept per block (KeptContext)
+ * while the section it is in is scrolled away.
+ */
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ComponentType, type ReactNode, type RefObject } from "react";
+import { Button, CopyButton, SegmentedToggle } from "@rightplace/ui";
+import type { CodeEditorProps } from "@rightplace/code-editor";
+import { ChevronRight, Code, Eye } from "lucide-react";
+import { codeSummary, editorLanguage, PREVIEW_BLOCKED, PREVIEW_HEIGHT, previewDocument } from "./acp/codeBlocks.js";
+import { Spinner } from "./Spinner.js";
+
+/** Per-block view state that outlives the block's row while its section is not rendered. */
+export const KeptContext = createContext<Map<string, unknown>>(new Map());
+
+function useKept<T>(key: string, initial: T): [T, (next: T) => void] {
+  const kept = useContext(KeptContext);
+  const [value, setValue] = useState<T>(() => (kept.has(key) ? (kept.get(key) as T) : initial));
+  const set = useCallback((next: T) => { kept.set(key, next); setValue(next); }, [kept, key]);
+  return [value, set];
+}
+
+/**
+ * A box above the view that changes its height moves the scroll position by the
+ * same amount, so what the person is reading stays where it is.
+ */
+function useHeightKeepsPlace(ref: RefObject<HTMLElement | null>, height: number) {
+  const before = useRef(height);
+  useLayoutEffect(() => {
+    const delta = height - before.current;
+    before.current = height;
+    const box = ref.current;
+    const scroller = box?.closest<HTMLElement>(".comp-agent-chat-thread__scroll");
+    if (!delta || !box || !scroller) return;
+    if (box.getBoundingClientRect().top + height - delta <= scroller.getBoundingClientRect().top) scroller.scrollTop += delta;
+  }, [ref, height]);
+}
+
+const PREVIEW_START = 160;
+const PREVIEW_MIN = 48;
+const PREVIEW_MAX = 480;
+const CODE_MAX = 420;
+
+export function HtmlCard({ id, label, html, complete = true }: { id: string; label: string; html: string; complete?: boolean }) {
+  const [side, setSide] = useKept<"preview" | "code">(`${id}:side`, "preview");
+  return (
+    <div className="comp-agent-chat-html my-3 overflow-hidden rounded-lg border border-border" data-rp-id={id} data-rp-type="agent-chat.code" data-rp-label={label}>
+      <div className="comp-agent-chat-html__head flex items-center gap-2 border-b border-border px-2" style={{ height: "var(--toolbar-height)" }}>
+        <span className="comp-agent-chat-html__label min-w-0 flex-1 truncate opacity-70" title={label}>{label}</span>
+        <CopyButton value={html} title="Copy code" />
+        <SegmentedToggle<"preview" | "code"> aria-label="Show as" className="comp-agent-chat-html__switch" value={side} onChange={setSide}
+          options={[
+            { value: "preview", title: "Preview", label: <IconLabel icon={<Eye size={14} />}>Preview</IconLabel> },
+            { value: "code", title: "Code", label: <IconLabel icon={<Code size={14} />}>Code</IconLabel> },
+          ]} />
+      </div>
+      {side === "code" ? <CodeView id={id} code={html} language="html" />
+        : complete ? <HtmlPreview id={id} label={label} html={html} />
+          : <Waiting height={PREVIEW_MIN}>Writing the page</Waiting>}
+    </div>
+  );
+}
+
+function IconLabel({ icon, children }: { icon: ReactNode; children: ReactNode }) {
+  return <>{icon}<span className="sr-only">{children}</span></>;
+}
+
+function Waiting({ height, children }: { height: number; children: ReactNode }) {
+  return (
+    <div className="comp-agent-chat-code__waiting flex items-center justify-center gap-2 opacity-70" style={{ height }} role="status">
+      <Spinner size={14} />{children}
+    </div>
+  );
+}
+
+/**
+ * HTML the agent produced, in Core's isolated preview page
+ * (public/_rp-html-preview.html): a frame sandboxed without same-origin, so its
+ * scripts cannot reach this page, with no requests, frames or forms. It is the
+ * one frame an Applet page may open (rpFramePolicy frame-src). It opens by
+ * itself, so files from the web wait for a click (previewDocument).
+ */
+function HtmlPreview({ id, label, html }: { id: string; label: string; html: string }) {
+  const box = useRef<HTMLDivElement>(null);
+  const frame = useRef<HTMLIFrameElement>(null);
+  const [height, setHeight] = useKept(`${id}:height`, PREVIEW_START);
+  const [allowRemote, setAllowRemote] = useKept(`${id}:remote`, false);
+  const [blocked, setBlocked] = useState(false);
+  const near = useNear(box);
+  useHeightKeepsPlace(box, height);
+  useEffect(() => {
+    if (!near) return;
+    const onMessage = (event: MessageEvent) => {
+      const target = frame.current?.contentWindow;
+      if (!target || event.source !== target) return;
+      const data = event.data as { type?: string; height?: unknown } | null;
+      if (data?.type === "rp-html-preview:ready") {
+        target.postMessage({ type: "rp-html-preview:render", html: previewDocument(html, allowRemote) }, "*");
+      } else if (data?.type === PREVIEW_HEIGHT && typeof data.height === "number" && Number.isFinite(data.height)) {
+        setHeight(Math.min(PREVIEW_MAX, Math.max(PREVIEW_MIN, Math.ceil(data.height))));
+      } else if (data?.type === PREVIEW_BLOCKED) {
+        setBlocked(true);
+      }
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [near, html, allowRemote, setHeight]);
+  return (
+    <>
+      <div ref={box} className="comp-agent-chat-html__preview bg-white" style={{ height }}>
+        {near && (
+          <iframe key={allowRemote ? "remote" : "offline"} ref={frame} title={`Preview of ${label}`} sandbox="allow-scripts"
+            src={new URL("/_rp-html-preview.html", window.location.href).href}
+            className="comp-agent-chat-html__frame block h-full w-full" />
+        )}
+      </div>
+      {blocked && !allowRemote && (
+        <div className="comp-agent-chat-html__remote flex items-center gap-2 border-t border-border px-2 py-1">
+          <span className="min-w-0 flex-1 opacity-70">This page uses files from the web.</span>
+          <Button size="sm" variant="ghost" className="comp-agent-chat-html__remote-load" onClick={() => setAllowRemote(true)}>Load them</Button>
+        </div>
+      )}
+    </>
+  );
+}
+
+/** True once the element has come near the view; previews far away do not run. */
+function useNear(ref: RefObject<HTMLElement | null>): boolean {
+  const [near, setNear] = useState(() => typeof IntersectionObserver === "undefined");
+  useEffect(() => {
+    if (near || !ref.current) return;
+    const observer = new IntersectionObserver((entries) => { if (entries.some((e) => e.isIntersecting)) setNear(true); }, { rootMargin: "300px" });
+    observer.observe(ref.current);
+    return () => observer.disconnect();
+  }, [near, ref]);
+  return near;
+}
+
+export function CodeCard({ id, name, code, complete = true }: { id: string; name: string; code: string; complete?: boolean }) {
+  const [open, setOpen] = useKept(`${id}:open`, false);
+  const { first, lines } = codeSummary(code);
+  return (
+    <div className={`comp-agent-chat-code my-3 overflow-hidden rounded-lg border border-border ${open ? "comp-agent-chat-code--open" : ""}`}
+      data-rp-id={id} data-rp-type="agent-chat.code" data-rp-label={first || name || "Code"}>
+      <div className={`comp-agent-chat-code__head flex items-center gap-1 pr-1 ${open ? "border-b border-border" : ""}`} style={{ height: "var(--toolbar-height)" }}>
+        <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}
+          className="comp-agent-chat-code__toggle flex h-full min-w-0 flex-1 items-center gap-2 pl-2 text-left hover:bg-foreground/5">
+          <ChevronRight size={14} className={`comp-agent-chat-code__chevron shrink-0 opacity-70 ${open ? "rotate-90" : ""}`} />
+          <Code size={14} className="shrink-0 opacity-70" />
+          <span className="comp-agent-chat-code__language shrink-0 font-medium">{name || "Code"}</span>
+          <span className="comp-agent-chat-code__first min-w-0 flex-1 truncate opacity-70">{open ? "" : first}</span>
+          {!complete && <Spinner size={12} />}
+          <span className="comp-agent-chat-code__lines shrink-0 opacity-70">{lines === 1 ? "1 line" : `${lines} lines`}</span>
+        </button>
+        <CopyButton value={code} title="Copy code" />
+      </div>
+      {open && <CodeView id={id} code={code} language={editorLanguage(name)} />}
+    </div>
+  );
+}
+
+type Editor = ComponentType<CodeEditorProps>;
+let loadedEditor: Editor | null = null;
+
+/** The shared code view, loaded once per page; a failed load is tried again at the next block opened. */
+function useEditor(): { Editor: Editor | null; failed: boolean } {
+  const [, setReady] = useState(0);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (loadedEditor) return;
+    let live = true;
+    import("@rightplace/code-editor").then(
+      (kit) => { loadedEditor = kit.CodeEditor; if (live) setReady((n) => n + 1); },
+      () => { if (live) setFailed(true); },
+    );
+    return () => { live = false; };
+  }, []);
+  return { Editor: loadedEditor, failed };
+}
+
+function useDark(): boolean {
+  const read = () => document.documentElement.classList.contains("dark");
+  const [dark, setDark] = useState(read);
+  useEffect(() => {
+    const observer = new MutationObserver(() => setDark(read()));
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
+    return () => observer.disconnect();
+  }, []);
+  return dark;
+}
+
+/** What this page uses of the Monaco editor that CodeEditor hands to onMount. */
+interface MountedEditor {
+  getContentHeight(): number;
+  onDidContentSizeChange(listener: () => void): unknown;
+  updateOptions(options: object): void;
+}
+
+function CodeView({ id, code, language }: { id: string; code: string; language: string }) {
+  const { Editor, failed } = useEditor();
+  const dark = useDark();
+  const box = useRef<HTMLDivElement>(null);
+  const text = code.replace(/\n$/, "");
+  const [height, setHeight] = useKept(`${id}:code-height`, Math.min(CODE_MAX, codeSummary(code).lines * 20 + 24));
+  useHeightKeepsPlace(box, height);
+  const onMount = (mounted: unknown) => {
+    const editor = mounted as MountedEditor;
+    // The thread scrolls on when the code has nothing more to scroll.
+    editor.updateOptions({ scrollbar: { alwaysConsumeMouseWheel: false }, renderLineHighlight: "none", domReadOnly: true });
+    const fit = () => setHeight(Math.min(CODE_MAX, Math.max(PREVIEW_MIN, Math.ceil(editor.getContentHeight()))));
+    editor.onDidContentSizeChange(fit);
+    fit();
+  };
+  if (failed) {
+    return <pre className="comp-agent-chat-code__plain max-h-[420px] overflow-auto whitespace-pre-wrap p-3 [font-family:inherit]">{text}</pre>;
+  }
+  return (
+    <div ref={box} className="comp-agent-chat-code__view" style={{ height }}>
+      {Editor
+        ? <Editor className="min-h-0" value={text} language={language} theme={dark ? "vs-dark" : "vs"} readOnly minimap={false} hideStatusBar wordWrap="on" onMount={onMount} />
+        : <Waiting height={height}>Loading code</Waiting>}
+    </div>
+  );
+}
