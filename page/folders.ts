@@ -87,19 +87,57 @@ export interface FolderTrust {
   add: (folder: string) => Promise<void>;
 }
 
-const TRUSTED_KEY = "agent-chat.trustedFolders";
+/** A folder outside the project that was opened here: how often, and when last (ms). */
+export interface RecentFolder { path: string; count: number; at: number }
 
-/** Kept with the Resource's view state on this computer. Without a store every folder is asked about again. */
-export function folderTrust(store: { get<T>(key: string): Promise<T | null | undefined>; set(key: string, value: unknown): Promise<unknown> } | undefined): FolderTrust {
-  const read = async (): Promise<string[]> => {
-    const saved = await store?.get<unknown>(TRUSTED_KEY).catch(() => null);
-    return Array.isArray(saved) ? saved.filter((path): path is string => typeof path === "string") : [];
+export interface FolderMemory extends FolderTrust {
+  /** The folders opened most and latest, first ones first. */
+  recent: () => Promise<RecentFolder[]>;
+  /** A folder was opened (`used`: a chat was given it, which counts). */
+  opened: (folder: string, used?: boolean) => Promise<void>;
+  forget: (folder: string) => Promise<void>;
+}
+
+const TRUSTED_KEY = "trustedFolders";
+const RECENT_KEY = "recentFolders";
+const MAX_RECENT = 30;
+const DAY = 86_400_000;
+
+/** Often and lately: a folder's count is worth half after a week, a third after two. */
+export function rankFolders(folders: readonly RecentFolder[], now = Date.now()): RecentFolder[] {
+  const worth = (f: RecentFolder) => f.count / (1 + Math.max(0, now - f.at) / (7 * DAY));
+  return [...folders].sort((a, b) => worth(b) - worth(a) || b.at - a.at);
+}
+
+/** Core's state of the whole Applet: every Agent Chat on this computer, in `appcache.db`, never synced. */
+export interface AppletStore {
+  get(args: { scopeKey: string }): Promise<string | null>;
+  set(args: { scopeKey: string; valueJson: string }): Promise<unknown>;
+}
+
+/** What Agent Chat remembers about folders on this computer. Without a store nothing is remembered. */
+export function folderMemory(store: AppletStore | undefined): FolderMemory {
+  const read = async <T>(key: string, good: (value: unknown) => value is T): Promise<T[]> => {
+    try {
+      const saved: unknown = JSON.parse((await store?.get({ scopeKey: key })) ?? "[]");
+      return Array.isArray(saved) ? saved.filter(good) : [];
+    } catch {
+      return [];
+    }
   };
+  const write = async (key: string, value: unknown) => { await store?.set({ scopeKey: key, valueJson: JSON.stringify(value) })?.catch(() => {}); };
+  const trusted = () => read(TRUSTED_KEY, (path): path is string => typeof path === "string");
+  const recents = () => read(RECENT_KEY, (f): f is RecentFolder => typeof (f as RecentFolder)?.path === "string" && typeof (f as RecentFolder).count === "number" && typeof (f as RecentFolder).at === "number");
   return {
-    has: async (folder) => (await read()).some((top) => within(folder, top)),
-    add: async (folder) => {
-      const kept = (await read()).filter((top) => !within(top, folder));
-      await store?.set(TRUSTED_KEY, [...kept, folder]).catch(() => {});
+    has: async (folder) => (await trusted()).some((top) => within(folder, top)),
+    add: async (folder) => write(TRUSTED_KEY, [...(await trusted()).filter((top) => !within(top, folder)), folder]),
+    recent: async () => rankFolders(await recents()),
+    opened: async (folder, used = false) => {
+      const all = await recents();
+      const known = all.find((f) => f.path === folder);
+      const next = { path: folder, count: (known?.count ?? 0) + (used || !known ? 1 : 0), at: Date.now() };
+      await write(RECENT_KEY, rankFolders([next, ...all.filter((f) => f !== known)]).slice(0, MAX_RECENT));
     },
+    forget: async (folder) => write(RECENT_KEY, (await recents()).filter((f) => f.path !== folder)),
   };
 }

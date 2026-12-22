@@ -20,7 +20,7 @@ const extra: Record<string, () => Promise<unknown>> = {
   } : {}),
 };
 const ctx: any = { tabPath: q.get("settings") ? "appearance" : undefined, resourceId: "r1", methods: { [A + "listAgents"]: async () => ({ agents: q.get("none") ? [] : agents }), [A + "listChats"]: async () => ({ chats }), [A + "listFolders"]: async ({ path }: any) => ({ folders: path ? (path.split("/").length > 6 ? [] : ["apps", "docs", "packages"]) : ["a-folder-with-a-rather-long-name-inside-the-project", "rightplace"] }), ...extra }, projectId: "p1",
-  sdk: { dialog: { openFile: async () => "/Users/x/Dev/another-repository-with-a-long-name" }, appletState: { get: async () => look, set: async () => {} }, events: { listen: async () => () => {}, emit: async () => {} },
+  sdk: { dialog: { openFile: async () => "/Users/x/Dev/another-repository-with-a-long-name" }, appletState: { get: async (a: any) => (a?.scopeKey === "recentFolders" ? JSON.stringify([{ path: "/Users/x/Dev/a-website-with-a-rather-long-name", count: 5, at: Date.now() }, { path: "/Users/x/Dev/notes", count: 2, at: Date.now() }]) : look), set: async () => {} }, events: { listen: async () => () => {}, emit: async () => {} },
     viewState: { get: async (k: string) => (chat && k === "lastChatId" ? "c1" : q.get("actions") && k === "chapters:c1" ? [{ n: 1, text: "second" }] : null), set: async () => {}, delete: async () => {} },
     workspaces: { updateTab: async () => {}, ...(q.get("list") === "1" ? {} : { setSidebar: async () => true, onSidebarAction: () => () => {} }) } } };
 if (q.get("dark")) document.documentElement.classList.add("dark"); else document.documentElement.classList.add("light");

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, expect, test, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { chatFolder, folderTrust, isOutside, joinFolder, parentFolders, projectRootFrom, startError, within } from "../page/folders.js";
+import { chatFolder, folderMemory, isOutside, joinFolder, parentFolders, projectRootFrom, rankFolders, startError, within } from "../page/folders.js";
 import { FolderPicker } from "../page/FolderPicker.js";
 
 afterEach(() => cleanup());
@@ -31,17 +31,31 @@ test("folder paths: parts, parents and what is inside", () => {
 });
 
 const memory = () => {
-  const saved = new Map<string, unknown>();
-  return { get: async <T,>(key: string) => (saved.get(key) as T) ?? null, set: async (key: string, value: unknown) => { saved.set(key, value); } };
+  const saved = new Map<string, string>();
+  return { get: async ({ scopeKey }: { scopeKey: string }) => saved.get(scopeKey) ?? null, set: async ({ scopeKey, valueJson }: { scopeKey: string; valueJson: string }) => { saved.set(scopeKey, valueJson); } };
 };
 
 test("a trusted folder stays trusted, with the folders inside it only", async () => {
   const store = memory();
-  await folderTrust(store).add("/w/other/a");
-  await folderTrust(store).add("/w/other");
-  const later = folderTrust(store);
+  await folderMemory(store).add("/w/other/a");
+  await folderMemory(store).add("/w/other");
+  const later = folderMemory(store);
   expect([await later.has("/w/other/a/b"), await later.has("/w"), await later.has("/w/other-2")]).toEqual([true, false, false]);
-  expect(await store.get("agent-chat.trustedFolders")).toEqual(["/w/other"]);
+  expect(await store.get({ scopeKey: "trustedFolders" })).toBe('["/w/other"]');
+});
+
+test("folders opened often and lately come first; using one counts, looking at it again does not", async () => {
+  const day = 86_400_000, now = 100 * day;
+  const f = (path: string, count: number, days: number) => ({ path, count, at: now - days * day });
+  expect(rankFolders([f("/old", 5, 60), f("/once", 1, 0), f("/often", 4, 1)], now).map((x) => x.path)).toEqual(["/often", "/once", "/old"]);
+  const kept = folderMemory(memory());
+  await kept.opened("/w/a"); await kept.opened("/w/a"); await kept.opened("/w/b", true); await kept.opened("/w/b", true);
+  expect((await kept.recent()).map((x) => [x.path, x.count])).toEqual([["/w/b", 2], ["/w/a", 1]]);
+  await kept.forget("/w/b");
+  expect(await kept.recent()).toHaveLength(1);
+  // No store, or a broken one: nothing is remembered and nothing fails.
+  expect(await folderMemory(undefined).recent()).toEqual([]);
+  expect(await folderMemory({ get: async () => "{broken", set: async () => {} }).has("/x")).toBe(false);
 });
 
 const tree: Record<string, string[]> = { "": ["apps", "docs"], apps: ["web"], "/work/other": ["src"], "/work/other/src": [] };
@@ -50,7 +64,7 @@ const picker = ({ pickOutside, value = "", store = memory(), listFolders = async
 } = {}) => {
   const onPick = vi.fn();
   const onClose = vi.fn();
-  render(<FolderPicker open onClose={onClose} value={value} onPick={onPick} listFolders={listFolders} rootName="site" pickOutside={pickOutside} trust={folderTrust(store)} />);
+  render(<FolderPicker open onClose={onClose} value={value} onPick={onPick} listFolders={listFolders} rootName="site" pickOutside={pickOutside} memory={folderMemory(store)} />);
   return { onPick, onClose, store };
 };
 const row = (name: string) => screen.findByRole("treeitem", { name: new RegExp(name) });
@@ -69,7 +83,7 @@ test("a folder outside is asked about once, then shown open above the closed pro
   expect(onPick).not.toHaveBeenCalled();
   click("Use this folder");
   await waitFor(() => expect(onPick).toHaveBeenCalledWith("/work/other/src"));
-  expect(await folderTrust(store).has("/work/other")).toBe(true);
+  expect(await folderMemory(store).has("/work/other")).toBe(true);
 });
 
 test("a folder that is not trusted, or a cancelled dialog, changes nothing", async () => {
@@ -86,7 +100,25 @@ test("a folder that is not trusted, or a cancelled dialog, changes nothing", asy
   await waitFor(() => expect(screen.queryByText("Trust this folder?")).toBeNull());
   expect(screen.queryByText("Outside the project")).toBeNull();
   expect(onPick).not.toHaveBeenCalled();
-  expect(await folderTrust(store).has("/work/other")).toBe(false);
+  expect(await folderMemory(store).has("/work/other")).toBe(false);
+});
+
+test("a folder opened before is listed, opens with a click, and can be taken off the list", async () => {
+  const store = memory();
+  await folderMemory(store).add("/work/other");
+  await folderMemory(store).opened("/work/other", true);
+  await folderMemory(store).opened("/work/gone");
+  const { onPick } = picker({ store });
+  fireEvent.click(await screen.findByRole("button", { name: "Remove gone from the list", hidden: true }));
+  await waitFor(async () => expect((await folderMemory(store).recent()).map((f) => f.path)).toEqual(["/work/other"]));
+  fireEvent.click(screen.getByRole("button", { name: "Open /work/other" }));
+  expect((await row("Outside the project")).getAttribute("aria-selected")).toBe("true");
+  expect(screen.queryByText("Trust this folder?")).toBeNull();
+  expect(screen.queryByRole("group", { name: "Recent folders" })).toBeNull();
+  fireEvent.click(await row("src"));
+  click("Use this folder");
+  await waitFor(() => expect(onPick).toHaveBeenCalledWith("/work/other/src"));
+  expect((await folderMemory(store).recent())[0]).toMatchObject({ path: "/work/other", count: 2 });
 });
 
 test("the two folders are gone between, one open at a time", async () => {

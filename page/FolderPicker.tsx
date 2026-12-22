@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { ChevronRight, Folder, FolderOpen, Search } from "lucide-react";
+import { ChevronRight, Folder, FolderOpen, History, Search, X } from "lucide-react";
 import { Button, Modal } from "@rightplace/ui";
-import { folderName, isOutside, joinFolder, listError, parentFolders, pickError, within, type FolderTrust } from "./folders.js";
+import { folderName, isOutside, joinFolder, listError, parentFolders, pickError, within, type FolderMemory, type RecentFolder } from "./folders.js";
 import { Spinner } from "./Spinner.js";
 
 export interface FolderPickerProps {
@@ -16,9 +16,12 @@ export interface FolderPickerProps {
   rootName: string;
   /** Opens the system's folder dialog (scope `fs:local:read`); null when cancelled. Absent on a host without it. */
   pickOutside?: () => Promise<string | null>;
-  /** The folders outside the project the person said an agent may work in. */
-  trust?: FolderTrust;
+  /** The folders outside the project that were opened before, and those the person trusts. */
+  memory?: FolderMemory;
 }
+
+/** How many folders opened before are listed. */
+const SHOWN_RECENT = 5;
 
 interface Row { id: string; name: string; depth: number; top: boolean }
 type Listing = { folders: string[] } | { error: string } | "loading";
@@ -29,7 +32,7 @@ type Listing = { folders: string[] } | { error: string } | "loading";
  * One of the two is open at a time. A click chooses a folder and opens it. A
  * folder outside the project is used only after the person trusts it.
  */
-export function FolderPicker({ open, onClose, value, onPick, listFolders, rootName, pickOutside, trust }: FolderPickerProps) {
+export function FolderPicker({ open, onClose, value, onPick, listFolders, rootName, pickOutside, memory }: FolderPickerProps) {
   const [outsideRoot, setOutsideRoot] = useState<string | null>(isOutside(value) ? value : null);
   const [selected, setSelected] = useState(value);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
@@ -38,6 +41,7 @@ export function FolderPicker({ open, onClose, value, onPick, listFolders, rootNa
   const [picking, setPicking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [asking, setAsking] = useState<{ path: string; answer: (yes: boolean) => void } | null>(null);
+  const [recent, setRecent] = useState<RecentFolder[]>([]);
   const listRef = useRef<HTMLDivElement>(null);
 
   const root = useCallback((folder: string) => (isOutside(folder) ? (outsideRoot && within(folder, outsideRoot) ? outsideRoot : folder) : ""), [outsideRoot]);
@@ -55,6 +59,7 @@ export function FolderPicker({ open, onClose, value, onPick, listFolders, rootNa
     setError(null);
     setListings({});
     show(value, top);
+    void memory?.recent().then(setRecent).catch(() => {});
     // Only when it opens or the choice changes: a new outside folder must not reset the trees.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, value]);
@@ -96,16 +101,28 @@ export function FolderPicker({ open, onClose, value, onPick, listFolders, rootNa
   };
 
   const trusted = async (folder: string): Promise<boolean> => {
-    if (!isOutside(folder) || !trust || (await trust.has(folder))) return true;
+    if (!isOutside(folder) || !memory || (await memory.has(folder))) return true;
     const yes = await new Promise<boolean>((answer) => setAsking({ path: folder, answer }));
     setAsking(null);
-    if (yes) await trust.add(folder);
+    if (yes) await memory.add(folder);
     return yes;
   };
   const choose = async (folder: string) => {
     if (!(await trusted(folder))) return;
+    // The opened folder is what comes back in the list, not a folder inside it.
+    if (isOutside(folder)) void memory?.opened(root(folder), true);
     onPick(folder);
     onClose();
+  };
+  /** Shows a folder chosen in the system's dialog or in the list of earlier ones, once it is trusted. */
+  const showOpened = async (picked: string) => {
+    if (!(await trusted(picked))) return;
+    setQuery("");
+    if (isOutside(picked)) {
+      setOutsideRoot(picked);
+      await memory?.opened(picked);
+    }
+    show(picked, isOutside(picked) ? picked : "");
   };
   const openFolder = async () => {
     if (!pickOutside || picking) return;
@@ -113,10 +130,7 @@ export function FolderPicker({ open, onClose, value, onPick, listFolders, rootNa
     setError(null);
     try {
       const picked = await pickOutside();
-      if (picked === null || !(await trusted(picked))) return;
-      setQuery("");
-      if (isOutside(picked)) setOutsideRoot(picked);
-      show(picked, isOutside(picked) ? picked : "");
+      if (picked !== null) await showOpened(picked);
     } catch (cause) {
       setError(pickError(cause));
     } finally {
@@ -144,6 +158,28 @@ export function FolderPicker({ open, onClose, value, onPick, listFolders, rootNa
   };
   useEffect(() => { listRef.current?.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: "nearest" }); }, [selected]);
 
+  const q = query.trim().toLowerCase();
+  const earlier = recent.filter((f) => f.path !== outsideRoot && (!q || f.path.toLowerCase().includes(q))).slice(0, SHOWN_RECENT);
+  const earlierList = earlier.length > 0 && (
+    <div key="recent" className={`comp-agent-chat-folders__recent ${outsideRoot ? "mt-2 border-t border-border/60 pt-2" : ""}`} role="group" aria-label="Recent folders">
+      <p className="comp-agent-chat-folders__recent-title flex items-center gap-1.5 px-2 py-1 opacity-70"><History size={14} />Recent</p>
+      {earlier.map((f) => (
+        <div key={f.path} className="comp-agent-chat-folders__recent-row group/recent flex items-center rounded-lg pr-1 hover:bg-foreground/5" title={f.path}
+          data-rp-id={f.path} data-rp-type="folder" data-rp-label={folderName(f.path)}>
+          <button type="button" className="comp-agent-chat-folders__recent-open flex min-w-0 flex-1 items-center gap-1.5 py-1.5 pl-[34px] text-left" aria-label={`Open ${f.path}`} onClick={() => void showOpened(f.path)}>
+            <Folder size={15} className="shrink-0 opacity-70" />
+            <span className="min-w-0 truncate">{folderName(f.path)}</span>
+            <span className="ml-auto min-w-0 shrink-[2] truncate pl-2 opacity-70">{folderName(f.path.slice(0, f.path.length - folderName(f.path).length))}</span>
+          </button>
+          <button type="button" className="comp-agent-chat-folders__recent-forget invisible flex size-6 shrink-0 items-center justify-center rounded hover:bg-foreground/10 group-focus-within/recent:visible group-hover/recent:visible"
+            aria-label={`Remove ${folderName(f.path)} from the list`} title="Remove from the list"
+            onClick={() => { setRecent((prev) => prev.filter((x) => x.path !== f.path)); void memory?.forget(f.path); }}>
+            <X size={13} />
+          </button>
+        </div>
+      ))}
+    </div>
+  );
   const visible = rows.some((row) => row.id === selected);
   return (
     <>
@@ -169,8 +205,9 @@ export function FolderPicker({ open, onClose, value, onPick, listFolders, rootNa
             const isOpen = expanded.has(row.id);
             const listing = isOpen && !query ? listings[row.id] : undefined;
             const pad = { paddingLeft: 8 + row.depth * 16 };
-            return (
-              <div key={row.id} className={row.top && row.id === "" && outsideRoot ? "comp-agent-chat-folders__project mt-2 border-t border-border/60 pt-2" : undefined}>
+            const own = row.top && row.id === "";
+            const view = (
+              <div key={row.id} className={own && (outsideRoot || earlierList) ? "comp-agent-chat-folders__project mt-2 border-t border-border/60 pt-2" : undefined}>
                 <div role="treeitem" aria-selected={row.id === selected} aria-expanded={isOpen} aria-level={row.depth + 1} title={row.top && row.id ? row.id : undefined}
                   className={`comp-agent-chat-folders__row flex w-full min-w-0 cursor-default items-center gap-1.5 rounded-lg py-1.5 pr-2 ${row.id === selected ? "bg-foreground/10" : "hover:bg-foreground/5"}`}
                   style={pad} onClick={() => press(row)} onDoubleClick={() => void choose(row.id)}
@@ -195,6 +232,8 @@ export function FolderPicker({ open, onClose, value, onPick, listFolders, rootNa
                 ) : null}
               </div>
             );
+            // Earlier folders come between the opened one and the project folder.
+            return own && earlierList ? [earlierList, view] : view;
           })}
         </div>
         <div className="comp-agent-chat-folders__foot flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-border px-4 py-2.5">

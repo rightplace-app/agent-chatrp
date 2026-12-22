@@ -13,7 +13,7 @@ import { SideChat, sideItems } from "./SideChat.js";
 import { forgetChapters, useChapters, type Chapters } from "./chapters.js";
 import { Onboarding } from "./Onboarding.js";
 import { nativeDrops as hearDrops, type NativeDrops } from "./nativeDrop.js";
-import { chatFolder, folderTrust, isOutside, projectRootFrom } from "./folders.js";
+import { chatFolder, folderMemory, isOutside, projectRootFrom, type AppletStore } from "./folders.js";
 import { openWebLink } from "./openLink.js";
 import type { ResolveImage } from "./remoteImages.js";
 import { buildPrompt, mentionsInText, type ContentBlock, type Mention } from "./acp/prompt.js";
@@ -260,7 +260,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
   // Core's appcache.db). It is read at once and reopened when the chats and
   // providers are in; a chat that is gone leaves the new-chat page.
   const viewState = ctx.sdk.viewState;
-  const trust = useMemo(() => folderTrust(viewState), [viewState]);
+  const folders = useMemo(() => folderMemory(ctx.sdk.appletState as AppletStore | undefined), [ctx]);
   // Contexts dragged inside RightPlace onto the composer (feature-detected: older Core UI has none).
   const nativeDrops = useMemo(() => hearDrops(ctx, `${A}.readDrop`, resourceId), [ctx, resourceId]);
   const dropContext = useMemo<ContextDropTarget | undefined>(() => {
@@ -951,7 +951,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
                 onPickFolder={pickDraftFolder}
                 listFolders={listFolders}
                 pickOutside={pickOutside}
-                folderTrust={trust}
+                folderMemory={folders}
                 rootName={projectFolderName}
                 onSend={(t, mentions, attachments, typed) => void sendFromDraft(t, mentions, attachments, typed)}
                 listEntries={isOutside(draftCwd) ? undefined : (dir) => listEntriesIn(draftCwd, dir)}
