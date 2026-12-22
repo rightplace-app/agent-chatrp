@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState, type KeyboardEvent } from "react";
-import { Check, ChevronRight, Folder, FolderOpen, Search } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { ChevronRight, Folder, FolderOpen, Search } from "lucide-react";
 import { Button, Modal } from "@rightplace/ui";
-import { isOutside, pickError } from "./folders.js";
+import { folderName, isOutside, joinFolder, listError, parentFolders, pickError, within, type FolderTrust } from "./folders.js";
 import { Spinner } from "./Spinner.js";
 
 export interface FolderPickerProps {
@@ -10,61 +10,115 @@ export interface FolderPickerProps {
   /** The chosen folder, relative to the project folder ("" is the project folder), or an absolute path outside it. */
   value: string;
   onPick: (folder: string) => void;
-  /** The folders inside `path` (relative to the project folder). */
+  /** The folders inside `path` (relative to the project folder, or absolute outside it). */
   listFolders: (path: string) => Promise<string[]>;
   /** Name shown for the project folder itself. */
   rootName: string;
   /** Opens the system's folder dialog (scope `fs:local:read`); null when cancelled. Absent on a host without it. */
   pickOutside?: () => Promise<string | null>;
+  /** The folders outside the project the person said an agent may work in. */
+  trust?: FolderTrust;
 }
 
-/**
- * Chooses the folder a new chat's provider runs in. The list stays inside the
- * Resource's project folder: click a folder to open it, "Use this folder"
- * chooses the folder shown. The folder button opens the system's dialog for a
- * folder outside the project, which Core allows only with `fs:local:read`.
- */
-export function FolderPicker({ open, onClose, value, onPick, listFolders, rootName, pickOutside }: FolderPickerProps) {
-  const outside = isOutside(value);
-  const inside = outside ? "" : value;
-  const [path, setPath] = useState(inside);
-  const [picking, setPicking] = useState(false);
-  const [outsideError, setOutsideError] = useState<string | null>(null);
-  const [folders, setFolders] = useState<string[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [query, setQuery] = useState("");
-  const [active, setActive] = useState(0);
+interface Row { id: string; name: string; depth: number; top: boolean }
+type Listing = { folders: string[] } | { error: string } | "loading";
 
-  useEffect(() => { if (open) { setPath(inside); setQuery(""); setOutsideError(null); } }, [open, inside]);
+/**
+ * Chooses the folder a new chat's provider runs in, from two trees: the folder
+ * opened from outside the project, when there is one, and the project folder.
+ * One of the two is open at a time. A click chooses a folder and opens it. A
+ * folder outside the project is used only after the person trusts it.
+ */
+export function FolderPicker({ open, onClose, value, onPick, listFolders, rootName, pickOutside, trust }: FolderPickerProps) {
+  const [outsideRoot, setOutsideRoot] = useState<string | null>(isOutside(value) ? value : null);
+  const [selected, setSelected] = useState(value);
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
+  const [listings, setListings] = useState<Record<string, Listing>>({});
+  const [query, setQuery] = useState("");
+  const [picking, setPicking] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [asking, setAsking] = useState<{ path: string; answer: (yes: boolean) => void } | null>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+
+  const root = useCallback((folder: string) => (isOutside(folder) ? (outsideRoot && within(folder, outsideRoot) ? outsideRoot : folder) : ""), [outsideRoot]);
+  /** Shows `folder` chosen, with everything above it open and the other tree closed. */
+  const show = useCallback((folder: string, top: string) => {
+    setSelected(folder);
+    setExpanded(new Set([...parentFolders(folder, top), folder]));
+  }, []);
+
   useEffect(() => {
     if (!open) return;
-    let live = true;
-    setFolders(null);
+    const top = root(value);
+    if (top) setOutsideRoot(top);
+    setQuery("");
     setError(null);
-    setActive(0);
-    listFolders(path)
-      .then((list) => { if (live) setFolders(list); })
-      .catch((cause) => { if (live) { setFolders([]); setError(String(cause instanceof Error ? cause.message : cause)); } });
-    return () => { live = false; };
-  }, [open, path, listFolders]);
+    setListings({});
+    show(value, top);
+    // Only when it opens or the choice changes: a new outside folder must not reset the trees.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, value]);
 
-  const shown = useMemo(() => {
+  useEffect(() => {
+    if (!open) return;
+    const missing = [...expanded].filter((id) => !(id in listings));
+    if (!missing.length) return;
+    setListings((prev) => ({ ...prev, ...Object.fromEntries(missing.map((id) => [id, "loading" as const])) }));
+    for (const id of missing) {
+      listFolders(id).then(
+        (folders) => setListings((prev) => ({ ...prev, [id]: { folders } })),
+        (cause) => setListings((prev) => ({ ...prev, [id]: { error: listError(cause, id) } })),
+      );
+    }
+  }, [open, expanded, listings, listFolders]);
+
+  const rows = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return (folders ?? []).filter((name) => !q || name.toLowerCase().includes(q));
-  }, [folders, query]);
-  const parts = path ? path.split("/") : [];
-  const enter = (name: string) => { setPath(path ? `${path}/${name}` : name); setQuery(""); };
-  const choose = (folder: string) => { onPick(folder); onClose(); };
+    const walk = (id: string, name: string, depth: number): Row[] => {
+      const listing = listings[id];
+      const inside = (q || expanded.has(id)) && listing && typeof listing === "object" && "folders" in listing
+        ? listing.folders.flatMap((child) => walk(joinFolder(id, child), child, depth + 1)) : [];
+      if (q && depth > 0 && !inside.length && !name.toLowerCase().includes(q)) return [];
+      return [{ id, name, depth, top: depth === 0 }, ...inside];
+    };
+    return [...(outsideRoot ? [walk(outsideRoot, folderName(outsideRoot), 0)] : []), walk("", rootName, 0)].flat();
+  }, [query, listings, expanded, outsideRoot, rootName]);
 
-  const chooseOutside = async () => {
+  const toggle = (row: Row, to = !expanded.has(row.id)) => setExpanded((prev) => {
+    if (!to) return new Set([...prev].filter((id) => id !== row.id));
+    // Opening one tree closes the other.
+    const top = root(row.id);
+    return new Set([...[...prev].filter((id) => root(id) === top), row.id]);
+  });
+  const press = (row: Row) => {
+    toggle(row, row.id === selected ? !expanded.has(row.id) : true);
+    setSelected(row.id);
+  };
+
+  const trusted = async (folder: string): Promise<boolean> => {
+    if (!isOutside(folder) || !trust || (await trust.has(folder))) return true;
+    const yes = await new Promise<boolean>((answer) => setAsking({ path: folder, answer }));
+    setAsking(null);
+    if (yes) await trust.add(folder);
+    return yes;
+  };
+  const choose = async (folder: string) => {
+    if (!(await trusted(folder))) return;
+    onPick(folder);
+    onClose();
+  };
+  const openFolder = async () => {
     if (!pickOutside || picking) return;
     setPicking(true);
-    setOutsideError(null);
+    setError(null);
     try {
       const picked = await pickOutside();
-      if (picked !== null) choose(picked);
+      if (picked === null || !(await trusted(picked))) return;
+      setQuery("");
+      if (isOutside(picked)) setOutsideRoot(picked);
+      show(picked, isOutside(picked) ? picked : "");
     } catch (cause) {
-      setOutsideError(pickError(cause));
+      setError(pickError(cause));
     } finally {
       setPicking(false);
     }
@@ -72,73 +126,92 @@ export function FolderPicker({ open, onClose, value, onPick, listFolders, rootNa
 
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.nativeEvent.isComposing) return;
-    if (e.key === "ArrowDown") { e.preventDefault(); setActive((i) => Math.min(i + 1, shown.length - 1)); }
-    else if (e.key === "ArrowUp") { e.preventDefault(); setActive((i) => Math.max(i - 1, 0)); }
-    else if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); choose(path); }
-    else if (e.key === "Enter" && shown[active]) { e.preventDefault(); enter(shown[active]); }
-    else if (e.key === "Backspace" && !query && parts.length) { e.preventDefault(); setPath(parts.slice(0, -1).join("/")); }
+    const at = rows.findIndex((row) => row.id === selected);
+    const row = rows[at];
+    const move = (to: number) => {
+      const next = rows[Math.max(0, Math.min(to, rows.length - 1))];
+      if (next) setSelected(next.id);
+    };
+    if (e.key === "ArrowDown") { e.preventDefault(); move(at + 1); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); move(at < 0 ? 0 : at - 1); }
+    else if (e.key === "ArrowRight" && !query && row) { e.preventDefault(); toggle(row, true); }
+    else if (e.key === "ArrowLeft" && !query && row) {
+      e.preventDefault();
+      if (expanded.has(row.id)) toggle(row, false);
+      else for (let i = at - 1; i >= 0; i--) if (rows[i]!.depth < row.depth) { move(i); break; }
+    }
+    else if (e.key === "Enter" && row) { e.preventDefault(); void choose(row.id); }
   };
+  useEffect(() => { listRef.current?.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: "nearest" }); }, [selected]);
 
+  const visible = rows.some((row) => row.id === selected);
   return (
-    <Modal open={open} onClose={onClose} aria-label="Choose a folder" maxWidth={560} height={460}
-      className="comp-agent-chat-folders flex flex-col overflow-hidden">
-      <div className="comp-agent-chat-folders__search flex shrink-0 items-center gap-2 border-b border-border px-4" style={{ height: 48 }}>
-        <Search size={16} className="opacity-70" />
-        <input
-          className="comp-agent-chat-folders__input min-w-0 flex-1 bg-transparent outline-none placeholder:text-foreground/70"
-          placeholder="Search folders" value={query} autoFocus
-          onChange={(e) => { setQuery(e.target.value); setActive(0); }} onKeyDown={onKeyDown}
-          autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false}
-        />
-        {pickOutside && (
-          <button type="button" className="comp-agent-chat-folders__outside flex size-7 shrink-0 items-center justify-center rounded-md hover:bg-foreground/5"
-            aria-label="Choose a folder outside the project" title="Choose a folder outside the project" disabled={picking} onClick={() => void chooseOutside()}>
-            {picking ? <Spinner size={14} /> : <FolderOpen size={16} />}
-          </button>
-        )}
-      </div>
-      {(outsideError || outside) && (
-        <p className={`comp-agent-chat-folders__outside-note shrink-0 wrap-anywhere border-b border-border px-4 py-2 ${outsideError ? "text-destructive" : ""}`} role={outsideError ? "alert" : undefined}>
-          {outsideError ?? <>Now using <span className="font-medium">{value}</span>, outside the project.</>}
-        </p>
-      )}
-      <nav className="comp-agent-chat-folders__crumbs flex shrink-0 flex-wrap items-center gap-0.5 border-b border-border px-3 py-1.5" aria-label="Folder path">
-        {[rootName, ...parts].map((name, i) => (
-          <span key={i} className="flex max-w-full min-w-0 items-center gap-0.5">
-            {i > 0 && <ChevronRight size={13} className="opacity-70" />}
-            <button type="button" className={`comp-agent-chat-folders__crumb min-w-0 truncate rounded-md px-1.5 py-0.5 hover:bg-foreground/5 ${i === parts.length ? "font-medium" : "opacity-70"}`}
-              onClick={() => setPath(parts.slice(0, i).join("/"))}>
-              {name}
-            </button>
-          </span>
-        ))}
-      </nav>
-      <div className="comp-agent-chat-folders__list min-h-0 flex-1 overflow-y-auto p-2" role="listbox" aria-label="Folders">
-        {folders === null ? (
-          <p className="flex items-center gap-2 px-2 py-3 opacity-70"><Spinner size={14} />Loading folders…</p>
-        ) : error ? (
-          <p className="comp-agent-chat-folders__error px-2 py-3 text-destructive">{error}</p>
-        ) : shown.length === 0 ? (
-          <p className="px-2 py-3 opacity-70">{query ? "No folder matches." : "No folders inside."}</p>
-        ) : shown.map((name, i) => {
-          const full = path ? `${path}/${name}` : name;
-          return (
-            <button key={name} type="button" role="option" aria-selected={full === value}
-              className={`comp-agent-chat-folders__row flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left ${i === active ? "bg-foreground/10" : "hover:bg-foreground/5"}`}
-              onMouseMove={() => setActive(i)} onClick={() => enter(name)}
-              data-rp-id={full} data-rp-type="folder" data-rp-label={name}>
-              <Folder size={15} className="shrink-0 opacity-70" />
-              <span className="truncate">{name}</span>
-              {full === value && <Check size={15} className="ml-auto shrink-0" />}
-            </button>
-          );
-        })}
-      </div>
-      <div className="comp-agent-chat-folders__foot flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-border px-4 py-2.5">
-        <span className="mr-auto max-w-full min-w-0 truncate opacity-70">{path ? path : rootName}</span>
-        <Button variant="ghost" size="sm" onClick={onClose}>Cancel</Button>
-        <Button size="sm" className="comp-agent-chat-folders__use" onClick={() => choose(path)}>Use this folder</Button>
-      </div>
-    </Modal>
+    <>
+      <Modal open={open} onClose={() => { if (!asking) onClose(); }} aria-label="Choose a folder" maxWidth={560} height={460}
+        className="comp-agent-chat-folders flex flex-col overflow-hidden">
+        <div className="comp-agent-chat-folders__search flex min-h-12 shrink-0 flex-wrap items-center gap-2 border-b border-border py-2 pl-4 pr-2">
+          <Search size={16} className="shrink-0 opacity-70" />
+          <input
+            className="comp-agent-chat-folders__input w-0 min-w-16 flex-1 bg-transparent outline-none placeholder:text-foreground/70"
+            placeholder="Search folders" value={query} autoFocus
+            onChange={(e) => setQuery(e.target.value)} onKeyDown={onKeyDown}
+            autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false}
+          />
+          {pickOutside && (
+            <Button variant="ghost" size="sm" className="comp-agent-chat-folders__open max-w-full min-w-0 gap-1.5" disabled={picking} onClick={() => void openFolder()}>
+              {picking ? <Spinner size={14} /> : <FolderOpen size={16} className="shrink-0" />}<span className="truncate">Open folder</span>
+            </Button>
+          )}
+        </div>
+        {error && <p className="comp-agent-chat-folders__error shrink-0 wrap-anywhere border-b border-border px-4 py-2 text-destructive" role="alert">{error}</p>}
+        <div ref={listRef} className="comp-agent-chat-folders__list min-h-0 flex-1 overflow-x-hidden overflow-y-auto p-2" role="tree" aria-label="Folders">
+          {rows.map((row) => {
+            const isOpen = expanded.has(row.id);
+            const listing = isOpen && !query ? listings[row.id] : undefined;
+            const pad = { paddingLeft: 8 + row.depth * 16 };
+            return (
+              <div key={row.id} className={row.top && row.id === "" && outsideRoot ? "comp-agent-chat-folders__project mt-2 border-t border-border/60 pt-2" : undefined}>
+                <div role="treeitem" aria-selected={row.id === selected} aria-expanded={isOpen} aria-level={row.depth + 1} title={row.top && row.id ? row.id : undefined}
+                  className={`comp-agent-chat-folders__row flex w-full min-w-0 cursor-default items-center gap-1.5 rounded-lg py-1.5 pr-2 ${row.id === selected ? "bg-foreground/10" : "hover:bg-foreground/5"}`}
+                  style={pad} onClick={() => press(row)} onDoubleClick={() => void choose(row.id)}
+                  data-rp-id={row.id || "."} data-rp-type="folder" data-rp-label={row.name}>
+                  <button type="button" tabIndex={-1} aria-label={isOpen ? `Close ${row.name}` : `Open ${row.name}`}
+                    className="comp-agent-chat-folders__toggle flex size-5 shrink-0 items-center justify-center rounded hover:bg-foreground/10"
+                    onClick={(e) => { e.stopPropagation(); toggle(row); }} onDoubleClick={(e) => e.stopPropagation()}>
+                    <ChevronRight size={14} className={isOpen ? "rotate-90" : ""} />
+                  </button>
+                  <Folder size={15} className="shrink-0 opacity-70" />
+                  <span className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-3">
+                    <span className={`max-w-full min-w-0 truncate ${row.top ? "font-medium" : ""}`}>{row.name}</span>
+                    {row.top && row.id && <span className="comp-agent-chat-folders__outside opacity-70">Outside the project</span>}
+                  </span>
+                </div>
+                {listing === "loading" ? (
+                  <p className="flex py-1.5 opacity-70" style={{ paddingLeft: pad.paddingLeft + 26 }} role="status" aria-label="Loading folders"><Spinner size={14} /></p>
+                ) : listing && "error" in listing ? (
+                  <p className="comp-agent-chat-folders__list-error wrap-anywhere py-1.5 pr-2 opacity-80" style={{ paddingLeft: pad.paddingLeft + 26 }}>{listing.error}</p>
+                ) : listing && !listing.folders.length && row.id === selected ? (
+                  <p className="comp-agent-chat-folders__empty py-1.5 opacity-70" style={{ paddingLeft: pad.paddingLeft + 26 }}>No folders inside</p>
+                ) : null}
+              </div>
+            );
+          })}
+        </div>
+        <div className="comp-agent-chat-folders__foot flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-border px-4 py-2.5">
+          <Button variant="ghost" size="sm" onClick={onClose}>Cancel</Button>
+          <Button size="sm" className="comp-agent-chat-folders__use" disabled={!visible} onClick={() => void choose(selected)}>Use this folder</Button>
+        </div>
+      </Modal>
+      <Modal open={asking !== null} onClose={() => asking?.answer(false)} aria-label="Trust this folder?" maxWidth={420}
+        className="comp-agent-chat-trust flex flex-col gap-3 p-4">
+        <h2 className="comp-agent-chat-trust__title text-base font-semibold">Trust this folder?</h2>
+        <p className="comp-agent-chat-trust__path wrap-anywhere font-medium">{asking?.path}</p>
+        <p className="comp-agent-chat-trust__text opacity-80">Agents can read, change and run files here, and follow instructions they find in it.</p>
+        <div className="flex flex-wrap justify-end gap-2 pt-1">
+          <Button variant="ghost" size="sm" onClick={() => asking?.answer(false)}>Cancel</Button>
+          <Button size="sm" className="comp-agent-chat-trust__yes max-w-full min-w-0" autoFocus onClick={() => asking?.answer(true)}><span className="truncate">Trust folder</span></Button>
+        </div>
+      </Modal>
+    </>
   );
 }

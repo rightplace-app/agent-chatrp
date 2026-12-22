@@ -19,8 +19,8 @@ const extra: Record<string, () => Promise<unknown>> = {
     [A + "listWorktrees"]: async () => ({ worktrees: [{ name: "fix-the-login-of-the-second-kind-k3f9", path: "/h/w", branch: "chat/fix-the-login-of-the-second-kind-k3f9", valid: true, locked: true, lockReason: "RightPlace Agent Chat: Fix the login of the second kind", changedFiles: 3, untrackedFiles: 1 }] }),
   } : {}),
 };
-const ctx: any = { tabPath: q.get("settings") ? "appearance" : undefined, resourceId: "r1", methods: { [A + "listAgents"]: async () => ({ agents: q.get("none") ? [] : agents }), [A + "listChats"]: async () => ({ chats }), [A + "listFolders"]: async () => ({ folders: ["a-folder-with-a-rather-long-name-inside-the-project"] }), ...extra }, projectId: "p1",
-  sdk: { appletState: { get: async () => look, set: async () => {} }, events: { listen: async () => () => {}, emit: async () => {} },
+const ctx: any = { tabPath: q.get("settings") ? "appearance" : undefined, resourceId: "r1", methods: { [A + "listAgents"]: async () => ({ agents: q.get("none") ? [] : agents }), [A + "listChats"]: async () => ({ chats }), [A + "listFolders"]: async ({ path }: any) => ({ folders: path ? (path.split("/").length > 6 ? [] : ["apps", "docs", "packages"]) : ["a-folder-with-a-rather-long-name-inside-the-project", "rightplace"] }), ...extra }, projectId: "p1",
+  sdk: { dialog: { openFile: async () => "/Users/x/Dev/another-repository-with-a-long-name" }, appletState: { get: async () => look, set: async () => {} }, events: { listen: async () => () => {}, emit: async () => {} },
     viewState: { get: async (k: string) => (chat && k === "lastChatId" ? "c1" : null), set: async () => {}, delete: async () => {} },
     workspaces: { updateTab: async () => {}, ...(q.get("list") === "1" ? {} : { setSidebar: async () => true, onSidebarAction: () => () => {} }) } } };
 if (q.get("dark")) document.documentElement.classList.add("dark"); else document.documentElement.classList.add("light");
@@ -40,6 +40,10 @@ const sleep = (n: number) => new Promise((r) => setTimeout(r, n));
   await sleep(500);
   const click = q.get("click");
   if (click) { document.querySelector<HTMLElement>({ list: ".comp-agent-chat-app__list-toggle", model: ".comp-agent-chat-composer__provider", folder: ".comp-agent-chat-composer__folder--pick" }[click] ?? "none")?.click(); await sleep(600); }
+  // step=trust: a folder outside the project was opened, the question shows; step=outside: it was trusted.
+  const step = q.get("step");
+  if (step) { document.querySelector<HTMLElement>(".comp-agent-chat-folders__open")?.click(); await sleep(400); }
+  if (step === "outside") { document.querySelector<HTMLElement>(".comp-agent-chat-trust__yes")?.click(); await sleep(400); }
   // Every element drawn past the pane, unless an ancestor (inside the page) clips or scrolls it.
   const W = document.getElementById("root")!.clientWidth, out: any[] = [];
   const names = (e: Element) => (typeof e.className === "string" ? e.className.split(" ").find((c) => c.includes("comp-") ) : "") || e.tagName.toLowerCase();

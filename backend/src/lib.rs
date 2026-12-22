@@ -531,8 +531,9 @@ fn repository_of(ctx: &Ctx, folder: &str) -> Result<Option<String>, MethodError>
 /// The folders inside `path` (relative to the project folder, '' for the
 /// project folder), sorted by name; hidden folders and package caches skipped.
 fn list_folders(ctx: &Ctx, params: Value) -> R {
-    let path = relative_folder(params.get("path"))?.unwrap_or_default();
-    let entries = ctx.op("project.readDir", json!({ "path": path }))?;
+    let path = chat_folder(params.get("path"))?.unwrap_or_default();
+    let op = if is_absolute(&path) { "localFs.readDir" } else { "project.readDir" };
+    let entries = ctx.op(op, json!({ "path": path }))?;
     let mut folders: Vec<String> = entries
         .as_array()
         .map(|entries| {
@@ -727,12 +728,13 @@ mod tests {
             Ok(json!({ "cwd": "/work/other" }))
         });
         start_agent(&ctx(), json!({ "key": "k", "agentId": "opencode", "cwd": "/work/other" })).unwrap();
-        // The Applet's own listings stay inside the project.
-        set_op_handler(|_, params| {
-            assert!(!params["path"].as_str().unwrap().starts_with('/'));
-            Ok(json!([]))
+        // A folder outside the project is listed by the operation Core admits with `fs:local:read`.
+        set_op_handler(|name, params| {
+            assert_eq!((name, params["path"].as_str()), ("localFs.readDir", Some("/work")));
+            Ok(json!([{ "name": "site", "type": "directory" }, { "name": "a.txt", "type": "file" }]))
         });
-        list_folders(&ctx(), json!({ "path": "/work" })).unwrap();
+        assert_eq!(list_folders(&ctx(), json!({ "path": "/work" })).unwrap()["folders"], json!(["site"]));
+        assert!(list_folders(&ctx(), json!({ "path": "/work/../etc" })).is_err());
     }
 
     #[test]

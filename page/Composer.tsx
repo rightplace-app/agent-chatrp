@@ -9,6 +9,7 @@ import type { AgentInfo, AgentSession, SessionState } from "./acp/session.js";
 import { ProviderMark } from "./providerMarks.js";
 import { Spinner } from "./Spinner.js";
 import { FolderPicker } from "./FolderPicker.js";
+import { folderName, type FolderTrust } from "./folders.js";
 import { ModelPicker, selectOptions, splitModelName } from "./ModelPicker.js";
 import { mentionsInText, mentionToken, type Mention } from "./acp/prompt.js";
 import type { NativeDrops } from "./nativeDrop.js";
@@ -73,6 +74,8 @@ export interface ComposerProps {
   listFolders?: (path: string) => Promise<string[]>;
   /** Asks for a folder outside the project in the system's dialog. */
   pickOutside?: () => Promise<string | null>;
+  /** The folders outside the project the person trusts. */
+  folderTrust?: FolderTrust;
   /** Name shown for the project folder itself. */
   rootName?: string;
 }
@@ -82,7 +85,7 @@ export interface ComposerProps {
  * and its model are chips in the box. While the provider starts, its steps
  * show at the top of the box and typing stays open; a turn turns send into stop.
  */
-export function Composer({ agents, agentId, onPickProvider, state, session, text, onText, onTyping, onSend, onStop, waitProblem, git, onReview, place, startsOnSend, attachRef, dropContext, nativeDrops, listEntries, onNewChat, onRename, autoFocus, focusKey, folder = "", onPickFolder, listFolders, pickOutside, rootName = "Project folder" }: ComposerProps) {
+export function Composer({ agents, agentId, onPickProvider, state, session, text, onText, onTyping, onSend, onStop, waitProblem, git, onReview, place, startsOnSend, attachRef, dropContext, nativeDrops, listEntries, onNewChat, onRename, autoFocus, focusKey, folder = "", onPickFolder, listFolders, pickOutside, folderTrust, rootName = "Project folder" }: ComposerProps) {
   const [choosingFolder, setChoosingFolder] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const mdRef = useRef<MarkdownInputRef>(null);
@@ -482,7 +485,7 @@ export function Composer({ agents, agentId, onPickProvider, state, session, text
       </div>
       {onPickFolder && listFolders && (
         <FolderPicker open={choosingFolder} onClose={() => { setChoosingFolder(false); focusInput(); }}
-          value={folder} onPick={onPickFolder} listFolders={listFolders} rootName={rootName} pickOutside={pickOutside} />
+          value={folder} onPick={onPickFolder} listFolders={listFolders} rootName={rootName} pickOutside={pickOutside} trust={folderTrust} />
       )}
       <ModelPicker open={picking} onClose={() => { setPicking(false); focusInput(); }}
         agents={agents} agentId={agentId} onPickProvider={onPickProvider} state={state} session={session} startsOnSend={startsOnSend} />
@@ -580,9 +583,6 @@ function hasFiles(transfer: DataTransfer | null): boolean {
   return !!transfer && Array.from(transfer.types).includes("Files");
 }
 
-function folderName(path: string): string {
-  return path.split(/[\\/]/).filter(Boolean).pop() ?? path;
-}
 
 function statusText(state: SessionState | undefined): string {
   if (!state) return "New chat";

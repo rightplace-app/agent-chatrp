@@ -399,7 +399,7 @@
       "category": "chats",
       "permission": "agentChat:read",
       "defaultEnabled": true,
-      "description": "The folders inside a folder of the Resource's project (path relative to the project folder, empty for the project folder), for choosing where a chat's provider runs. Hidden folders and package caches are left out.",
+      "description": "The folders inside a folder of the Resource's project (path relative to the project folder, empty for the project folder) or of this computer (absolute path), for choosing where a chat's provider runs. Hidden folders and package caches are left out.",
       "handler": "backend",
       "paramsSchema": {
         "type": "object",
