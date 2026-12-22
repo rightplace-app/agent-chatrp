@@ -14,15 +14,17 @@ it("a finished answer can be copied and says when it came; a running one not yet
     { id: "u1", kind: "user", text: "one" }, { id: "a1", kind: "agent", text: "Looking.", at: 1 },
     { id: "t1", kind: "tool", toolCallId: "t1", title: "Read", toolKind: "read", status: "completed", text: "", diffs: [], locations: [] },
     { id: "a2", kind: "agent", text: "First answer", at: Date.now() - 5 * 60_000 },
-    { id: "u2", kind: "user", text: "two" }, { id: "a3", kind: "agent", text: "Second answer" },
+    { id: "u2", kind: "user", text: "two", at: Date.now() - 3 * 3_600_000 }, { id: "a3", kind: "agent", text: "Second answer" },
   ];
   const { rerender } = draw(items, true);
   expect(screen.getAllByRole("button", { name: "Copy answer", hidden: true })).toHaveLength(1);
   expect(screen.getByText("5m ago")).toBeTruthy();
   rerender(<Thread items={items} agent={agent} live={false} followKey="" openLink={() => {}} />);
   expect(screen.getAllByRole("button", { name: "Copy answer", hidden: true })).toHaveLength(2);
-  // An answer whose time is not known shows none.
-  expect(document.querySelectorAll("time")).toHaveLength(1);
+  expect(screen.getAllByRole("button", { name: "Copy message", hidden: true })).toHaveLength(2);
+  expect(screen.getByText("3h ago")).toBeTruthy();
+  // A message whose time is not known shows none.
+  expect(document.querySelectorAll("time")).toHaveLength(2);
 });
 
 it("answers keep their own time when the provider replays the conversation after a restart", () => {
@@ -42,4 +44,5 @@ it("answers keep their own time when the provider replays the conversation after
   say(9005, "out", { id: 2, result: {} });
   const answers = log.transcript.items.filter((item) => item.kind === "agent");
   expect(answers.map((item) => (item.kind === "agent" ? [item.text, item.at] : null))).toEqual([["Older, never seen here", undefined], ["Hello", 200]]);
+  expect(log.transcript.items.filter((item) => item.kind === "user")).toMatchObject([{ text: "hi", at: 2 }]);
 });

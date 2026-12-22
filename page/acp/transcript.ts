@@ -14,8 +14,8 @@ export interface DiffItem { path: string; oldText: string | null; newText: strin
 export interface ImageRef { mimeType: string; data?: string; uri?: string }
 
 export type ChatItem =
-  | { id: string; kind: "user"; text: string; attachments?: Attachment[] }
-  /** `at`: when its last part came (ms); absent for a conversation the provider replayed. */
+  /** `at`: when it was sent, or its last part came (ms); absent for a conversation the provider replayed. */
+  | { id: string; kind: "user"; text: string; attachments?: Attachment[]; at?: number }
   | { id: string; kind: "agent"; text: string; at?: number }
   | { id: string; kind: "image"; images: ImageRef[] }
   | { id: string; kind: "thought"; text: string }
@@ -169,13 +169,14 @@ function timed(items: ChatItem[], at: number | undefined): ChatItem[] {
   return at && last?.kind === "agent" ? [...items.slice(0, -1), { ...last, at }] : items;
 }
 
-/** `next` with the times `previous` had for the same agent texts, in order (a replay does not say when they came). */
+/** `next` with the times `previous` had for the same prompts and answers, in order (a replay does not say when they came). */
 export function keepTimes(next: ChatItem[], previous: readonly ChatItem[]): ChatItem[] {
-  const known = previous.filter((item): item is Extract<ChatItem, { kind: "agent" }> => item.kind === "agent" && item.at !== undefined);
+  type Timed = Extract<ChatItem, { kind: "agent" | "user" }>;
+  const known = previous.filter((item): item is Timed => (item.kind === "agent" || item.kind === "user") && item.at !== undefined);
   let from = 0;
   return next.map((item) => {
-    if (item.kind !== "agent" || item.at !== undefined) return item;
-    const found = known.findIndex((old, i) => i >= from && old.text.trim() === item.text.trim());
+    if ((item.kind !== "agent" && item.kind !== "user") || item.at !== undefined) return item;
+    const found = known.findIndex((old, i) => i >= from && old.kind === item.kind && old.text.trim() === item.text.trim());
     if (found < 0) return item;
     from = found + 1;
     return { ...item, at: known[found].at };
@@ -224,14 +225,14 @@ export function applyUpdate(state: Transcript, update: Json, at?: number): Trans
   }
 }
 
-export function addUserText(state: Transcript, text: string, attachments?: Attachment[]): Transcript {
-  const item: ChatItem = attachments?.length ? { id: nextId("user"), kind: "user", text, attachments } : { id: nextId("user"), kind: "user", text };
+export function addUserText(state: Transcript, text: string, attachments?: Attachment[], at?: number): Transcript {
+  const item: ChatItem = { id: nextId("user"), kind: "user", text, ...(attachments?.length ? { attachments } : {}), ...(at ? { at } : {}) };
   return { ...state, items: [...state.items, item] };
 }
 
 /** A prompt another page sent (or an earlier one), from its content blocks. */
-export function addUserPrompt(state: Transcript, blocks: unknown): Transcript {
-  const start: ChatItem[] = [...state.items, { id: nextId("user"), kind: "user", text: "" }];
+export function addUserPrompt(state: Transcript, blocks: unknown, at?: number): Transcript {
+  const start: ChatItem[] = [...state.items, { id: nextId("user"), kind: "user", text: "", ...(at ? { at } : {}) }];
   return { ...state, items: (Array.isArray(blocks) ? blocks : []).reduce<ChatItem[]>(appendUser, start) };
 }
 

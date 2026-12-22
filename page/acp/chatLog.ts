@@ -177,7 +177,7 @@ export class ChatLog {
       this.authNeeded = false;
       const own = this.typed.get(String(id));
       this.typed.delete(String(id));
-      this.update((t) => (own ? addUserText(t, own.text, own.attachments) : addUserPrompt(t, params.prompt)));
+      this.update((t) => (own ? addUserText(t, own.text, own.attachments, this.lastAt) : addUserPrompt(t, params.prompt, this.lastAt)));
     }
   }
 

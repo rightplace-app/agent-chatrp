@@ -249,8 +249,9 @@ const SectionView = memo(function SectionView({ section, first, agent, live, las
   const blocks = useMemo(() => groupSteps(section.items.slice(start)), [section.items, start]);
   const answer = useMemo(() => section.items.filter((item): item is Answer => item.kind === "agent" && item.text.trim() !== "").pop(), [section.items]);
   return (
-    <section className={`comp-agent-chat-section group/section ${first ? "" : "mt-6"}`} data-section-id={section.id}>
+    <section className={`comp-agent-chat-section ${first ? "" : "mt-6"}`} data-section-id={section.id}>
       {section.prompt && <PromptBubble item={section.prompt} />}
+      <div className="comp-agent-chat-section__answer group/message">
       {start > 0 && (
         <button type="button" className="comp-agent-chat-section__more mt-4 flex items-center gap-1.5 opacity-70 hover:opacity-100"
           onClick={() => setStart((s) => Math.max(0, s - SECTION_STEPS))}>
@@ -261,7 +262,7 @@ const SectionView = memo(function SectionView({ section, first, agent, live, las
         const isLast = i === blocks.length - 1;
         const prev = i === 0 ? null : blocks[i - 1];
         const tight = prev && isStepBlock(prev) && isStepBlock(block);
-        const gap = i === 0 && !section.prompt && start === 0 ? "" : tight ? "mt-1" : "mt-4";
+        const gap = i === 0 && start === 0 ? (section.prompt ? "mt-1" : "") : tight ? "mt-1" : "mt-4";
         return block.type === "run" ? (
           <div key={block.id} className={`comp-agent-chat-section__step ${gap}`}>
             <RunView items={block.items} live={live && isLast} openLink={openLink} />
@@ -272,7 +273,8 @@ const SectionView = memo(function SectionView({ section, first, agent, live, las
           </div>
         );
       })}
-      {answer && !live && <AnswerActions answer={answer} always={last} />}
+      {answer && !live && <MessageActions text={answer.text} at={answer.at} name="answer" always={last} />}
+      </div>
     </section>
   );
 }, (a, b) => a.section.prompt === b.section.prompt && sameItems(a.section.items, b.section.items)
@@ -280,19 +282,19 @@ const SectionView = memo(function SectionView({ section, first, agent, live, las
 
 type Answer = Extract<ChatItem, { kind: "agent" }>;
 
-/** Under a finished answer: copy it, and when it came. Earlier answers show this while the pointer or the focus is on them. */
-function AnswerActions({ answer, always }: { answer: Answer; always: boolean }) {
+/** Under a sent message or a finished answer: copy it, and when it was. Shown while the pointer or the focus is on it; the last answer always shows it. */
+function MessageActions({ text, at, name, always = false }: { text: string; at?: number; name: "message" | "answer"; always?: boolean }) {
   return (
-    <div className={`comp-agent-chat-answer mt-1 flex h-6 items-center gap-1.5 ${always ? "" : "invisible group-focus-within/section:visible group-hover/section:visible"}`}>
-      <CopyButton value={answer.text.trim()} title="Copy answer" className="comp-agent-chat-answer__copy" />
-      {answer.at !== undefined && <AnswerTime at={answer.at} />}
+    <div className={`comp-agent-chat-actions comp-agent-chat-actions--${name} mt-1 flex h-6 items-center gap-1.5 ${always ? "" : "invisible group-focus-within/message:visible group-hover/message:visible"}`}>
+      {text.trim() && <CopyButton value={text.trim()} title={`Copy ${name}`} className="comp-agent-chat-actions__copy" />}
+      {at !== undefined && <MessageTime at={at} />}
     </div>
   );
 }
 
-function AnswerTime({ at }: { at: number }) {
+function MessageTime({ at }: { at: number }) {
   const text = useAgo(at);
-  return <time className="comp-agent-chat-answer__time opacity-70" dateTime={new Date(at).toISOString()} title={new Date(at).toLocaleString()}>{text}</time>;
+  return <time className="comp-agent-chat-actions__time opacity-70" dateTime={new Date(at).toISOString()} title={new Date(at).toLocaleString()}>{text}</time>;
 }
 
 function isStepBlock(block: Block): boolean {
@@ -335,7 +337,7 @@ function PromptBubble({ item }: { item: Extract<ChatItem, { kind: "user" }> }) {
   const files = item.attachments?.filter((a) => !(a.kind === "image" && a.dataUrl)) ?? [];
   const { contexts, rest } = useMemo(() => splitContext(item.text), [item.text]);
   return (
-    <div className="comp-agent-chat-item comp-agent-chat-item--user flex flex-col items-end gap-1.5"
+    <div className="comp-agent-chat-item comp-agent-chat-item--user group/message flex flex-col items-end gap-1.5"
       data-rp-id={item.id} data-rp-type="agent-chat.message" data-rp-label={(rest || item.text).slice(0, 80)}>
       {contexts.length > 0 && (
         <div className="comp-agent-chat-thread__contexts flex max-w-[80%] flex-wrap justify-end gap-1.5">
@@ -365,6 +367,7 @@ function PromptBubble({ item }: { item: Extract<ChatItem, { kind: "user" }> }) {
         </div>
       )}
       {rest && <div className="comp-agent-chat-item__text max-w-[80%] whitespace-pre-wrap wrap-anywhere rounded-2xl bg-foreground/5 px-3.5 py-2">{rest}</div>}
+      <MessageActions text={rest || item.text} at={item.at} name="message" />
     </div>
   );
 }
