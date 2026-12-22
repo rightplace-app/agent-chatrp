@@ -35,5 +35,18 @@ export class AgentSession {
   get promptCapabilities() { return { image: true, embeddedContext: true, known: true }; }
   queueFacts() { return { phase: this.state.phase, known: false, permissions: 0, startSeq: 0, startedAt: 0, lastAt: 0, turnEnd: null, sent: () => false }; }
   reserveId() { return 1; }
-  async start() { this.onState(this.state); } async restart() {} async stop() {} async discard() {} leave() {} async cancel() {} async setMode() {} async chooseMode() {} async setOption() {}
+  /** reopen=1: a long chat is on screen, and the provider's replay replaces it with new items; reopen=2: the replay arrives in parts. */
+  async start() {
+    const mode = q.get("reopen");
+    if (!mode) return this.onState(this.state);
+    const items = (gen: string, n = 12) => Array.from({ length: n }, (_, i) => [
+      { id: `${gen}u${i}`, kind: "user", text: `Prompt ${i}` },
+      { id: `${gen}a${i}`, kind: "agent", text: `Answer ${i}\n\n${"A line of text that fills the pane. ".repeat(20)}\n\n\`\`\`html\n<!doctype html><h1>${i}</h1><p>page</p>\n\`\`\`\n\n\`\`\`ts\n${"const a = 1;\n".repeat(12)}\`\`\`\n` }]).flat();
+    const show = (phase: string, list: unknown[]) => { this.state = { ...this.state, phase, transcript: { ...this.state.transcript, items: list } }; this.onState(this.state); };
+    show("starting", mode === "1" ? items("old") : []);
+    if (mode === "2") for (let n = 1; n <= 12; n += 1) setTimeout(() => show("starting", items("new", n)), 600 + n * 40);
+    setTimeout(() => show("ready", items("new")), 1200);
+    setTimeout(() => show("ready", [...items("new")]), 1400);
+  }
+  async restart() {} async stop() {} async discard() {} leave() {} async cancel() {} async setMode() {} async chooseMode() {} async setOption() {}
 }

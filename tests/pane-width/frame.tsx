@@ -57,8 +57,11 @@ const sleep = (n: number) => new Promise((r) => setTimeout(r, n));
   // Scrolling boxes that hide part of the page sideways.
   const hid = [...document.querySelectorAll<HTMLElement>("#root .comp-agent-chat-thread__scroll, #root main, #root .comp-agent-chat-composer__box, .comp-modal, .comp-agent-chat-picker__main, .comp-agent-chat-picker__models")].filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => names(e) + ":" + e.scrollWidth + ">" + e.clientWidth);
   const clipped = (e: Element, top: Element) => { for (let p = e.parentElement; p && p !== top; p = p.parentElement) if (getComputedStyle(p).overflowX !== "visible") return true; return false; };
-  const sc = document.querySelector(".comp-agent-chat-thread__scroll"); const wide: any[] = [];
+  const sc = document.querySelector<HTMLElement>(".comp-agent-chat-thread__scroll");
+  if (q.get("reopen")) await sleep(1200);
+  // How far a reopened chat is from its end, and whether it offers to go there.
+  const away = q.get("reopen") && sc ? Math.round(sc.scrollHeight - sc.scrollTop - sc.clientHeight) + (document.querySelector(".comp-agent-chat-thread__new") ? 1e6 : 0) : 0; const wide: any[] = [];
   if (sc && sc.scrollWidth > sc.clientWidth + 1) for (const e of sc.querySelectorAll("*")) if (!clipped(e, sc) && e.getBoundingClientRect().right > sc.getBoundingClientRect().left + sc.clientWidth + 1) wide.push(names(e) + "<" + names(e.parentElement!));
-  parent.postMessage({ q: location.search, wide: wide.slice(0, 6), w: W, box: box && [Math.round(box.left), Math.round(box.right)], row: row && [row.scrollWidth, row.clientWidth], n: out.length, out: out.slice(0, 5), hid }, "*");
+  parent.postMessage({ q: location.search, wide: wide.slice(0, 6), w: W, box: box && [Math.round(box.left), Math.round(box.right)], row: row && [row.scrollWidth, row.clientWidth], n: out.length, out: out.slice(0, 5), hid, away }, "*");
 })();
 window.addEventListener("error", (e) => parent.postMessage({ q: location.search, err: String(e.message) }, "*"));

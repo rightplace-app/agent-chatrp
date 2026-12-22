@@ -15,7 +15,7 @@ export interface ImageRef { mimeType: string; data?: string; uri?: string }
 
 export type ChatItem =
   /** `at`: when it was sent, or its last part came (ms); absent for a conversation the provider replayed. */
-  | { id: string; kind: "user"; text: string; attachments?: Attachment[]; at?: number }
+  | { id: string; kind: "user"; text: string; attachments?: Attachment[]; at?: number; messageId?: string }
   | { id: string; kind: "agent"; text: string; at?: number }
   | { id: string; kind: "image"; images: ImageRef[] }
   | { id: string; kind: "thought"; text: string }
@@ -92,6 +92,15 @@ function nameOfUri(uri: string): string {
 }
 
 /** A replayed user block: text joins the prompt; a file or image joins its attachments. */
+/** `messageId` is the provider's: parts of one message carry the same one, so another one starts a new message. */
+function appendUserChunk(items: ChatItem[], content: unknown, messageId: string | undefined): ChatItem[] {
+  const last = items[items.length - 1];
+  const other = messageId !== undefined && last?.kind === "user" && last.messageId !== undefined && last.messageId !== messageId;
+  const next = other ? [...items, ...appendUser([], content)] : appendUser(items, content);
+  const end = next[next.length - 1];
+  return messageId !== undefined && end?.kind === "user" && end.messageId !== messageId ? [...next.slice(0, -1), { ...end, messageId }] : next;
+}
+
 function appendUser(items: ChatItem[], content: unknown): ChatItem[] {
   const attachment = attachmentOf(content);
   if (!attachment) return appendText(items, "user", textOf(content));
@@ -187,7 +196,7 @@ export function keepTimes(next: ChatItem[], previous: readonly ChatItem[]): Chat
 export function applyUpdate(state: Transcript, update: Json, at?: number): Transcript {
   switch (update.sessionUpdate) {
     case "user_message_chunk":
-      return { ...state, items: appendUser(state.items, update.content) };
+      return { ...state, items: appendUserChunk(state.items, update.content, typeof update.messageId === "string" ? update.messageId : undefined) };
     case "agent_message_chunk": {
       const image = imageOf(update.content);
       if (image) return { ...state, items: appendImage(state.items, image) };

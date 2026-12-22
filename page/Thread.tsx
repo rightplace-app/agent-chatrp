@@ -63,6 +63,8 @@ export function Thread({ items, agent, live, followKey, footer, openLink, resolv
   const [kept] = useState(() => new Map<string, unknown>());
   const contentRef = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
+  /** Where `toBottom` last put the view: only a view above it was moved by the person. */
+  const followedTop = useRef(0);
   const anchor = useRef<{ height: number; top: number } | null>(null);
   const jumpTo = useRef<string | null>(null);
   const hiddenRef = useRef(hidden);
@@ -73,6 +75,7 @@ export function Thread({ items, agent, live, followKey, footer, openLink, resolv
     if (!el) return;
     // scrollHeight is past the end; the browser clamps it to the exact bottom.
     el.scrollTop = el.scrollHeight;
+    followedTop.current = el.scrollTop;
     atBottom.current = true;
   }, []);
 
@@ -116,8 +119,10 @@ export function Thread({ items, agent, live, followKey, footer, openLink, resolv
       toBottom();
       return;
     }
+    const target = initialHidden(sections, INITIAL_ITEMS);
+    // A replay may bring fewer sections than were let go: never hide them all.
+    if (hiddenRef.current > 0 && hiddenRef.current >= sections.length) setHidden(target);
     if (atBottom.current) {
-      const target = initialHidden(sections, INITIAL_ITEMS);
       if (target > hiddenRef.current) setHidden(target);
       toBottom();
     } else if (grew) {
@@ -140,6 +145,9 @@ export function Thread({ items, agent, live, followKey, footer, openLink, resolv
     const el = scrollRef.current;
     if (!el) return;
     const bottom = el.scrollHeight - el.scrollTop - el.clientHeight <= 2;
+    // The event of our own move to the bottom may come after the content grew
+    // again; the view did not go up, so it still follows.
+    if (!bottom && atBottom.current && el.scrollTop >= followedTop.current - 1) { toBottom(); return; }
     atBottom.current = bottom;
     if (bottom) setHasNew(false);
     if (el.clientHeight > 0 && el.scrollTop < LOAD_EDGE_PX) loadEarlier();
@@ -152,7 +160,7 @@ export function Thread({ items, agent, live, followKey, footer, openLink, resolv
       }
       setActiveId(current);
     });
-  }, [loadEarlier]);
+  }, [loadEarlier, toBottom]);
   useEffect(() => () => cancelAnimationFrame(frame.current), []);
 
   // Scrolling up with the wheel stops following at once, before the next frame lands new content.

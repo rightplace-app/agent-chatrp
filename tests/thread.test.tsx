@@ -41,6 +41,16 @@ describe("groupSections", () => {
   });
 });
 
+describe("replayed prompts", () => {
+  const chunk = (text: string, messageId?: string) => ({ sessionUpdate: "user_message_chunk", content: { type: "text", text }, ...(messageId ? { messageId } : {}) });
+  const texts = (updates: Record<string, unknown>[]) => updates.reduce((t, u) => applyUpdate(t, u), emptyTranscript()).items.map((i) => (i.kind === "user" ? i.text : i.kind));
+
+  it("keeps prompts without an answer apart, and joins the parts of one", () => {
+    expect(texts([chunk("Direct", "m1"), chunk(" while paused", "m1"), chunk("Say FOUR", "m2"), chunk("Say two", "m3")])).toEqual(["Direct while paused", "Say FOUR", "Say two"]);
+    expect(texts([chunk("one "), chunk("message")])).toEqual(["one message"]);
+  });
+});
+
 describe("Thread", () => {
   it("keeps thinking and tool output closed until clicked", () => {
     const items = transcriptOf([
