@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, expect, test, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { chatFolder, isOutside, projectRootFrom } from "../page/folders.js";
+import { chatFolder, isOutside, projectRootFrom, startError } from "../page/folders.js";
 import { FolderPicker } from "../page/FolderPicker.js";
 
 afterEach(() => cleanup());
@@ -50,4 +50,13 @@ test("with a folder outside chosen, the list still starts at the project folder"
   const { listFolders } = picker(async () => null, "/work/other");
   await waitFor(() => expect(listFolders).toHaveBeenCalledWith(""));
   expect(screen.getByText("/work/other")).toBeTruthy();
+});
+
+test("a Core that cannot run outside the project says so in plain words", () => {
+  const old = new Error("cwd must be a relative path inside its root");
+  expect(String(startError(old, "/work/other"))).toContain("Update RightPlace");
+  expect(startError(old, "apps/web")).toBe(old);
+  expect(String(startError(new Error("a folder outside the project needs the fs:local:read scope, which is not granted"), "/x"))).toContain("no permission");
+  const other = new Error("agent not found");
+  expect(startError(other, "/x")).toBe(other);
 });

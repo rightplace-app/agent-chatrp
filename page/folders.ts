@@ -33,3 +33,12 @@ export function pickError(cause: unknown): string {
     ? "Agent Chat has no permission for folders outside the project. Turn on \"read files on this computer\" in the Permissions of Agent Chat, in Applets."
     : text;
 }
+
+/** The start error to show. A Core from before folders outside the project refuses every absolute folder in its own words. */
+export function startError(cause: unknown, folder: string | null): unknown {
+  const text = String(cause instanceof Error ? cause.message : cause);
+  if (!isOutside(folder)) return cause;
+  if (text.includes("must be a relative path inside its root"))
+    return new Error("This version of RightPlace can't run a provider in a folder outside the project. Update RightPlace, or choose a folder in the project.");
+  return text.includes("fs:local:read") ? new Error(pickError(cause)) : cause;
+}

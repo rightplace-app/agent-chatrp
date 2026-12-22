@@ -6,6 +6,7 @@
  * page wrote something, so every page shows the same conversation. Design
  * §4.4 (one turn), §11.1 and §11.2.
  */
+import { startError } from "../folders.js";
 import { AcpRpc, AcpRpcError } from "./rpc.js";
 import { ChatLog, type LogEntry } from "./chatLog.js";
 import { addNotice, emptyTranscript, type Attachment, type Transcript } from "./transcript.js";
@@ -141,7 +142,7 @@ export class AgentSession {
       await this.listen();
       // The conversation so far shows at once, before the agent is up.
       await this.read();
-      // `folder` is relative to the project folder; none runs the provider in the project folder.
+      // `folder` is relative to the project folder, or absolute outside it; none runs the provider in the project folder.
       const started = (await this.host.call("startAgent", { key: this.key, agentId: this.agent.id, ...(folder ? { cwd: folder } : {}) })) as { cwd?: string; alreadyRunning?: boolean };
       if (this.left) return;
       const cwd = started?.cwd;
@@ -150,7 +151,7 @@ export class AgentSession {
       await this.read();
       await this.openConversation(cwd, !started.alreadyRunning);
     } catch (error) {
-      if (!this.left) this.fail(error);
+      if (!this.left) this.fail(startError(error, this.folder));
     }
   }
 
