@@ -38,6 +38,7 @@
     "applet:state",
     "resources:read",
     "git:read",
+    "git:write",
     "fs:project",
     "fs:local:read",
     "native:capabilities",
@@ -502,6 +503,228 @@
       "tags": [
         "kind:getter",
         "safety:read-only"
+      ]
+    },
+    {
+      "name": "@rightplace/agent-chat.listWorktrees",
+      "category": "chats",
+      "permission": "agentChat:read",
+      "defaultEnabled": true,
+      "description": "The linked worktrees of the repository at a folder, or of the project.",
+      "handler": "backend",
+      "paramsSchema": {
+        "type": "object",
+        "properties": {
+          "resourceId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "folder": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          },
+          "projectId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "returnsSchema": {
+        "type": "object",
+        "properties": {
+          "worktrees": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          }
+        },
+        "required": [
+          "worktrees"
+        ]
+      },
+      "tags": [
+        "kind:getter",
+        "safety:read-only"
+      ]
+    },
+    {
+      "name": "@rightplace/agent-chat.createWorktree",
+      "category": "chats",
+      "permission": "agentChat:write",
+      "defaultEnabled": true,
+      "description": "Make a worktree with a new branch for a chat. RightPlace chooses its folder; the repository's own folder is not touched.",
+      "handler": "backend",
+      "paramsSchema": {
+        "type": "object",
+        "properties": {
+          "resourceId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "folder": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          },
+          "projectId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
+          },
+          "newBranch": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "base": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        },
+        "required": [
+          "name",
+          "newBranch",
+          "reason"
+        ],
+        "additionalProperties": false
+      },
+      "returnsSchema": {
+        "type": "object",
+        "properties": {
+          "worktree": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "worktree"
+        ]
+      },
+      "tags": [
+        "kind:action",
+        "safety:write"
+      ]
+    },
+    {
+      "name": "@rightplace/agent-chat.lockWorktree",
+      "category": "chats",
+      "permission": "agentChat:write",
+      "defaultEnabled": true,
+      "description": "Lock a worktree with a reason, or unlock it (no reason).",
+      "handler": "backend",
+      "paramsSchema": {
+        "type": "object",
+        "properties": {
+          "resourceId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "folder": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          },
+          "projectId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "returnsSchema": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ]
+      },
+      "tags": [
+        "kind:action",
+        "safety:write"
+      ]
+    },
+    {
+      "name": "@rightplace/agent-chat.removeWorktree",
+      "category": "chats",
+      "permission": "agentChat:write",
+      "defaultEnabled": true,
+      "description": "Remove a worktree that has nothing uncommitted. Its branch stays.",
+      "handler": "backend",
+      "paramsSchema": {
+        "type": "object",
+        "properties": {
+          "resourceId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "folder": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          },
+          "projectId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "returnsSchema": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ]
+      },
+      "tags": [
+        "kind:action",
+        "safety:write"
       ]
     },
     {

@@ -18,6 +18,8 @@ import { buildPrompt, mentionsInText, type ContentBlock, type Mention } from "./
 import { attachmentBlocks, recorded, type PendingAttachment } from "./acp/attachments.js";
 import { ChatQueue, MAX_QUEUED, QUEUE_EVENT, type QueuedMessage, type QueueView, type SendOutcome } from "./acp/queue.js";
 import { QueueList } from "./Queue.js";
+import { PlaceMenu } from "./PlaceMenu.js";
+import { insideWorktree, listWorktrees, lockReason, madeByAgentChat, placeOf, worktreeAt, worktreeName, type Worktree } from "./worktrees.js";
 import { openGit, useGitState, type GitState } from "./git.js";
 import type { EntryList } from "./commands.js";
 import type { ContextDropTarget } from "./acp/contextChips.js";
@@ -290,11 +292,25 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
   const [draftCwd, setDraftCwd] = useState("");
   const draftCwdRef = useRef(draftCwd);
   draftCwdRef.current = draftCwd;
+  // The new chat gets a worktree of its own. It is made when the first message
+  // is sent, so a chat nobody sent leaves nothing behind; its provider starts then.
+  const [freshWorktree, setFreshWorktree] = useState(false);
+  const freshRef = useRef(freshWorktree);
+  freshRef.current = freshWorktree;
   const warmDraft = useCallback((agentId: string | null) => {
     if (!agentId) return;
     const agent = agentOf(agentId);
     if (!agent) return;
     const current = draftRef.current;
+    if (freshRef.current) {
+      if (current?.started) void stopSession(current.key);
+      if (current?.started || current?.agentId !== agentId) {
+        const next = { key: newId(), agentId, started: false, cwd: draftCwdRef.current };
+        draftRef.current = next;
+        setDraft(next);
+      }
+      return;
+    }
     const cwd = draftCwdRef.current;
     if (current?.started && current.agentId === agentId && current.cwd === cwd) return;
     if (current?.started) void stopSession(current.key);
@@ -409,11 +425,25 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
     }
   }, [promptWith]);
 
+  const makeWorktreeRef = useRef<(name: string, title: string) => Promise<string>>(async () => { throw new Error("no repository"); });
   const sendFromDraft = useCallback(async (text: string, mentions: Mention[] = [], attachments: PendingAttachment[] = [], typed?: string) => {
     const agentId = draftAgentId;
     if (!agentId || !agentOf(agentId)) return;
     const draft = draftRef.current;
-    const cwd = draftCwdRef.current;
+    let cwd = draftCwdRef.current;
+    const title = titleFrom((typed ?? text) || attachments.map((a) => a.name).join(", ") || text);
+    if (freshRef.current) {
+      const name = worktreeName(typed ?? text);
+      try {
+        cwd = await makeWorktreeRef.current(name, title);
+      } catch (cause) {
+        setTexts((prev) => ({ ...prev, new: prev.new || (typed ?? text) }));
+        setError(`The worktree could not be made, so nothing was sent: ${messageOf(cause)}`);
+        return;
+      }
+      freshRef.current = false;
+      setFreshWorktree(false);
+    }
     let key = draft?.key ?? newId();
     if (!draft?.started || draft.agentId !== agentId || draft.cwd !== cwd) {
       if (draft?.started) void stopSession(draft.key);
@@ -428,7 +458,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
     relFolders.current.set(key, cwd);
     setSelected(key);
     try {
-      const saved = (await call("saveChat", { chat: { id: key, agentId, title: titleFrom((typed ?? text) || attachments.map((a) => a.name).join(", ") || text), titleBy: "first", agentSessionId, cwd: cwd || null } })) as { chat: ChatRecord };
+      const saved = (await call("saveChat", { chat: { id: key, agentId, title, titleBy: "first", agentSessionId, cwd: cwd || null } })) as { chat: ChatRecord };
       setChats((prev) => [saved.chat, ...prev.filter((c) => c.id !== key)]);
     } catch (cause) {
       setError(String(cause));
@@ -520,6 +550,20 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
   // Archive keeps the chat's record out of the list; Delete removes it (the
   // provider keeps its own history). Either one closes the chat if it is open.
   const [deleting, setDeleting] = useState<ChatRecord | null>(null);
+  /** The worktree only the chat being deleted works in, and what is left of it to decide. */
+  const [chatWorktree, setChatWorktree] = useState<{ chatId: string; folder: string; worktree: Worktree } | null>(null);
+  const [removing, setRemoving] = useState<{ folder: string; worktree: Worktree } | null>(null);
+  const askDelete = useCallback((chat: ChatRecord) => {
+    setDeleting(chat);
+    setChatWorktree(null);
+    const folder = chat.cwd;
+    if (!folder || !isOutside(folder)) return;
+    void listWorktrees(call, { folder }).then((list) => {
+      const worktree = list && worktreeAt(list, folder);
+      const shared = chatsRef.current.some((c) => c.id !== chat.id && c.cwd && worktree && worktreeAt([worktree], c.cwd));
+      if (worktree && madeByAgentChat(worktree) && !shared) setChatWorktree({ chatId: chat.id, folder, worktree });
+    });
+  }, [call]);
   const leaveChat = useCallback(async (id: string) => {
     if (selected === id) newChat();
     if (sessions.current.has(id)) await stopSession(id);
@@ -537,16 +581,22 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
     const chat = deleting;
     setDeleting(null);
     if (!chat) return;
+    const left = chatWorktree?.chatId === chat.id ? chatWorktree : null;
     try {
       await leaveChat(chat.id);
       await call("deleteChat", { id: chat.id });
       void call("stopAgent", { key: chat.id }).catch(() => {}).then(() => forgetChat(host, chat.id));
       savedIds.current.delete(chat.id);
       setChats((prev) => prev.filter((c) => c.id !== chat.id));
+      if (left) {
+        // No chat works there any more. A folder with uncommitted work stays, and Git lists it.
+        await call("lockWorktree", { folder: left.folder, name: left.worktree.name });
+        if (left.worktree.valid && left.worktree.changedFiles + left.worktree.untrackedFiles === 0) setRemoving(left);
+      }
     } catch (cause) {
       setError(String(cause));
     }
-  }, [deleting, leaveChat, call, host]);
+  }, [deleting, chatWorktree, leaveChat, call, host]);
 
   const commitRename = useCallback(() => {
     const chat = renaming;
@@ -608,7 +658,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
             ? { label: "Unarchive", icon: ArchiveRestore, onAction: () => void archive(chat, false) }
             : { label: "Archive", icon: Archive, onAction: () => void archive(chat, true) },
           { separator: true },
-          { label: "Delete", icon: Trash2, danger: true, onAction: () => setDeleting(chat) },
+          { label: "Delete", icon: Trash2, danger: true, onAction: () => askDelete(chat) },
         ]);
       }
     }
@@ -617,7 +667,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
       if (chat) { touchedRef.current = true; open(chat); }
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chats, open, newChat, states, archive, toggleArchived]);
+  }, [chats, open, newChat, states, archive, toggleArchived, askDelete]);
   const { hostSidebar } = useSidebarHost({ ctx, model, onAction });
 
   // In a narrow pane the page's own chat list (hosts without a sidebar) opens over the chat instead of beside it.
@@ -664,6 +714,37 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
   const draftFolder = isOutside(draftCwd) ? draftCwd : projectRoot ? [projectRoot, draftCwd].filter(Boolean).join("/") : null;
   const shownFolder = selected ? current?.cwd ?? null : draftFolder;
   const git = useGitState(call, { folder: shownFolder, projectId: selected || draftCwd ? null : projectId }, `${selected ?? "new"}:${current?.phase === "turn"}`);
+  // Where a new chat can work besides its folder: the repository's worktrees.
+  const [worktrees, setWorktrees] = useState<Worktree[] | null>(null);
+  const repository = !selected ? git.state?.repository ?? null : null;
+  useEffect(() => {
+    if (repository === null) { setWorktrees(null); return; }
+    let live = true;
+    void listWorktrees(call, repository ? { folder: repository } : { projectId }).then((list) => { if (live) setWorktrees(list); });
+    return () => { live = false; };
+  }, [call, repository, projectId, newChatTick]);
+  makeWorktreeRef.current = async (name, title) => {
+    if (!git.state) throw new Error("this folder is not in a repository");
+    const made = (await call("createWorktree", {
+      ...placeOf(git.state, projectId), name, newBranch: `chat/${name}`, reason: lockReason(title),
+      ...(git.state.branch && !git.state.detached ? { base: git.state.branch } : {}),
+    })) as { worktree: Worktree };
+    return insideWorktree(made.worktree.path, git.state.repository, shownFolder);
+  };
+  /** The folder the chat had before a worktree was chosen. */
+  const homeFolder = useRef("");
+  const chosenWorktree = worktrees && draftFolder ? worktreeAt(worktrees, draftFolder)?.path ?? null : null;
+  const chooseFresh = (fresh: boolean) => {
+    freshRef.current = fresh;
+    setFreshWorktree(fresh);
+    if (fresh && draftRef.current?.started) warmDraft(draftRef.current.agentId);
+  };
+  const placeMenu = !selected && git.state && worktrees ? (
+    <PlaceMenu git={git.state} worktrees={worktrees} fresh={freshWorktree} chosen={chosenWorktree}
+      onThisFolder={() => { chooseFresh(false); if (chosenWorktree) pickDraftFolder(homeFolder.current); }}
+      onFresh={() => chooseFresh(true)}
+      onWorktree={(w) => { chooseFresh(false); if (!chosenWorktree) homeFolder.current = draftCwd; pickDraftFolder(w.path); }} />
+  ) : undefined;
   const review = git.state ? () => {
     void openGit(ctx, git.state!.repository, projectId).then(git.refresh, (cause) => setError(`Git could not be opened: ${messageOf(cause)}`));
   } : undefined;
@@ -769,7 +850,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
                 rootName={projectFolderName}
                 onSend={(t, mentions, attachments, typed) => void sendFromDraft(t, mentions, attachments, typed)}
                 listEntries={isOutside(draftCwd) ? undefined : (dir) => listEntriesIn(draftCwd, dir)}
-                git={git.state} onReview={review}
+                git={git.state} onReview={review} place={placeMenu}
                 onNewChat={newChat}
                 attachRef={draftAttachRef}
                 dropContext={dropContext} nativeDrops={nativeDrops}
@@ -787,10 +868,25 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
         kind="agent-chat.delete-chat"
         variant="danger"
         title="Delete this chat?"
-        description={deleting ? `"${chatTitle(deleting)}" is removed from Agent Chat on this device. ${agentName(deleting.agentId)} keeps its own history of the conversation.` : ""}
+        description={deleting ? `"${chatTitle(deleting)}" is removed from Agent Chat on this device. ${agentName(deleting.agentId)} keeps its own history of the conversation.${chatWorktree?.chatId === deleting.id && chatWorktree.worktree.changedFiles + chatWorktree.worktree.untrackedFiles > 0 ? ` Its worktree ${chatWorktree.worktree.name} has ${chatWorktree.worktree.changedFiles + chatWorktree.worktree.untrackedFiles} files that are not committed; that folder is kept.` : ""}` : ""}
         confirmLabel="Delete"
         onConfirm={() => void confirmDelete()}
         onCancel={() => setDeleting(null)}
+      />
+      <ConfirmDialog
+        open={removing !== null}
+        kind="agent-chat.remove-worktree"
+        variant="danger"
+        title="Remove the chat's worktree too?"
+        description={removing ? `The folder ${removing.worktree.path} is deleted, with any files git ignores in it. Everything in it is committed; the branch ${removing.worktree.branch ?? ""} and its commits stay.` : ""}
+        confirmLabel="Remove"
+        cancelLabel="Keep"
+        onConfirm={() => {
+          const { folder, worktree } = removing!;
+          setRemoving(null);
+          void call("removeWorktree", { folder, name: worktree.name }).catch((cause) => setError(messageOf(cause)));
+        }}
+        onCancel={() => setRemoving(null)}
       />
       <Modal open={renaming !== null} onClose={() => setRenaming(null)} aria-label="Rename chat" maxWidth={420}
         className="comp-agent-chat-rename p-4">

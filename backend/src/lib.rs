@@ -83,6 +83,10 @@ rp_applet_guest::methods! {
     deleteChat => delete_chat,
     listFolders => list_folders,
     gitState => git_state,
+    listWorktrees => list_worktrees,
+    createWorktree => create_worktree,
+    lockWorktree => lock_worktree,
+    removeWorktree => remove_worktree,
     listEntries => list_entries,
     readFile => read_file,
     readDrop => read_drop,
@@ -456,6 +460,59 @@ fn git_state(ctx: &Ctx, params: Value) -> R {
     }))
 }
 
+/// The repository a worktree call is about: its folder, or the project's own.
+fn repository_param(ctx: &Ctx, params: &Value) -> Result<Value, MethodError> {
+    match (opt_text(params, "folder"), opt_text(params, "projectId")) {
+        (Some(folder), _) if is_absolute(&folder) => repository_of(ctx, &folder)?
+            .map(|root| json!({ "folderPath": root }))
+            .ok_or_else(|| MethodError::coded("not_found", "this folder is not in a repository")),
+        (None, Some(project)) => Ok(json!({ "projectId": project })),
+        _ => Err(bad("folder (absolute) or projectId is required")),
+    }
+}
+
+fn list_worktrees(ctx: &Ctx, params: Value) -> R {
+    Ok(json!({ "worktrees": ctx.op("git.worktrees", repository_param(ctx, &params)?)? }))
+}
+
+/// A worktree with a new branch for a chat, locked in the chat's name so that
+/// git and every git tool show who works there.
+fn create_worktree(ctx: &Ctx, params: Value) -> R {
+    let mut request = repository_param(ctx, &params)?;
+    let place = request.clone();
+    let name = text(&params, "name")?;
+    request["name"] = json!(name);
+    request["newBranch"] = json!(text(&params, "newBranch")?);
+    if let Some(base) = opt_text(&params, "base") {
+        request["base"] = json!(base);
+    }
+    let made = ctx.op("git.addWorktree", request)?;
+    let mut lock = place;
+    lock["name"] = json!(name);
+    lock["reason"] = json!(text(&params, "reason")?);
+    ctx.op("git.lockWorktree", lock)?;
+    Ok(json!({ "worktree": made }))
+}
+
+fn lock_worktree(ctx: &Ctx, params: Value) -> R {
+    let mut request = repository_param(ctx, &params)?;
+    request["name"] = json!(text(&params, "name")?);
+    if let Some(reason) = opt_text(&params, "reason") {
+        request["reason"] = json!(reason);
+    }
+    ctx.op("git.lockWorktree", request)?;
+    Ok(json!({ "ok": true }))
+}
+
+/// Removes a worktree with nothing uncommitted in it. There is no way to force
+/// it from here: git's own refusal is the answer.
+fn remove_worktree(ctx: &Ctx, params: Value) -> R {
+    let mut request = repository_param(ctx, &params)?;
+    request["name"] = json!(text(&params, "name")?);
+    ctx.op("git.removeWorktree", request)?;
+    Ok(json!({ "ok": true }))
+}
+
 /// The nearest folder at or above `folder` that is a repository's own folder.
 fn repository_of(ctx: &Ctx, folder: &str) -> Result<Option<String>, MethodError> {
     let mut at = folder.trim_end_matches(['/', '\\']);
@@ -696,6 +753,28 @@ mod tests {
         assert_eq!(git_state(&ctx(), json!({ "folder": "C:\\work\\repo\\web" })).unwrap()["repository"], "C:\\work\\repo");
         assert_eq!(git_state(&ctx(), json!({ "folder": "/elsewhere/x" })).unwrap(), json!({ "repository": null }));
         assert!(git_state(&ctx(), json!({ "folder": "apps/web" })).is_err());
+    }
+
+    #[test]
+    fn a_worktree_is_made_and_locked_in_the_same_repository_and_never_forced_away() {
+        let seen: Rc<RefCell<Vec<(String, Value)>>> = Rc::default();
+        let log = seen.clone();
+        set_op_handler(move |name, params| {
+            if name == "git.checkPath" {
+                return Ok(json!(params["folderPath"] == "/work/repo"));
+            }
+            log.borrow_mut().push((name.to_owned(), params.clone()));
+            Ok(json!({ "name": "fix", "path": "/h/fix" }))
+        });
+        let made = create_worktree(&ctx(), json!({ "folder": "/work/repo/apps", "name": "fix", "newBranch": "chat/fix", "base": "main", "reason": "RightPlace Agent Chat: Fix" })).unwrap();
+        assert_eq!(made["worktree"]["path"], "/h/fix");
+        remove_worktree(&ctx(), json!({ "projectId": "p1", "name": "fix", "force": true })).unwrap();
+        assert!(create_worktree(&ctx(), json!({ "folder": "repo", "name": "x", "newBranch": "x", "reason": "x" })).is_err());
+        assert_eq!(*seen.borrow(), [
+            ("git.addWorktree".to_owned(), json!({ "folderPath": "/work/repo", "name": "fix", "newBranch": "chat/fix", "base": "main" })),
+            ("git.lockWorktree".to_owned(), json!({ "folderPath": "/work/repo", "name": "fix", "reason": "RightPlace Agent Chat: Fix" })),
+            ("git.removeWorktree".to_owned(), json!({ "projectId": "p1", "name": "fix" })),
+        ]);
     }
 
     #[test]
