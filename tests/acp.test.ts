@@ -402,6 +402,45 @@ describe("ChatLog", () => {
   });
 });
 
+describe("tool calls that never ended", () => {
+  const open = () => {
+    const log = new ChatLog("X");
+    let seq = 0;
+    const put = (dir: LogEntry["dir"], body: object) => log.apply({ seq: ++seq, at: 0, dir, text: JSON.stringify(body) });
+    const tool = (status: string) => put("out", { method: "session/update", params: { update: { sessionUpdate: "tool_call", toolCallId: "t", title: "Write a.txt", status } } });
+    const status = () => log.transcript.items.map((item) => (item.kind === "tool" ? item.status : null)).filter(Boolean);
+    put("start", {});
+    put("in", { id: 1, method: "session/new", params: {} });
+    put("out", { id: 1, result: { sessionId: "s" } });
+    put("in", { id: 2, method: "session/prompt", params: { prompt: [{ type: "text", text: "write" }] } });
+    tool("pending");
+    expect(status()).toEqual(["pending"]);
+    return { log, put, tool, status };
+  };
+
+  it("are interrupted when the app quit without an exit entry, also after the agent replays them", () => {
+    const { put, tool, status } = open();
+    put("start", {});
+    expect(status()).toEqual(["interrupted"]);
+    put("in", { id: 1, method: "session/load", params: { sessionId: "s" } });
+    tool("pending");
+    put("out", { id: 1, result: {} });
+    expect(status()).toEqual(["interrupted"]);
+    put("in", { id: 2, method: "session/prompt", params: { prompt: [{ type: "text", text: "again" }] } });
+    put("out", { method: "session/update", params: { update: { sessionUpdate: "tool_call_update", toolCallId: "t", status: "in_progress" } } });
+    expect(status()).toEqual(["in_progress"]);
+  });
+
+  it("are interrupted when the process ends or the turn is cancelled or fails", () => {
+    const ends: [LogEntry["dir"], object][] = [["exit", { status: "failed" }], ["out", { id: 2, result: { stopReason: "cancelled" } }], ["out", { id: 2, error: { code: -32603, message: "no" } }]];
+    for (const [dir, body] of ends) {
+      const { put, status } = open();
+      put(dir, body);
+      expect(status()).toEqual(["interrupted"]);
+    }
+  });
+});
+
 describe("session models (ACP session model API)", async () => {
   const { selectOptions } = await import("../page/ModelPicker");
   const { ACP_MODEL_OPTION } = await import("../page/acp/session");

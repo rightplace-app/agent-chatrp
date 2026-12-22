@@ -172,6 +172,19 @@ function upsertTool(items: ChatItem[], update: Json, create: boolean): ChatItem[
   return [...items.slice(0, index), next, ...items.slice(index + 1)];
 }
 
+/** Whether a tool call has not ended. */
+export const toolOpen = (item: ChatItem): boolean => item.kind === "tool" && (item.status === "pending" || item.status === "in_progress");
+
+/**
+ * Marks the tool calls that never ended as interrupted: the process or the
+ * turn that ran them is gone. Not an ACP status; a later update of the call
+ * still replaces it.
+ */
+export function interruptTools(state: Transcript): Transcript {
+  if (!state.items.some(toolOpen)) return state;
+  return { ...state, items: state.items.map((item) => (toolOpen(item) ? { ...item, status: "interrupted" } as ChatItem : item)) };
+}
+
 /** Gives the last item its time, when it is agent text. */
 function timed(items: ChatItem[], at: number | undefined): ChatItem[] {
   const last = items[items.length - 1];

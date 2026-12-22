@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import type { AgentInfo } from "./acp/session.js";
 import type { ChatItem, ImageRef } from "./acp/transcript.js";
+import { toolOpen } from "./acp/transcript.js";
 import { groupSections, groupSteps, initialHidden, isStep, sameItems, stepSummary, type Block, type Section } from "./acp/sections.js";
 import { useAgo } from "./ago.js";
 import { Spinner } from "./Spinner.js";
@@ -316,8 +317,9 @@ function isStepBlock(block: Block): boolean {
  */
 const RunView = memo(function RunView({ items, live, openLink }: { items: ChatItem[]; live: boolean; openLink: OpenLink }) {
   const [open, setOpen] = useState(false);
-  const running = live || items.some((item) => item.kind === "tool" && (item.status === "pending" || item.status === "in_progress"));
+  const running = live || items.some(toolOpen);
   const failed = items.filter((item) => item.kind === "tool" && item.status === "failed").length;
+  const interrupted = !running && items.some((item) => item.kind === "tool" && item.status === "interrupted");
   const tools = items.filter((item): item is Extract<ChatItem, { kind: "tool" }> => item.kind === "tool");
   return (
     <div className="comp-agent-chat-item comp-agent-chat-item--run" data-rp-id={items[0].id} data-rp-type="agent-chat.steps" data-rp-label={`${items.length} steps`}>
@@ -327,6 +329,7 @@ const RunView = memo(function RunView({ items, live, openLink }: { items: ChatIt
         <span className="comp-agent-chat-item__kinds min-w-0 shrink-[999] truncate">{stepSummary(items)}</span>
         {running && <Spinner size={12} />}
         {failed > 0 && <span className="comp-agent-chat-item__failed min-w-0 truncate text-destructive">{failed} failed</span>}
+        {interrupted && <span className="comp-agent-chat-item__interrupted min-w-0 truncate">Interrupted</span>}
       </Toggle>
       {open && (
         <div className="comp-agent-chat-item__steps mt-1 space-y-1 border-l-2 border-border pl-3">
@@ -505,7 +508,7 @@ const TOOL_ICONS: Record<string, LucideIcon> = {
 function ToolRow({ item }: { item: Extract<ChatItem, { kind: "tool" }> }) {
   const [open, setOpen] = useState(false);
   const Icon = TOOL_ICONS[item.toolKind] ?? Wrench;
-  const running = item.status === "pending" || item.status === "in_progress";
+  const running = toolOpen(item);
   const failed = item.status === "failed";
   const hasBody = Boolean(item.text) || item.diffs.length > 0 || item.locations.length > 0;
   const head = (
@@ -514,6 +517,7 @@ function ToolRow({ item }: { item: Extract<ChatItem, { kind: "tool" }> }) {
       <span className="comp-agent-chat-item__title min-w-0 truncate">{item.title}</span>
       {running && <Spinner size={12} />}
       {failed && <span className="comp-agent-chat-item__failed min-w-0 truncate text-destructive">Failed</span>}
+      {item.status === "interrupted" && <span className="comp-agent-chat-item__interrupted min-w-0 truncate">Interrupted</span>}
     </>
   );
   return (

@@ -6,7 +6,7 @@
  * the open permission requests without talking to each other. Pure: no I/O.
  */
 import { errorText, type RpcError } from "./rpc.js";
-import { addNotice, addUserPrompt, addUserText, applyUpdate, emptyTranscript, keepTimes, type Attachment, type SessionModels, type Transcript } from "./transcript.js";
+import { addNotice, addUserPrompt, addUserText, applyUpdate, emptyTranscript, interruptTools, keepTimes, type Attachment, type SessionModels, type Transcript } from "./transcript.js";
 
 export interface LogEntry { seq: number; at: number; dir: "start" | "in" | "out" | "exit"; text: string; cut?: boolean }
 
@@ -149,6 +149,8 @@ export class ChatLog {
       this.shown = { ...this.replay, items: keepTimes(this.replay.items, this.shown.items) };
     }
     this.replay = null;
+    // Reached only between processes and when a reload ends, so no call shown here is still running.
+    this.shown = interruptTools(this.shown);
   }
 
   private sent(message: Json): void {
@@ -236,6 +238,7 @@ export class ChatLog {
         models: readModels(result?.models) ?? this.shown.models,
       };
     } else if (method === "session/prompt") {
+      if (this.turnEnd?.outcome !== "end_turn") this.update(interruptTools);
       if (error?.code === -32000) {
         this.authNeeded = true;
         this.update((t) => addNotice(t, this.authMethods.length ? "The agent asks you to sign in." : `Sign in with ${this.agentName}'s own program, then send again.`, "error"));
