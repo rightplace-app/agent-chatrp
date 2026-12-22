@@ -944,16 +944,35 @@
     "@rightplace/agent-chat.listChats"
   ],
   "skills": [],
+  "tabs": [
+    {
+      "id": "content",
+      "label": "Browse"
+    },
+    {
+      "id": "agent"
+    },
+    {
+      "id": "settings"
+    },
+    {
+      "id": "appearance",
+      "label": "Appearance",
+      "mountApplet": true
+    }
+  ],
   "events": {
     "publishes": [
       "@rightplace/agent-chat.output",
       "@rightplace/agent-chat.status",
-      "@rightplace/agent-chat.written"
+      "@rightplace/agent-chat.written",
+      "@rightplace/agent-chat.sharedSettingChanged"
     ],
     "subscribes": [
       "@rightplace/agent-chat.output",
       "@rightplace/agent-chat.status",
-      "@rightplace/agent-chat.written"
+      "@rightplace/agent-chat.written",
+      "@rightplace/agent-chat.sharedSettingChanged"
     ]
   },
   "sync": {

@@ -15,6 +15,7 @@ import { Button, CopyButton, SegmentedToggle } from "@rightplace/ui";
 import type { CodeEditorProps } from "@rightplace/code-editor";
 import { ChevronRight, Code, Eye, Globe, Play } from "lucide-react";
 import { codeSummary, editorLanguage, PREVIEW_BLOCKED, PREVIEW_HEIGHT, previewDocument } from "./acp/codeBlocks.js";
+import { AppearanceContext, useAppTextSize } from "./appearance.js";
 import { Spinner } from "./Spinner.js";
 
 /** Per-block view state that outlives the block's row while its section is not rendered. */
@@ -51,7 +52,7 @@ const CODE_MAX = 420;
 export function HtmlCard({ id, label, html, complete = true }: { id: string; label: string; html: string; complete?: boolean }) {
   const [side, setSide] = useKept<"preview" | "code">(`${id}:side`, "preview");
   return (
-    <div className="comp-agent-chat-html my-3 overflow-hidden rounded-lg border border-border" data-rp-id={id} data-rp-type="agent-chat.code" data-rp-label={label}>
+    <div className="comp-agent-chat-html relative my-3 overflow-hidden rounded-lg border border-border" data-rp-id={id} data-rp-type="agent-chat.code" data-rp-label={label}>
       <div className="comp-agent-chat-html__head flex items-center gap-2 border-b border-border px-2" style={{ height: "var(--toolbar-height)" }}>
         <span className="comp-agent-chat-html__label min-w-0 flex-1 truncate opacity-70" title={label}>{label}</span>
         <CopyButton value={html} title="Copy code" />
@@ -156,7 +157,7 @@ export function CodeCard({ id, name, code, complete = true }: { id: string; name
   const [open, setOpen] = useKept(`${id}:open`, false);
   const { first, lines } = codeSummary(code);
   return (
-    <div className={`comp-agent-chat-code my-3 overflow-hidden rounded-lg border border-border ${open ? "comp-agent-chat-code--open" : ""}`}
+    <div className={`comp-agent-chat-code relative my-3 overflow-hidden rounded-lg border border-border ${open ? "comp-agent-chat-code--open" : ""}`}
       data-rp-id={id} data-rp-type="agent-chat.code" data-rp-label={first || name || "Code"}>
       <div className={`comp-agent-chat-code__head flex items-center gap-1 pr-1 ${open ? "border-b border-border" : ""}`} style={{ height: "var(--toolbar-height)" }}>
         <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}
@@ -215,14 +216,20 @@ interface MountedEditor {
 function CodeView({ id, code, language }: { id: string; code: string; language: string }) {
   const { Editor, failed } = useEditor();
   const dark = useDark();
+  const { textSize, codeFont } = useContext(AppearanceContext);
+  const fontSize = Math.round(useAppTextSize() * textSize / 100);
+  const mounted = useRef<MountedEditor | null>(null);
+  const fontFamily = codeFont ? `"${codeFont}", monospace` : undefined;
+  useEffect(() => { mounted.current?.updateOptions({ fontFamily }); }, [fontFamily]);
   const box = useRef<HTMLDivElement>(null);
   const text = code.replace(/\n$/, "");
   const [height, setHeight] = useKept(`${id}:code-height`, Math.min(CODE_MAX, codeSummary(code).lines * 20 + 24));
   useHeightKeepsPlace(box, height);
-  const onMount = (mounted: unknown) => {
-    const editor = mounted as MountedEditor;
+  const onMount = (instance: unknown) => {
+    const editor = instance as MountedEditor;
+    mounted.current = editor;
     // The thread scrolls on when the code has nothing more to scroll.
-    editor.updateOptions({ scrollbar: { alwaysConsumeMouseWheel: false }, renderLineHighlight: "none", domReadOnly: true });
+    editor.updateOptions({ scrollbar: { alwaysConsumeMouseWheel: false }, renderLineHighlight: "none", domReadOnly: true, fontFamily });
     const fit = () => setHeight(Math.min(CODE_MAX, Math.max(PREVIEW_MIN, Math.ceil(editor.getContentHeight()))));
     editor.onDidContentSizeChange(fit);
     fit();
@@ -233,7 +240,7 @@ function CodeView({ id, code, language }: { id: string; code: string; language: 
   return (
     <div ref={box} className="comp-agent-chat-code__view" style={{ height }}>
       {Editor
-        ? <Editor className="min-h-0" value={text} language={language} theme={dark ? "vs-dark" : "vs"} readOnly minimap={false} hideStatusBar wordWrap="on" onMount={onMount} />
+        ? <Editor className="min-h-0" value={text} language={language} theme={dark ? "vs-dark" : "vs"} readOnly minimap={false} hideStatusBar fontSize={fontSize} wordWrap="on" onMount={onMount} />
         : <Waiting height={height}>Loading code</Waiting>}
     </div>
   );

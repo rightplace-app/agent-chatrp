@@ -3,6 +3,7 @@ import { useSidebarHost, type AppletCtx, type SidebarAction, type SidebarHostMen
 import { Archive, ArchiveRestore, PanelLeft, Pencil, Trash2 } from "lucide-react";
 import { Button, ConfirmDialog, Input, Modal } from "@rightplace/ui";
 import { AgentSession, forgetChat, WRITTEN_EVENT, type AgentInfo, type SessionHost, type SessionState } from "./acp/session.js";
+import { APP_TEXT_SIZE, AppearanceContext, chatStyle, useAppearance } from "./appearance.js";
 import { Composer, Elapsed } from "./Composer.js";
 import { ProviderMark } from "./providerMarks.js";
 import { Spinner } from "./Spinner.js";
@@ -585,6 +586,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
 
   // In a narrow pane the page's own chat list (hosts without a sidebar) opens over the chat instead of beside it.
   const [listOpen, setListOpen] = useState(false);
+  const [appearance] = useAppearance(ctx);
   const chat = selected ? chats.find((c) => c.id === selected) : undefined;
 
   // The tab shows the open chat: its title and its provider's mark; "New chat"
@@ -623,7 +625,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
   const draftAgent = agentOf(draftAgentId ?? undefined);
 
   return (
-    <div className="comp-agent-chat-app @container relative flex h-full min-h-0 w-full min-w-0 overflow-hidden">
+    <div className="comp-agent-chat-app @container relative flex h-full min-h-0 w-full min-w-0 overflow-hidden" style={APP_TEXT_SIZE}>
       {!hostSidebar && (
         <>
         {listOpen && <div className="comp-agent-chat-app__shade absolute inset-0 z-30 bg-background/70 @2xl:hidden" aria-hidden onClick={() => setListOpen(false)} />}
@@ -658,6 +660,8 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
             <Button variant="ghost" size="sm" className="comp-agent-chat-app__close h-6 shrink-0 @max-xs:ml-auto" onClick={() => void closeChat(session.key)}>Close</Button>
           )}
         </div>
+        <AppearanceContext.Provider value={appearance}>
+        <div className="comp-agent-chat-app__content flex min-h-0 flex-1 flex-col" style={chatStyle(appearance)}>
         {error && <p className="comp-agent-chat-app__error px-4 py-2 wrap-anywhere text-destructive" role="alert">{error}</p>}
         {selected && session && current ? (
           <ChatView
@@ -687,7 +691,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
           ) : <Onboarding onSetUp={() => void openProviders()} hint={settingsHint} />
         ) : (
           <div className="comp-agent-chat-new flex min-h-0 flex-1 flex-col justify-center px-4 pb-[12vh]" {...fileDrop(draftAttachRef, !!nativeDrops)}>
-            <div className="comp-agent-chat-new__column mx-auto w-full max-w-4xl">
+            <div className="comp-agent-chat-new__column mx-auto w-full max-w-(--agent-chat-width)">
               {draftAgent && (
                 <div className="comp-agent-chat-new__hello mb-6 flex flex-col items-center gap-2 text-center">
                   <span className="comp-agent-chat-new__mark flex size-10 items-center justify-center rounded-xl bg-foreground/5">
@@ -728,6 +732,8 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
             </div>
           </div>
         )}
+        </div>
+        </AppearanceContext.Provider>
       </main>
       <ConfirmDialog
         open={deleting !== null}
@@ -768,7 +774,7 @@ function ChatView({ session, state, dropContext, nativeDrops, text, onText, onSe
     return (
       <div className="comp-agent-chat-view comp-agent-chat-view--loading flex min-h-0 flex-1 flex-col" aria-busy="true" aria-label="Loading the conversation">
         <div className="comp-agent-chat-view__items min-h-0 flex-1 overflow-hidden px-4 pt-6">
-          <div className="comp-agent-chat-view__column mx-auto w-full max-w-4xl space-y-6">
+          <div className="comp-agent-chat-view__column mx-auto w-full max-w-(--agent-chat-width) space-y-6">
             {[0, 1, 2].map((row) => (
               <div key={row} className="comp-agent-chat-view__skeleton space-y-3">
                 <div className="flex justify-end"><span className="h-9 w-2/5 animate-pulse rounded-2xl bg-foreground/10" /></div>
@@ -807,7 +813,7 @@ function ChatView({ session, state, dropContext, nativeDrops, text, onText, onSe
       <Thread key={session.key} items={items} agent={session.agent} live={state.phase === "turn"}
         followKey={`${state.phase}:${state.permissions.length}`} footer={footer} openLink={openLink} resolveImage={resolveImage} />
       <div className="comp-agent-chat-view__dock shrink-0 px-4 pt-2 pb-4">
-        <div className="mx-auto w-full max-w-4xl">
+        <div className="mx-auto w-full max-w-(--agent-chat-width)">
           <Composer
             agents={agents} agentId={session.agent.id} state={state} session={session}
             text={text} onText={onText} onSend={onSend} autoFocus

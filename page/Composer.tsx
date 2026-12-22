@@ -451,7 +451,7 @@ export function Composer({ agents, agentId, onPickProvider, state, session, text
             <Folder size={14} className="shrink-0" /><span className="truncate">{folderName(state.cwd)}</span>
           </span>
         ) : null}
-        <span className="comp-agent-chat-composer__status ml-auto flex items-center gap-1.5 whitespace-nowrap">{statusText(state)}</span>
+        <span className="comp-agent-chat-composer__status ml-auto flex max-w-full min-w-0 items-center gap-1.5 wrap-anywhere">{statusText(state)}</span>
       </div>
       {onPickFolder && listFolders && (
         <FolderPicker open={choosingFolder} onClose={() => { setChoosingFolder(false); focusInput(); }}

@@ -193,7 +193,7 @@ export function Thread({ items, agent, live, followKey, footer, openLink, resolv
     <div className="comp-agent-chat-thread relative min-h-0 flex-1">
       <div ref={scrollRef} onScroll={onScroll} onWheel={onWheel}
         className={`comp-agent-chat-thread__scroll absolute inset-0 overflow-y-auto pt-6 pr-4 pb-4 [overflow-anchor:none] ${prompts.length > 1 ? "pl-9" : "pl-4"}`}>
-        <div ref={contentRef} className="comp-agent-chat-thread__column mx-auto w-full max-w-4xl wrap-anywhere">
+        <div ref={contentRef} className="comp-agent-chat-thread__column mx-auto w-full max-w-(--agent-chat-width) wrap-anywhere">
           {hidden > 0 && (
             <div className="comp-agent-chat-thread__earlier flex justify-center pb-4">
               <Button variant="ghost" size="sm" className="comp-agent-chat-thread__earlier-button opacity-70" onClick={loadEarlier}>

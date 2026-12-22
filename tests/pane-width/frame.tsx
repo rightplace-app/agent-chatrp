@@ -6,8 +6,10 @@ const chat = q.get("chat") === "1";
 const chats = [{ id: "c1", agentId: "claude", agentSessionId: "s", title: "A chat with a rather long title that does not fit", createdAt: 1, lastUsedAt: Date.now() }];
 const A = "@rightplace/agent-chat.";
 const agents = [{ id: "claude", name: "Claude Code Agent", icon: "claude", version: "2.1.18-beta" }];
-const ctx: any = { resourceId: "r1", methods: { [A + "listAgents"]: async () => ({ agents: q.get("none") ? [] : agents }), [A + "listChats"]: async () => ({ chats }), [A + "listFolders"]: async () => ({ folders: ["a-folder-with-a-rather-long-name-inside-the-project"] }) },
-  sdk: { events: { listen: async () => () => {}, emit: async () => {} },
+// size=160, width=full, font=Georgia: the saved appearance; settings=1: the Appearance section instead of the chat.
+const look = JSON.stringify({ textSize: Number(q.get("size") ?? 120), width: q.get("width") ?? "medium", font: q.get("font") ?? "", codeFont: "" });
+const ctx: any = { tabPath: q.get("settings") ? "appearance" : undefined, resourceId: "r1", methods: { [A + "listAgents"]: async () => ({ agents: q.get("none") ? [] : agents }), [A + "listChats"]: async () => ({ chats }), [A + "listFolders"]: async () => ({ folders: ["a-folder-with-a-rather-long-name-inside-the-project"] }) },
+  sdk: { appletState: { get: async () => look, set: async () => {} }, events: { listen: async () => () => {}, emit: async () => {} },
     viewState: { get: async (k: string) => (chat && k === "lastChatId" ? "c1" : null), set: async () => {}, delete: async () => {} },
     workspaces: { updateTab: async () => {}, ...(q.get("list") === "1" ? {} : { setSidebar: async () => true, onSidebarAction: () => () => {} }) } } };
 if (q.get("dark")) document.documentElement.classList.add("dark"); else document.documentElement.classList.add("light");
@@ -42,8 +44,9 @@ const sleep = (n: number) => new Promise((r) => setTimeout(r, n));
   const row = document.querySelector(".comp-agent-chat-composer__row") as HTMLElement | null;
   // Scrolling boxes that hide part of the page sideways.
   const hid = [...document.querySelectorAll<HTMLElement>("#root .comp-agent-chat-thread__scroll, #root main, #root .comp-agent-chat-composer__box, .comp-modal, .comp-agent-chat-picker__main, .comp-agent-chat-picker__models")].filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => names(e) + ":" + e.scrollWidth + ">" + e.clientWidth);
+  const clipped = (e: Element, top: Element) => { for (let p = e.parentElement; p && p !== top; p = p.parentElement) if (getComputedStyle(p).overflowX !== "visible") return true; return false; };
   const sc = document.querySelector(".comp-agent-chat-thread__scroll"); const wide: any[] = [];
-  if (sc && sc.scrollWidth > sc.clientWidth + 1) for (const e of sc.querySelectorAll("*")) if (e.getBoundingClientRect().right > sc.getBoundingClientRect().right + 1) wide.push(names(e) + "<" + names(e.parentElement!));
+  if (sc && sc.scrollWidth > sc.clientWidth + 1) for (const e of sc.querySelectorAll("*")) if (!clipped(e, sc) && e.getBoundingClientRect().right > sc.getBoundingClientRect().left + sc.clientWidth + 1) wide.push(names(e) + "<" + names(e.parentElement!));
   parent.postMessage({ q: location.search, wide: wide.slice(0, 6), w: W, box: box && [Math.round(box.left), Math.round(box.right)], row: row && [row.scrollWidth, row.clientWidth], n: out.length, out: out.slice(0, 5), hid }, "*");
 })();
 window.addEventListener("error", (e) => parent.postMessage({ q: location.search, err: String(e.message) }, "*"));
