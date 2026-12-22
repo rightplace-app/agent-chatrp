@@ -6,7 +6,7 @@
  * the open permission requests without talking to each other. Pure: no I/O.
  */
 import type { RpcError } from "./rpc.js";
-import { addNotice, addUserPrompt, addUserText, applyUpdate, emptyTranscript, type Attachment, type SessionModels, type Transcript } from "./transcript.js";
+import { addNotice, addUserPrompt, addUserText, applyUpdate, emptyTranscript, keepTimes, type Attachment, type SessionModels, type Transcript } from "./transcript.js";
 
 export interface LogEntry { seq: number; at: number; dir: "start" | "in" | "out" | "exit"; text: string; cut?: boolean }
 
@@ -145,7 +145,9 @@ export class ChatLog {
   }
 
   private endReplay(complete: boolean): void {
-    if (this.replay && (complete ? this.replay.items.length > 0 : !this.shown.items.length)) this.shown = this.replay;
+    if (this.replay && (complete ? this.replay.items.length > 0 : !this.shown.items.length)) {
+      this.shown = { ...this.replay, items: keepTimes(this.replay.items, this.shown.items) };
+    }
     this.replay = null;
   }
 
@@ -190,7 +192,10 @@ export class ChatLog {
     }
     if (method) {
       const update = (message.params as { update?: Json } | undefined)?.update;
-      if (method === "session/update" && update) this.update((t) => applyUpdate(t, update));
+      if (method === "session/update" && update) {
+        const at = this.replay ? undefined : this.lastAt;
+        this.update((t) => applyUpdate(t, update, at));
+      }
       return null;
     }
     if (!hasId) return null;

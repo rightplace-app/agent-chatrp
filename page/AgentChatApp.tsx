@@ -18,6 +18,7 @@ import type { ResolveImage } from "./remoteImages.js";
 import { buildPrompt, mentionsInText, type ContentBlock, type Mention } from "./acp/prompt.js";
 import { attachmentBlocks, recorded, type PendingAttachment } from "./acp/attachments.js";
 import { ChatQueue, MAX_QUEUED, QUEUE_EVENT, type QueuedMessage, type QueueView, type SendOutcome } from "./acp/queue.js";
+import { ago } from "./ago.js";
 import { QueueList } from "./Queue.js";
 import { PlaceMenu } from "./PlaceMenu.js";
 import { insideWorktree, listWorktrees, lockReason, madeByAgentChat, placeOf, worktreeAt, worktreeName, type Worktree } from "./worktrees.js";
@@ -1011,15 +1012,4 @@ function isUnread(chat: ChatRecord): boolean {
 function titleFrom(text: string): string {
   const line = text.split("\n").find((l) => l.trim())?.trim() ?? "";
   return line.length > 60 ? `${line.slice(0, 57).trimEnd()}…` : line;
-}
-
-/** Short time since `at`: "now", "5m", "3h", "2d", then the date. */
-function ago(at: number | undefined): string | undefined {
-  if (!at) return undefined;
-  const s = Math.max(0, (Date.now() - at) / 1000);
-  if (s < 60) return "now";
-  if (s < 3600) return `${Math.floor(s / 60)}m`;
-  if (s < 86400) return `${Math.floor(s / 3600)}h`;
-  if (s < 7 * 86400) return `${Math.floor(s / 86400)}d`;
-  return new Date(at).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }

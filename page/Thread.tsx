@@ -14,7 +14,7 @@
  *   cards); links open through the host.
  */
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Button } from "@rightplace/ui";
+import { Button, CopyButton } from "@rightplace/ui";
 import {
   ArrowDown, ArrowRightLeft, Brain, ChevronRight, FilePen, FileText, Globe, Image as ImageIcon, Link2, ListChecks, Paperclip, Search,
   SquareTerminal, Trash2, Wrench, type LucideIcon,
@@ -22,6 +22,7 @@ import {
 import type { AgentInfo } from "./acp/session.js";
 import type { ChatItem, ImageRef } from "./acp/transcript.js";
 import { groupSections, groupSteps, initialHidden, isStep, sameItems, stepSummary, type Block, type Section } from "./acp/sections.js";
+import { useAgo } from "./ago.js";
 import { Spinner } from "./Spinner.js";
 import { splitContext } from "./acp/contextLines.js";
 import { ImageResolverContext, type ResolveImage } from "./remoteImages.js";
@@ -205,7 +206,7 @@ export function Thread({ items, agent, live, followKey, footer, openLink, resolv
             const index = hidden + offset;
             return (
               <SectionView key={section.id} section={section} first={offset === 0} agent={agent}
-                live={live && index === lastIndex} openLink={openLink} />
+                live={live && index === lastIndex} last={index === lastIndex} openLink={openLink} />
             );
           })}
           {footer && <div className="comp-agent-chat-thread__footer mt-4 space-y-4">{footer}</div>}
@@ -240,14 +241,15 @@ export function Thread({ items, agent, live, followKey, footer, openLink, resolv
   );
 }
 
-const SectionView = memo(function SectionView({ section, first, agent, live, openLink }: {
-  section: Section; first: boolean; agent: AgentInfo; live: boolean; openLink: OpenLink;
+const SectionView = memo(function SectionView({ section, first, agent, live, last, openLink }: {
+  section: Section; first: boolean; agent: AgentInfo; live: boolean; last: boolean; openLink: OpenLink;
 }) {
   // A section with many steps shows its last ones; the earlier ones open with a click.
   const [start, setStart] = useState(() => Math.max(0, section.items.length - SECTION_STEPS));
   const blocks = useMemo(() => groupSteps(section.items.slice(start)), [section.items, start]);
+  const answer = useMemo(() => section.items.filter((item): item is Answer => item.kind === "agent" && item.text.trim() !== "").pop(), [section.items]);
   return (
-    <section className={`comp-agent-chat-section ${first ? "" : "mt-6"}`} data-section-id={section.id}>
+    <section className={`comp-agent-chat-section group/section ${first ? "" : "mt-6"}`} data-section-id={section.id}>
       {section.prompt && <PromptBubble item={section.prompt} />}
       {start > 0 && (
         <button type="button" className="comp-agent-chat-section__more mt-4 flex items-center gap-1.5 opacity-70 hover:opacity-100"
@@ -270,10 +272,28 @@ const SectionView = memo(function SectionView({ section, first, agent, live, ope
           </div>
         );
       })}
+      {answer && !live && <AnswerActions answer={answer} always={last} />}
     </section>
   );
 }, (a, b) => a.section.prompt === b.section.prompt && sameItems(a.section.items, b.section.items)
-  && a.first === b.first && a.live === b.live && a.agent === b.agent && a.openLink === b.openLink);
+  && a.first === b.first && a.live === b.live && a.last === b.last && a.agent === b.agent && a.openLink === b.openLink);
+
+type Answer = Extract<ChatItem, { kind: "agent" }>;
+
+/** Under a finished answer: copy it, and when it came. Earlier answers show this while the pointer or the focus is on them. */
+function AnswerActions({ answer, always }: { answer: Answer; always: boolean }) {
+  return (
+    <div className={`comp-agent-chat-answer mt-1 flex h-6 items-center gap-1.5 ${always ? "" : "invisible group-focus-within/section:visible group-hover/section:visible"}`}>
+      <CopyButton value={answer.text.trim()} title="Copy answer" className="comp-agent-chat-answer__copy" />
+      {answer.at !== undefined && <AnswerTime at={answer.at} />}
+    </div>
+  );
+}
+
+function AnswerTime({ at }: { at: number }) {
+  const text = useAgo(at);
+  return <time className="comp-agent-chat-answer__time opacity-70" dateTime={new Date(at).toISOString()} title={new Date(at).toLocaleString()}>{text}</time>;
+}
 
 function isStepBlock(block: Block): boolean {
   return block.type === "run" || isStep(block.item);

@@ -15,7 +15,8 @@ export interface ImageRef { mimeType: string; data?: string; uri?: string }
 
 export type ChatItem =
   | { id: string; kind: "user"; text: string; attachments?: Attachment[] }
-  | { id: string; kind: "agent"; text: string }
+  /** `at`: when its last part came (ms); absent for a conversation the provider replayed. */
+  | { id: string; kind: "agent"; text: string; at?: number }
   | { id: string; kind: "image"; images: ImageRef[] }
   | { id: string; kind: "thought"; text: string }
   | { id: string; kind: "tool"; toolCallId: string; title: string; toolKind: string; status: string; text: string; diffs: DiffItem[]; locations: string[]; images?: ImageRef[] }
@@ -162,15 +163,35 @@ function upsertTool(items: ChatItem[], update: Json, create: boolean): ChatItem[
   return [...items.slice(0, index), next, ...items.slice(index + 1)];
 }
 
-/** Applies one `session/update` `update` object. Unknown kinds are ignored (strict ACP, forward compatible). */
-export function applyUpdate(state: Transcript, update: Json): Transcript {
+/** Gives the last item its time, when it is agent text. */
+function timed(items: ChatItem[], at: number | undefined): ChatItem[] {
+  const last = items[items.length - 1];
+  return at && last?.kind === "agent" ? [...items.slice(0, -1), { ...last, at }] : items;
+}
+
+/** `next` with the times `previous` had for the same agent texts, in order (a replay does not say when they came). */
+export function keepTimes(next: ChatItem[], previous: readonly ChatItem[]): ChatItem[] {
+  const known = previous.filter((item): item is Extract<ChatItem, { kind: "agent" }> => item.kind === "agent" && item.at !== undefined);
+  let from = 0;
+  return next.map((item) => {
+    if (item.kind !== "agent" || item.at !== undefined) return item;
+    const found = known.findIndex((old, i) => i >= from && old.text.trim() === item.text.trim());
+    if (found < 0) return item;
+    from = found + 1;
+    return { ...item, at: known[found].at };
+  });
+}
+
+/** Applies one `session/update` `update` object that came at `at` (ms). Unknown kinds are ignored (strict ACP, forward compatible). */
+export function applyUpdate(state: Transcript, update: Json, at?: number): Transcript {
   switch (update.sessionUpdate) {
     case "user_message_chunk":
       return { ...state, items: appendUser(state.items, update.content) };
     case "agent_message_chunk": {
       const image = imageOf(update.content);
       if (image) return { ...state, items: appendImage(state.items, image) };
-      return { ...state, items: appendText(state.items, "agent", textOf(update.content)) };
+      const text = textOf(update.content);
+      return text ? { ...state, items: timed(appendText(state.items, "agent", text), at) } : state;
     }
     case "agent_thought_chunk":
       return { ...state, items: appendText(state.items, "thought", textOf(update.content)) };
