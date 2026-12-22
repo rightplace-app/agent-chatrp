@@ -303,6 +303,8 @@ export function Composer({ agents, agentId, onPickProvider, state, session, text
   };
   const modelFull = modelOption?.options?.find((o) => o.value === modelOption.currentValue)?.name;
   const modelShort = modelFull ? splitModelName(modelFull).short : undefined;
+  // The name shown would be the old model's, or the provider's while its models are not known yet.
+  const modelLoading = (!!modelOption && state?.changing === modelOption.id) || (phase === "starting" && !modelFull && !agent?.model);
 
   return (
     <div className="comp-agent-chat-composer @container relative min-w-0">
@@ -433,8 +435,10 @@ export function Composer({ agents, agentId, onPickProvider, state, session, text
             aria-label="Provider and model" title={modelFull || agent?.model ? `${agent?.name ?? ""} · ${modelFull ?? agent?.model}` : agent?.name}
             onClick={() => { onTyping?.(); setPicking(true); }}>
             <ProviderMark icon={agent?.icon} size={16} />
-            <span className="max-w-56 truncate">{modelShort ?? agent?.model ?? agent?.name ?? "Choose a provider"}</span>
-            {sideValue && <span className="comp-agent-chat-composer__provider-sub hidden opacity-70 @xl:inline">{sideValue}</span>}
+            {modelLoading
+              ? <span className="comp-agent-chat-composer__model-loading h-3.5 w-28 animate-pulse rounded bg-foreground/15" role="status" aria-label="Loading the model" />
+              : <span className="max-w-56 truncate">{modelShort ?? agent?.model ?? agent?.name ?? "Choose a provider"}</span>}
+            {sideValue && !modelLoading && <span className="comp-agent-chat-composer__provider-sub hidden opacity-70 @xl:inline">{sideValue}</span>}
             <ChevronDown size={14} className="shrink-0 opacity-70" />
           </button>
           {turn && (

@@ -49,6 +49,8 @@ export interface SessionState {
   startStep: StartStep | null;
   /** The folder the agent runs in, once Core has started it. */
   cwd: string | null;
+  /** The session option (such as the model) a change was asked for and not answered yet. */
+  changing?: string | null;
   /** When the current phase began (ms since epoch), for elapsed time. */
   since: number;
 }
@@ -68,6 +70,7 @@ export class AgentSession {
   private unlisten: (() => void)[] = [];
   private listening: Promise<void> | null = null;
   private left = false;
+  private lastChange = 0;
   private folder: string | null = null;
   private previousSessionId: string | null = null;
   /** The mode chosen on this page, also while the provider was not running. */
@@ -113,7 +116,7 @@ export class AgentSession {
   }
 
   /** Publishes what the journal (and this page's own failure) say now. */
-  private publish(patch: Partial<Pick<SessionState, "cwd" | "startStep">> = {}): void {
+  private publish(patch: Partial<Pick<SessionState, "cwd" | "startStep" | "changing">> = {}): void {
     if (this.left) return;
     const { log } = this;
     const phase = this.phase();
@@ -408,9 +411,20 @@ export class AgentSession {
     if (sessionId) await this.rpc.request("session/set_mode", { sessionId, modeId });
   }
 
+  /** Changes a session option. `changing` names it until the provider has answered. */
   async setOption(configId: string, value: string | boolean): Promise<void> {
     const sessionId = this.log.sessionId;
     if (!sessionId) return;
+    const change = ++this.lastChange;
+    this.publish({ changing: configId });
+    try {
+      await this.sendOption(sessionId, configId, value);
+    } finally {
+      if (!this.left && change === this.lastChange) this.publish({ changing: null });
+    }
+  }
+
+  private async sendOption(sessionId: string, configId: string, value: string | boolean): Promise<void> {
     if (configId === ACP_MODEL_OPTION && typeof value === "string") await this.rpc.request("session/set_model", { sessionId, modelId: value });
     else await this.rpc.request("session/set_config_option", { sessionId, configId, value });
   }

@@ -74,7 +74,7 @@ export function ModelPicker({ open, onClose, agents, agentId, onPickProvider, st
   const currentModel = harness ? agent?.id : modelOption?.currentValue;
   const pickModel = (value: string) => {
     if (harness) { if (value !== agent?.id) { if (!onPickProvider) return; onPickProvider(value); } }
-    else if (session && modelOption) void session.setOption(modelOption.id, value).catch(() => {});
+    else if (modelOption && value !== modelOption.currentValue) setOption(modelOption.id, "the model", value);
     onClose();
   };
 
@@ -83,6 +83,12 @@ export function ModelPicker({ open, onClose, agents, agentId, onPickProvider, st
     if (e.key === "ArrowDown") { e.preventDefault(); setActive((i) => Math.min(i + 1, models.length - 1)); }
     else if (e.key === "ArrowUp") { e.preventDefault(); setActive((i) => Math.max(i - 1, 0)); }
     else if (e.key === "Enter" && models[active]) { e.preventDefault(); pickModel(models[active].value); }
+  };
+
+  /** Changes a session option the person chose here; a refusal is said in the chat, where the old value stays. */
+  const setOption = (id: string, name: string, value: string) => {
+    if (!session) return;
+    session.setOption(id, value).catch((cause: unknown) => session.notice(`${agent?.name ?? "The provider"} did not change ${name}: ${cause instanceof Error ? cause.message : String(cause)}`, "error"));
   };
 
   const phase = state?.phase;
@@ -165,7 +171,7 @@ export function ModelPicker({ open, onClose, agents, agentId, onPickProvider, st
                 {option.options!.map((o) => (
                   <button key={o.value} type="button"
                     className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left ${o.value === option.currentValue ? "bg-foreground/10" : "hover:bg-foreground/5"}`}
-                    onClick={() => { if (session) void session.setOption(option.id, o.value).catch(() => {}); }}>
+                    onClick={() => { setOption(option.id, option.name.toLowerCase(), o.value); }}>
                     <span className="truncate">{o.name}</span>
                     {o.value === option.currentValue && <Check size={15} className="ml-auto shrink-0" />}
                   </button>
