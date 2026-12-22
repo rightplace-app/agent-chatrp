@@ -8,6 +8,7 @@ import { ProviderMark } from "./providerMarks.js";
 import { Spinner } from "./Spinner.js";
 import { PermissionCard } from "./PermissionCard.js";
 import { Thread } from "./Thread.js";
+import { chatFolder, isOutside, projectRootFrom } from "./folders.js";
 import { openWebLink } from "./openLink.js";
 import type { ResolveImage } from "./remoteImages.js";
 import { buildPrompt, type ContentBlock, type Mention } from "./acp/prompt.js";
@@ -246,8 +247,8 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
   /** Starts the new chat's provider (typing has begun, or a provider was picked). */
   const draftRef = useRef(draft);
   draftRef.current = draft;
-  // The folder a new chat runs in, relative to the project folder ("" is the
-  // project folder). It stays for the next new chat on this page.
+  // The folder a new chat runs in: relative to the project folder ("" is the
+  // project folder), or an absolute path outside it (`folders.ts`). It stays for the next new chat on this page.
   const [draftCwd, setDraftCwd] = useState("");
   const draftCwdRef = useRef(draftCwd);
   draftCwdRef.current = draftCwd;
@@ -276,19 +277,26 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
     if (current?.started && current.cwd !== cwd) warmDraft(current.agentId);
   }, [warmDraft]);
 
-  // The project folder's name, learned from any started provider: its folder
-  // minus the part chosen inside the project.
-  const projectFolderName = useMemo(() => {
+  // The project folder, learned from any started provider: its folder minus
+  // the part chosen inside the project.
+  const projectRoot = useMemo(() => {
     for (const [key, state] of Object.entries(states)) {
       if (!state.cwd) continue;
       const relative = draft?.key === key ? draft.cwd : chats.find((c) => c.id === key)?.cwd ?? "";
-      const parts = state.cwd.split(/[\\/]/).filter(Boolean);
-      const depth = relative ? relative.split("/").length : 0;
-      const name = parts[parts.length - 1 - depth];
-      if (name) return name;
+      const root = projectRootFrom(state.cwd, relative);
+      if (root) return root;
     }
-    return "Project folder";
+    return null;
   }, [states, draft, chats]);
+  const projectFolderName = projectRoot?.split(/[\\/]/).filter(Boolean).pop() ?? "Project folder";
+
+  /** The system's folder dialog, for a folder outside the project (scope `fs:local:read`, checked by the host). */
+  const openFile = ctx.sdk.dialog?.openFile;
+  const pickOutside = useMemo(() => openFile && (async () => {
+    const picked = await openFile({ directory: true, title: "Choose a folder for this chat" });
+    const path = Array.isArray(picked) ? picked[0] : picked;
+    return path ? chatFolder(path, projectRoot) : null;
+  }), [openFile, projectRoot]);
 
   /** The "@" picker's listing: `dir` inside the chat's folder `base` (both relative to the project folder). */
   const listEntriesIn = useCallback(async (base: string, dir: string): Promise<EntryList> => {
@@ -638,7 +646,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
             openLink={openLink}
             resolveImage={resolveImage}
             onSend={(t, mentions, attachments) => { setTexts((prev) => ({ ...prev, [session.key]: "" })); deliver(session.key, t, mentions, attachments); touch(session.key, true); }}
-            listEntries={(dir) => listEntriesIn(chat?.cwd ?? relFolders.current.get(session.key) ?? "", dir)}
+            listEntries={isOutside(chat?.cwd ?? relFolders.current.get(session.key)) ? undefined : (dir) => listEntriesIn(chat?.cwd ?? relFolders.current.get(session.key) ?? "", dir)}
             onNewChat={newChat}
             onRename={chat ? () => { setRenameText(chatTitle(chat)); setRenaming(chat); } : undefined}
           />
@@ -685,9 +693,10 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
                 folder={draftCwd}
                 onPickFolder={pickDraftFolder}
                 listFolders={listFolders}
+                pickOutside={pickOutside}
                 rootName={projectFolderName}
                 onSend={(t, mentions, attachments, typed) => void sendFromDraft(t, mentions, attachments, typed)}
-                listEntries={(dir) => listEntriesIn(draftCwd, dir)}
+                listEntries={isOutside(draftCwd) ? undefined : (dir) => listEntriesIn(draftCwd, dir)}
                 onNewChat={newChat}
                 attachRef={draftAttachRef}
                 dropContext={dropContext}
@@ -727,7 +736,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
 function ChatView({ session, state, dropContext, text, onText, onSend, agents, openLink, resolveImage, listEntries, onNewChat, onRename }: {
   dropContext?: ContextDropTarget;
   session: AgentSession; state: SessionState; text: string; onText: (t: string) => void; onSend: (t: string, mentions: Mention[], attachments: PendingAttachment[]) => void; agents: AgentInfo[];
-  openLink: (href: string) => void; resolveImage: ResolveImage | null; listEntries: (dir: string) => Promise<EntryList>; onNewChat: () => void; onRename?: () => void;
+  openLink: (href: string) => void; resolveImage: ResolveImage | null; listEntries?: (dir: string) => Promise<EntryList>; onNewChat: () => void; onRename?: () => void;
 }) {
   const items = state.transcript.items;
   const attachRef = useRef<((files: File[]) => void) | null>(null);

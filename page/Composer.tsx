@@ -50,11 +50,13 @@ export interface ComposerProps {
   autoFocus?: boolean;
   /** Focuses the input again whenever it changes (a new chat). */
   focusKey?: number;
-  /** A new chat's folder, relative to the project folder ("" is the project folder). */
+  /** A new chat's folder, relative to the project folder ("" is the project folder), or an absolute path outside it. */
   folder?: string;
   /** Set only while the chat has no message yet: the folder can still change. */
   onPickFolder?: (folder: string) => void;
   listFolders?: (path: string) => Promise<string[]>;
+  /** Asks for a folder outside the project in the system's dialog. */
+  pickOutside?: () => Promise<string | null>;
   /** Name shown for the project folder itself. */
   rootName?: string;
 }
@@ -64,7 +66,7 @@ export interface ComposerProps {
  * and its model are chips in the box. While the provider starts, its steps
  * show at the top of the box and typing stays open; a turn turns send into stop.
  */
-export function Composer({ agents, agentId, onPickProvider, state, session, text, onText, onTyping, onSend, attachRef, dropContext, listEntries, onNewChat, onRename, autoFocus, focusKey, folder = "", onPickFolder, listFolders, rootName = "Project folder" }: ComposerProps) {
+export function Composer({ agents, agentId, onPickProvider, state, session, text, onText, onTyping, onSend, attachRef, dropContext, listEntries, onNewChat, onRename, autoFocus, focusKey, folder = "", onPickFolder, listFolders, pickOutside, rootName = "Project folder" }: ComposerProps) {
   const [choosingFolder, setChoosingFolder] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const mdRef = useRef<MarkdownInputRef>(null);
@@ -444,7 +446,7 @@ export function Composer({ agents, agentId, onPickProvider, state, session, text
       </div>
       {onPickFolder && listFolders && (
         <FolderPicker open={choosingFolder} onClose={() => { setChoosingFolder(false); focusInput(); }}
-          value={folder} onPick={onPickFolder} listFolders={listFolders} rootName={rootName} />
+          value={folder} onPick={onPickFolder} listFolders={listFolders} rootName={rootName} pickOutside={pickOutside} />
       )}
       <ModelPicker open={picking} onClose={() => { setPicking(false); focusInput(); }}
         agents={agents} agentId={agentId} onPickProvider={onPickProvider} state={state} session={session} />

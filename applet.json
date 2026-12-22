@@ -38,6 +38,7 @@
     "applet:state",
     "resources:read",
     "fs:project",
+    "fs:local:read",
     "places:write",
     "media:read"
   ],
@@ -706,7 +707,7 @@
           "cwd": {
             "type": "string",
             "maxLength": 1024,
-            "description": "Folder to run in, relative to the project folder; omitted or empty for the project folder."
+            "description": "Folder to run in, relative to the project folder; omitted or empty for the project folder. An absolute path is a folder outside the project and needs the fs:local:read permission."
           }
         },
         "required": [

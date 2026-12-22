@@ -113,7 +113,7 @@ fn save_chat(ctx: &Ctx, params: Value) -> R {
     let chat = params.get("chat").filter(|chat| chat.is_object()).ok_or_else(|| bad("chat is required"))?;
     let id = text(chat, "id")?;
     let agent_id = text(chat, "agentId")?;
-    let cwd = relative_folder(chat.get("cwd"))?;
+    let cwd = chat_folder(chat.get("cwd"))?;
     // Only activity (a sent message, a finished turn) moves the chat's time;
     // saving its session id or title does not. `seen` marks it looked at.
     let touch = chat.get("touch").and_then(Value::as_bool).unwrap_or(false);
@@ -187,13 +187,35 @@ fn relative_folder(value: Option<&Value>) -> Result<Option<String>, MethodError>
     Ok(Some(path))
 }
 
+/// The folder a chat's agent runs in: inside the project as [`relative_folder`],
+/// or an absolute path the person chose outside it. Core starts an agent at an
+/// absolute path only for an Applet granted `fs:local:read`.
+fn chat_folder(value: Option<&Value>) -> Result<Option<String>, MethodError> {
+    match value.and_then(Value::as_str) {
+        Some(path) if is_absolute(path) => {
+            if path.len() > 1024 || path.contains('\0') || path.split(['/', '\\']).any(|part| part == "." || part == "..") {
+                return Err(bad("cwd is not a folder path"));
+            }
+            Ok(Some(path.to_owned()))
+        }
+        _ => relative_folder(value),
+    }
+}
+
+/// Absolute on macOS and Linux (`/a`) or Windows (`C:\a`, `\\server\share`).
+fn is_absolute(path: &str) -> bool {
+    let bytes = path.as_bytes();
+    path.starts_with(['/', '\\'])
+        || (bytes.len() > 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && matches!(bytes[2], b'/' | b'\\'))
+}
+
 fn start_agent(ctx: &Ctx, params: Value) -> R {
     let key = text(&params, "key")?;
     let agent_id = text(&params, "agentId")?;
     // The chat is its agent's conversation: Core keeps its journal, so every
     // page that shows the chat reads the same one.
     let mut start = json!({ "key": key, "agentId": agent_id, "conversation": key, "event": OUTPUT_EVENT, "statusEvent": STATUS_EVENT });
-    if let Some(cwd) = relative_folder(params.get("cwd"))? {
+    if let Some(cwd) = chat_folder(params.get("cwd"))? {
         start["cwd"] = json!(cwd);
     }
     Ok(ctx.op("agents.start", start)?)
@@ -354,6 +376,29 @@ mod tests {
             Ok(json!({ "cwd": "/p/apps/web" }))
         });
         start_agent(&ctx(), json!({ "key": "k", "agentId": "opencode", "cwd": "apps/web" })).unwrap();
+    }
+
+    #[test]
+    fn a_chat_folder_may_be_an_absolute_path_and_reads_may_not() {
+        assert_eq!(chat_folder(Some(&json!("/work/other"))).unwrap(), Some("/work/other".into()));
+        assert_eq!(chat_folder(Some(&json!("C:\\work"))).unwrap(), Some("C:\\work".into()));
+        assert_eq!(chat_folder(Some(&json!("apps/web"))).unwrap(), Some("apps/web".into()));
+        assert_eq!(chat_folder(Some(&json!(""))).unwrap(), None);
+        for bad_path in ["/a/../b", "../x", "C:\\a\\..\\b"] {
+            assert!(chat_folder(Some(&json!(bad_path))).is_err(), "{bad_path}");
+        }
+        set_op_handler(|name, params| {
+            assert_eq!(name, "agents.start");
+            assert_eq!(params["cwd"], "/work/other");
+            Ok(json!({ "cwd": "/work/other" }))
+        });
+        start_agent(&ctx(), json!({ "key": "k", "agentId": "opencode", "cwd": "/work/other" })).unwrap();
+        // The Applet's own listings stay inside the project.
+        set_op_handler(|_, params| {
+            assert!(!params["path"].as_str().unwrap().starts_with('/'));
+            Ok(json!([]))
+        });
+        list_folders(&ctx(), json!({ "path": "/work" })).unwrap();
     }
 
     #[test]

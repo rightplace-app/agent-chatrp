@@ -1,33 +1,41 @@
 import { useEffect, useMemo, useState, type KeyboardEvent } from "react";
-import { Check, ChevronRight, Folder, Search } from "lucide-react";
+import { Check, ChevronRight, Folder, FolderOpen, Search } from "lucide-react";
 import { Button, Modal } from "@rightplace/ui";
+import { isOutside, pickError } from "./folders.js";
 import { Spinner } from "./Spinner.js";
 
 export interface FolderPickerProps {
   open: boolean;
   onClose: () => void;
-  /** The chosen folder, relative to the project folder ("" is the project folder). */
+  /** The chosen folder, relative to the project folder ("" is the project folder), or an absolute path outside it. */
   value: string;
   onPick: (folder: string) => void;
   /** The folders inside `path` (relative to the project folder). */
   listFolders: (path: string) => Promise<string[]>;
   /** Name shown for the project folder itself. */
   rootName: string;
+  /** Opens the system's folder dialog (scope `fs:local:read`); null when cancelled. Absent on a host without it. */
+  pickOutside?: () => Promise<string | null>;
 }
 
 /**
- * Chooses the folder a new chat's provider runs in, inside the Resource's
- * project folder (Core runs agents only there). Click a folder to open it;
- * "Use this folder" chooses the folder shown.
+ * Chooses the folder a new chat's provider runs in. The list stays inside the
+ * Resource's project folder: click a folder to open it, "Use this folder"
+ * chooses the folder shown. The folder button opens the system's dialog for a
+ * folder outside the project, which Core allows only with `fs:local:read`.
  */
-export function FolderPicker({ open, onClose, value, onPick, listFolders, rootName }: FolderPickerProps) {
-  const [path, setPath] = useState(value);
+export function FolderPicker({ open, onClose, value, onPick, listFolders, rootName, pickOutside }: FolderPickerProps) {
+  const outside = isOutside(value);
+  const inside = outside ? "" : value;
+  const [path, setPath] = useState(inside);
+  const [picking, setPicking] = useState(false);
+  const [outsideError, setOutsideError] = useState<string | null>(null);
   const [folders, setFolders] = useState<string[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
 
-  useEffect(() => { if (open) { setPath(value); setQuery(""); } }, [open, value]);
+  useEffect(() => { if (open) { setPath(inside); setQuery(""); setOutsideError(null); } }, [open, inside]);
   useEffect(() => {
     if (!open) return;
     let live = true;
@@ -47,6 +55,20 @@ export function FolderPicker({ open, onClose, value, onPick, listFolders, rootNa
   const parts = path ? path.split("/") : [];
   const enter = (name: string) => { setPath(path ? `${path}/${name}` : name); setQuery(""); };
   const choose = (folder: string) => { onPick(folder); onClose(); };
+
+  const chooseOutside = async () => {
+    if (!pickOutside || picking) return;
+    setPicking(true);
+    setOutsideError(null);
+    try {
+      const picked = await pickOutside();
+      if (picked !== null) choose(picked);
+    } catch (cause) {
+      setOutsideError(pickError(cause));
+    } finally {
+      setPicking(false);
+    }
+  };
 
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.nativeEvent.isComposing) return;
@@ -68,7 +90,18 @@ export function FolderPicker({ open, onClose, value, onPick, listFolders, rootNa
           onChange={(e) => { setQuery(e.target.value); setActive(0); }} onKeyDown={onKeyDown}
           autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false}
         />
+        {pickOutside && (
+          <button type="button" className="comp-agent-chat-folders__outside flex size-7 shrink-0 items-center justify-center rounded-md hover:bg-foreground/5"
+            aria-label="Choose a folder outside the project" title="Choose a folder outside the project" disabled={picking} onClick={() => void chooseOutside()}>
+            {picking ? <Spinner size={14} /> : <FolderOpen size={16} />}
+          </button>
+        )}
       </div>
+      {(outsideError || outside) && (
+        <p className={`comp-agent-chat-folders__outside-note shrink-0 break-words border-b border-border px-4 py-2 ${outsideError ? "text-destructive" : ""}`} role={outsideError ? "alert" : undefined}>
+          {outsideError ?? <>Now using <span className="font-medium">{value}</span>, outside the project.</>}
+        </p>
+      )}
       <nav className="comp-agent-chat-folders__crumbs flex shrink-0 flex-wrap items-center gap-0.5 border-b border-border px-3 py-1.5" aria-label="Folder path">
         {[rootName, ...parts].map((name, i) => (
           <span key={i} className="flex items-center gap-0.5">
