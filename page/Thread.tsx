@@ -16,12 +16,12 @@
 import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Button, CopyButton, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@rightplace/ui";
 import {
-  ArrowDown, ArrowRightLeft, Brain, ChevronRight, FilePen, FileText, Globe, Image as ImageIcon, Link2, ListChecks, MessagesSquare, Paperclip, Pin, PinOff, Search, Split,
+  ArrowDown, ArrowRightLeft, Brain, ChevronRight, FilePen, FileText, Globe, Image as ImageIcon, Link2, ListChecks, MessagesSquare, Paperclip, Pin, PinOff, RotateCcw, Search, Split,
   SquareTerminal, Trash2, Wrench, type LucideIcon,
 } from "lucide-react";
 import type { AgentInfo } from "./acp/session.js";
-import type { ChatItem, ImageRef } from "./acp/transcript.js";
-import { toolOpen } from "./acp/transcript.js";
+import type { ChatItem, Cursor, ImageRef } from "./acp/transcript.js";
+import { cursorEnd, toolOpen } from "./acp/transcript.js";
 import { groupSections, groupSteps, initialHidden, isStep, sameItems, stepSummary, type Block, type Section } from "./acp/sections.js";
 import { useAgo } from "./ago.js";
 import { Spinner } from "./Spinner.js";
@@ -44,10 +44,12 @@ type OpenLink = (href: string) => void;
 
 /** What can be done from an answer besides copying it. An action the chat's provider cannot do is absent. */
 export interface AnswerActions {
-  /** A new chat that begins as a copy of this one. */
-  onFork?: () => void;
+  /** A new chat that begins as a copy of this one, whole or up to `cursorId`. */
+  onFork?: (cursorId?: string) => void;
   /** A copy of this chat beside it. */
-  onSideChat?: () => void;
+  onSideChat?: (cursorId?: string) => void;
+  /** Goes back to before a prompt. */
+  onRewind?: (cursorId: string, prompt: string) => void;
   /** One of them is being made. */
   busy?: "fork" | "side" | null;
 }
@@ -67,12 +69,15 @@ export interface ThreadProps {
   actions?: AnswerActions;
   /** The chat's chapters; absent for a chat that keeps none. */
   chapters?: Chapters | null;
+  /** The places the provider can copy or go back to. */
+  cursors?: readonly Cursor[];
 }
 
 /** For the rows under the answers; a context, so that a change reaches them without drawing the sections again. */
-const ActionsContext = createContext<AnswerActions & { pinned: ReadonlySet<string>; onPin?: (sectionId: string) => void }>({ pinned: new Set() });
+const NO_CURSORS: readonly Cursor[] = [];
+const ActionsContext = createContext<AnswerActions & { pinned: ReadonlySet<string>; onPin?: (sectionId: string) => void; forkAt: ReadonlyMap<string, string>; rewindAt: ReadonlyMap<string, string> }>({ pinned: new Set(), forkAt: new Map(), rewindAt: new Map() });
 
-export function Thread({ items, agent, live, followKey, footer, openLink, resolveImage = null, actions, chapters = null }: ThreadProps) {
+export function Thread({ items, agent, live, followKey, footer, openLink, resolveImage = null, actions, chapters = null, cursors = NO_CURSORS }: ThreadProps) {
   const sections = useMemo(() => groupSections(items), [items]);
   const [hidden, setHidden] = useState(() => initialHidden(sections, INITIAL_ITEMS));
   const [hasNew, setHasNew] = useState(false);
@@ -211,10 +216,11 @@ export function Thread({ items, agent, live, followKey, footer, openLink, resolv
   }, [sections]);
 
   const pinned = useMemo(() => new Set(chapters ? chapterSections(sections, chapters.list).keys() : []), [sections, chapters]);
+  const places = useMemo(() => cursorPlaces(items, sections, cursors), [items, sections, cursors]);
   const rowActions = useMemo(() => ({
-    ...actions, pinned,
+    ...actions, pinned, ...places,
     onPin: chapters ? (id: string) => chapters.change(toggleChapter(sections, chapters.list, id)) : undefined,
-  }), [actions, pinned, chapters, sections]);
+  }), [actions, pinned, places, chapters, sections]);
   const shown = sections.slice(hidden);
   const lastIndex = sections.length - 1;
   const prompts = sections.map((section, index) => ({ section, index })).filter((entry) => entry.section.prompt);
@@ -330,6 +336,23 @@ const SectionView = memo(function SectionView({ section, first, agent, live, las
 
 type Answer = Extract<ChatItem, { kind: "agent" }>;
 
+/** By section: the cursor a copy up to its answer ends at, and the one that goes back to before its prompt. */
+function cursorPlaces(items: readonly ChatItem[], sections: readonly Section[], cursors: readonly Cursor[]) {
+  const forkAt = new Map<string, string>(), rewindAt = new Map<string, string>();
+  if (cursors.length) {
+    const byStart = new Map(sections.map((section, i) => [section.id, i]));
+    for (const cursor of cursors) {
+      const end = cursorEnd(items, cursor);
+      if (end < 0) continue;
+      const next = end < items.length ? byStart.get(items[end]!.id) : sections.length;
+      if (next === undefined) continue;
+      if (cursor.fork && sections[next - 1]) forkAt.set(sections[next - 1]!.id, cursor.id);
+      if (cursor.rewind && sections[next]) rewindAt.set(sections[next]!.id, cursor.id);
+    }
+  }
+  return { forkAt, rewindAt };
+}
+
 /** Where a chapter begins: its name over the prompt. */
 function ChapterLine({ title, first, onRemove }: { title: string; first: boolean; onRemove: () => void }) {
   return (
@@ -353,19 +376,23 @@ function ActionButton({ icon: Icon, label, onClick, on, busy, disabled }: { icon
 /**
  * Under a sent message or a finished answer: copy it, and when it was. Shown
  * while the pointer or the focus is on it; the last answer always shows it. An
- * answer can be pinned as a chapter; the last one can also be forked or asked
- * about in a side chat, because every provider copies a conversation as it
- * stands now, not up to an earlier message.
+ * answer can be pinned as a chapter. The last one can be forked or asked about
+ * in a side chat when the provider copies conversations; an earlier one, and
+ * going back to before a prompt, only where the provider gave a cursor.
  */
 function MessageActions({ text, at, name, always = false, sectionId }: { text: string; at?: number; name: "message" | "answer"; always?: boolean; sectionId?: string }) {
-  const { onFork, onSideChat, busy, pinned, onPin } = useContext(ActionsContext);
+  const { onFork, onSideChat, onRewind, busy, pinned, onPin, forkAt, rewindAt } = useContext(ActionsContext);
+  const cut = always ? undefined : sectionId && forkAt.get(sectionId);
+  const canCopy = name === "answer" && (always || !!cut);
+  const back = name === "message" && sectionId ? rewindAt.get(sectionId) : undefined;
   const isPinned = !!sectionId && pinned.has(sectionId);
   return (
-    <div className={`comp-agent-chat-actions comp-agent-chat-actions--${name} mt-1 flex h-6 items-center gap-1.5 ${always ? "" : "invisible group-focus-within/message:visible group-hover/message:visible"}`}>
+    <div className={`comp-agent-chat-actions comp-agent-chat-actions--${name} mt-1 flex min-h-6 flex-wrap items-center gap-1.5 ${always ? "" : "invisible group-focus-within/message:visible group-hover/message:visible"}`}>
       {text.trim() && <CopyButton value={text.trim()} title={`Copy ${name}`} className="comp-agent-chat-actions__copy" />}
-      {name === "answer" && always && onFork && <ActionButton icon={Split} label="Fork into a new chat" busy={busy === "fork"} disabled={!!busy} onClick={onFork} />}
+      {back && onRewind && <ActionButton icon={RotateCcw} label="Rewind to here" onClick={() => onRewind(back, text)} />}
+      {canCopy && onFork && <ActionButton icon={Split} label={cut ? "Fork from here" : "Fork into a new chat"} busy={always && busy === "fork"} disabled={!!busy} onClick={() => onFork(cut || undefined)} />}
       {name === "answer" && sectionId && onPin && <ActionButton icon={isPinned ? PinOff : Pin} label={isPinned ? "Unpin chapter" : "Pin as chapter"} on={isPinned} onClick={() => onPin(sectionId)} />}
-      {name === "answer" && always && onSideChat && <ActionButton icon={MessagesSquare} label="Ask in a side chat" busy={busy === "side"} disabled={!!busy} onClick={onSideChat} />}
+      {canCopy && onSideChat && <ActionButton icon={MessagesSquare} label="Ask in a side chat" busy={always && busy === "side"} disabled={!!busy} onClick={() => onSideChat(cut || undefined)} />}
       {at !== undefined && <MessageTime at={at} />}
     </div>
   );
@@ -448,7 +475,7 @@ function PromptBubble({ item }: { item: Extract<ChatItem, { kind: "user" }> }) {
         </div>
       )}
       {rest && <div className="comp-agent-chat-item__text max-w-[80%] whitespace-pre-wrap wrap-anywhere rounded-2xl bg-foreground/5 px-3.5 py-2">{rest}</div>}
-      <MessageActions text={rest || item.text} at={item.at} name="message" />
+      <MessageActions text={rest || item.text} at={item.at} name="message" sectionId={item.id} />
     </div>
   );
 }

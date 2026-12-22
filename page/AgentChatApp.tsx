@@ -172,7 +172,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
   const promptRef = useRef<(key: string, message: { text: string; mentions: Mention[]; attachments: PendingAttachment[] }, requestId?: number) => Promise<SendOutcome>>(async () => "unsent");
 
   /** Starts a session for `key`; the chat record is written only once the chat is saved. */
-  const startSession = useCallback((key: string, agent: AgentInfo, previousSessionId: string | null, cwd: string | null = null, fork?: { of: string; modeId: string | null }): Promise<void> => {
+  const startSession = useCallback((key: string, agent: AgentInfo, previousSessionId: string | null, cwd: string | null = null, fork?: { of: string; modeId: string | null; at?: string }): Promise<void> => {
     const session = new AgentSession(
       host, key, agent,
       (state) => { setStates((prev) => ({ ...prev, [key]: state })); queues.current.get(key)?.look(); },
@@ -200,7 +200,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
       (cause) => setError(messageOf(cause)),
     ));
     setStates((prev) => ({ ...prev, [key]: session.snapshot }));
-    return fork ? session.startFork(fork.of, cwd, fork.modeId) : session.start(previousSessionId, cwd);
+    return fork ? session.startFork(fork.of, cwd, fork.modeId, fork.at) : session.start(previousSessionId, cwd);
   }, [host, call, refresh, ctx]);
 
   // Another window started or used a chat this page does not run: read the list again.
@@ -646,7 +646,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
     touchedRef.current = true;
     setSelected(key);
   }, [call]);
-  const copyChat = useCallback(async (of: string, as: "fork" | "side") => {
+  const copyChat = useCallback(async (of: string, as: "fork" | "side", at?: string) => {
     const source = sessions.current.get(of);
     const from = source?.snapshot.sessionId;
     if (!source || !from) return;
@@ -661,7 +661,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
     }
     setCopying(as);
     try {
-      await startSession(key, source.agent, null, cwd || null, { of: from, modeId: source.snapshot.transcript.currentModeId });
+      await startSession(key, source.agent, null, cwd || null, { of: from, modeId: source.snapshot.transcript.currentModeId, at });
       if (as === "fork") await saveCopy(key, of);
     } catch (cause) {
       // A side chat closed while it was starting is not an error.
@@ -672,6 +672,20 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
       setCopying((now) => (now === as ? null : now));
     }
   }, [startSession, saveCopy, closeSide, stopSession]);
+  /** The prompt the person wants to go back to before, while they are asked. */
+  const [rewinding, setRewinding] = useState<{ key: string; cursorId: string; prompt: string } | null>(null);
+  const rewind = useCallback(async () => {
+    const to = rewinding;
+    setRewinding(null);
+    if (!to) return;
+    try {
+      await sessions.current.get(to.key)?.rewind(to.cursorId);
+      // The prompt comes back to the box, to be changed and sent again.
+      setTexts((prev) => (prev[to.key]?.trim() ? prev : { ...prev, [to.key]: to.prompt }));
+    } catch (cause) {
+      setError(`The chat could not go back: ${messageOf(cause)}`);
+    }
+  }, [rewinding]);
   const keepSide = useCallback(() => {
     const open = sideRef.current;
     if (!open) return;
@@ -793,7 +807,8 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
   // The provider says whether it copies a conversation; one with a turn running is not copied.
   const canCopy = !!session?.canFork && !!chat && (current?.phase === "ready" || current?.phase === "ended");
   const actions = useMemo<AnswerActions>(() => (canCopy && selected
-    ? { onFork: () => void copyChat(selected, "fork"), onSideChat: () => void copyChat(selected, "side"), busy: copying } : {}), [canCopy, selected, copyChat, copying]);
+    ? { onFork: (at) => void copyChat(selected, "fork", at), onSideChat: (at) => void copyChat(selected, "side", at), busy: copying,
+      ...(current?.phase === "ready" ? { onRewind: (cursorId: string, prompt: string) => setRewinding({ key: selected, cursorId, prompt }) } : {}) } : {}), [canCopy, selected, copyChat, copying, current?.phase]);
   const draftState = draft?.started ? states[draft.key] : undefined;
   const draftAgent = agentOf(draftAgentId ?? undefined);
   // The repository of the chat on screen, read again when a turn ends (the provider may have changed files).
@@ -978,6 +993,16 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
         onCancel={() => setDeleting(null)}
       />
       <ConfirmDialog
+        open={rewinding !== null}
+        kind="agent-chat.rewind"
+        variant="danger"
+        title="Rewind to here?"
+        description="This message and everything after it leave the chat. Changed files stay as they are."
+        confirmLabel="Rewind"
+        onConfirm={() => void rewind()}
+        onCancel={() => setRewinding(null)}
+      />
+      <ConfirmDialog
         open={removing !== null}
         kind="agent-chat.remove-worktree"
         variant="danger"
@@ -1064,7 +1089,7 @@ function ChatView({ session, state, git, onReview, queue, queueView, onError, dr
   return (
     <div className="comp-agent-chat-view flex min-h-0 flex-1 flex-col" {...fileDrop(attachRef, !!nativeDrops)}>
       <Thread key={session.key} items={items} agent={session.agent} live={state.phase === "turn"}
-        followKey={`${state.phase}:${state.permissions.length}`} footer={footer} openLink={openLink} resolveImage={resolveImage} actions={actions} chapters={chapters} />
+        followKey={`${state.phase}:${state.permissions.length}`} footer={footer} openLink={openLink} resolveImage={resolveImage} actions={actions} chapters={chapters} cursors={state.transcript.cursors} />
       <div className="comp-agent-chat-view__dock shrink-0 px-4 pt-2 pb-4">
         <div className="mx-auto w-full max-w-(--agent-chat-width)">
           {queue && queueView && (

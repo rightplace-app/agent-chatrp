@@ -76,6 +76,7 @@ export class AgentSession {
   private previousSessionId: string | null = null;
   /** The provider's conversation this chat begins as a copy of (`session/fork`). */
   private forkOf: string | null = null;
+  private forkAt: string | null = null;
   /** The mode chosen on this page, also while the provider was not running. */
   private chosenMode: string | null = null;
   /** Set when a start fails; cleared by the next start. */
@@ -184,13 +185,21 @@ export class AgentSession {
   /**
    * Starts this chat as a copy of the provider's conversation `sessionId`, in
    * the mode that conversation is in. The other chat is not touched: the copy
-   * is made by this chat's own process. Throws when there is no copy.
+   * is made by this chat's own process. With `cursorId` the copy ends there.
+   * Throws when there is no copy.
    */
-  async startFork(sessionId: string, folder: string | null, modeId: string | null): Promise<void> {
+  async startFork(sessionId: string, folder: string | null, modeId: string | null, cursorId?: string): Promise<void> {
     this.forkOf = sessionId;
+    this.forkAt = cursorId ?? null;
     this.chosenMode = modeId;
     await this.start(null, folder);
     if (this.failure !== null) throw new Error(this.failure);
+  }
+
+  /** Takes the conversation back to a cursor with `rewind`; the provider says so in the journal, for every page. */
+  async rewind(cursorId: string): Promise<void> {
+    if (!this.log.sessionId || this.phase() !== "ready") throw new Error("the chat is working");
+    await this.rpc.request("session/rewind", { sessionId: this.log.sessionId, cursorId });
   }
 
   /** Starts again a chat whose agent ended (idle limit, a crash, Core restarted) and continues its conversation. */
@@ -221,7 +230,7 @@ export class AgentSession {
       if (log.opening === "none") {
         await this.rpc.request("initialize", {
           protocolVersion: PROTOCOL_VERSION,
-          clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false, auth: { terminal: true } },
+          clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false, auth: { terminal: true }, session: { cursors: {}, rewind: {} } },
           clientInfo: { name: "rightplace-agent-chat", title: "RightPlace Agent Chat", version: "0.1.0" },
         });
       } else {
@@ -233,7 +242,7 @@ export class AgentSession {
 
   private async openSession(cwd: string): Promise<void> {
     if (this.forkOf && !this.previousSessionId) {
-      const copy = await this.rpc.request<{ sessionId?: string } | null>("session/fork", { sessionId: this.forkOf, cwd, mcpServers: [] });
+      const copy = await this.rpc.request<{ sessionId?: string } | null>("session/fork", { sessionId: this.forkOf, cwd, mcpServers: [], ...(this.forkAt ? { cursorId: this.forkAt } : {}) });
       if (!copy?.sessionId) throw new Error(`${this.agent.name} made no copy of this conversation.`);
       this.previousSessionId = copy.sessionId;
     }

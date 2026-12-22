@@ -16,7 +16,7 @@ export interface ImageRef { mimeType: string; data?: string; uri?: string }
 export type ChatItem =
   /** `at`: when it was sent, or its last part came (ms); absent for a conversation the provider replayed. */
   | { id: string; kind: "user"; text: string; attachments?: Attachment[]; at?: number; messageId?: string }
-  | { id: string; kind: "agent"; text: string; at?: number }
+  | { id: string; kind: "agent"; text: string; at?: number; messageId?: string }
   | { id: string; kind: "image"; images: ImageRef[] }
   | { id: string; kind: "thought"; text: string }
   | { id: string; kind: "tool"; toolCallId: string; title: string; toolKind: string; status: string; text: string; diffs: DiffItem[]; locations: string[]; images?: ImageRef[] }
@@ -24,6 +24,12 @@ export type ChatItem =
   | { id: string; kind: "notice"; text: string; tone: "info" | "error" };
 
 export interface Usage { used: number; size: number; cost?: { amount: number; currency: string } }
+
+/**
+ * A place in the conversation the provider can go back to (ACP `cursor_update`):
+ * `after` an answer or `before` a prompt, by the id of the shown item.
+ */
+export interface Cursor { id: string; fork: boolean; rewind: boolean; after?: string; before?: string }
 
 export interface Transcript {
   items: ChatItem[];
@@ -35,11 +41,12 @@ export interface Transcript {
   /** The provider's models through ACP's session model API (`models` of session/new), for providers that send no model config option. */
   models: SessionModels | null;
   title: string | null;
+  cursors: Cursor[];
 }
 
 export interface SessionModels { availableModels: { modelId: string; name: string; description?: string | null }[]; currentModelId: string | null }
 
-export const emptyTranscript = (): Transcript => ({ items: [], usage: null, commands: [], currentModeId: null, configOptions: null, models: null, title: null });
+export const emptyTranscript = (): Transcript => ({ items: [], usage: null, commands: [], currentModeId: null, configOptions: null, models: null, title: null, cursors: [] });
 
 let counter = 0;
 const nextId = (prefix: string) => `${prefix}-${++counter}`;
@@ -191,6 +198,52 @@ function timed(items: ChatItem[], at: number | undefined): ChatItem[] {
   return at && last?.kind === "agent" ? [...items.slice(0, -1), { ...last, at }] : items;
 }
 
+/** Gives the last item the provider's id of the answer it ends with. */
+function named(items: ChatItem[], messageId: unknown): ChatItem[] {
+  const last = items[items.length - 1];
+  return typeof messageId === "string" && last?.kind === "agent" && last.messageId !== messageId ? [...items.slice(0, -1), { ...last, messageId }] : items;
+}
+
+/** The cursors after a `cursor_update`: null capabilities take one away; one whose place is not shown is left out. */
+function withCursor(state: Transcript, update: Json): Cursor[] {
+  const id = String(update.cursorId ?? "");
+  const others = state.cursors.filter((cursor) => cursor.id !== id);
+  const can = update.capabilities as { fork?: unknown; rewind?: unknown } | null | undefined;
+  if (!id || !can) return others;
+  const known = state.cursors.find((cursor) => cursor.id === id);
+  const anchor = update.anchor as { type?: unknown; messageId?: unknown; position?: unknown } | null | undefined;
+  let place: { after?: string; before?: string } | null = known ? { after: known.after, before: known.before } : null;
+  if (anchor?.type === "agent_message" && anchor.position === "after") {
+    const item = state.items.filter((i) => i.kind === "agent" && i.messageId === anchor.messageId).pop();
+    place = item ? { after: item.id } : null;
+  } else if (anchor?.type === "user_message" && anchor.position === "before") {
+    // A prompt sent here is not said back with the provider's id: the cursor for it comes while it is the last one.
+    const last = state.items.filter((i) => i.kind === "user").pop();
+    const item = state.items.find((i) => i.kind === "user" && i.messageId === anchor.messageId) ?? (last?.kind === "user" && last.messageId === undefined ? last : undefined);
+    place = item ? { before: item.id } : null;
+  }
+  return place ? [...others, { id, fork: !!can.fork, rewind: !!can.rewind, ...place }] : others;
+}
+
+/** The index of the first item that a cursor leaves behind it: the prompt after its place. -1 when it is not shown. */
+export function cursorEnd(items: readonly ChatItem[], cursor: Cursor): number {
+  if (cursor.before !== undefined) return items.findIndex((item) => item.id === cursor.before);
+  const at = items.findIndex((item) => item.id === cursor.after);
+  if (at < 0) return -1;
+  const next = items.findIndex((item, i) => i > at && item.kind === "user");
+  return next < 0 ? items.length : next;
+}
+
+/** The provider dropped what came after the cursor. */
+function rewound(state: Transcript, cursorId: string): Transcript {
+  const cursor = state.cursors.find((c) => c.id === cursorId);
+  const end = cursor ? cursorEnd(state.items, cursor) : -1;
+  if (end < 0) return state;
+  const items = state.items.slice(0, end);
+  const kept = new Set(items.map((item) => item.id));
+  return { ...state, items, cursors: state.cursors.filter((c) => kept.has((c.after ?? c.before)!)) };
+}
+
 /** `next` with the times `previous` had for the same prompts and answers, in order (a replay does not say when they came). */
 export function keepTimes(next: ChatItem[], previous: readonly ChatItem[]): ChatItem[] {
   type Timed = Extract<ChatItem, { kind: "agent" | "user" }>;
@@ -214,7 +267,7 @@ export function applyUpdate(state: Transcript, update: Json, at?: number): Trans
       const image = imageOf(update.content);
       if (image) return { ...state, items: appendImage(state.items, image) };
       const text = textOf(update.content);
-      return text ? { ...state, items: timed(appendText(state.items, "agent", text), at) } : state;
+      return text ? { ...state, items: named(timed(appendText(state.items, "agent", text), at), update.messageId) } : state;
     }
     case "agent_thought_chunk":
       return { ...state, items: appendText(state.items, "thought", textOf(update.content)) };
@@ -240,6 +293,10 @@ export function applyUpdate(state: Transcript, update: Json, at?: number): Trans
       return state.models ? { ...state, models: { ...state.models, currentModelId: (update.currentModelId as string) ?? state.models.currentModelId } } : state;
     case "usage_update":
       return { ...state, usage: { used: Number(update.used ?? 0), size: Number(update.size ?? 0), cost: update.cost as Usage["cost"] } };
+    case "cursor_update":
+      return { ...state, cursors: withCursor(state, update) };
+    case "session_rewound":
+      return rewound(state, String(update.cursorId ?? ""));
     case "session_info_update":
       return { ...state, title: typeof update.title === "string" ? update.title : state.title };
     default:

@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { groupSections } from "../page/acp/sections";
 import { AgentSession, type SessionHost } from "../page/acp/session";
 import type { LogEntry } from "../page/acp/chatLog";
-import type { ChatItem } from "../page/acp/transcript";
+import { applyUpdate, emptyTranscript, type ChatItem, type Transcript } from "../page/acp/transcript";
 import { chapterSections, toggleChapter, type Chapter } from "../page/chapters";
 import { forkTitle } from "../page/AgentChatApp";
 import { sideItems } from "../page/SideChat";
@@ -104,6 +104,35 @@ it("the last answer forks and asks aside; every answer pins; nothing is offered 
   cleanup();
   draw({});
   expect([count("Fork into a new chat"), count("Ask in a side chat"), count("Pin as chapter")]).toEqual([0, 0, 2]);
+});
+
+const says = (kind: "user" | "agent", text: string, messageId: string) => ({ sessionUpdate: `${kind}_message_chunk`, content: { type: "text", text }, messageId });
+const cursor = (cursorId: string, capabilities: object | null, type: string, messageId: string) => ({ sessionUpdate: "cursor_update", cursorId, capabilities, anchor: { type: `${type}_message`, messageId, position: type === "agent" ? "after" : "before" } });
+const fold = (updates: object[], from = emptyTranscript()) => updates.reduce((t: Transcript, u) => applyUpdate(t, u as Record<string, unknown>), from);
+const conversation = () => fold([says("user", "one", "u1"), says("agent", "first", "a1"), says("user", "two", "u2"), cursor("back", { fork: {}, rewind: {} }, "user", "u2"),
+  says("agent", "second", "a2"), says("user", "three", "u3"), says("agent", "third", "a3"), cursor("end", { fork: {} }, "agent", "a3")]);
+
+it("cursors offer a fork up to an earlier answer and going back to before a prompt, only where they are", () => {
+  const onFork = vi.fn(), onRewind = vi.fn();
+  const { items, cursors } = conversation();
+  render(<Thread items={items} cursors={cursors} agent={{ id: "a", name: "A", icon: "a" }} live={false} followKey="" openLink={() => {}} actions={{ onFork, onRewind }} />);
+  expect([count("Fork from here"), count("Fork into a new chat"), count("Rewind to here")]).toEqual([1, 1, 1]);
+  fireEvent.click(screen.getByRole("button", { name: "Fork from here", hidden: true }));
+  expect(onFork).toHaveBeenCalledWith("back");
+  fireEvent.click(screen.getByRole("button", { name: "Rewind to here", hidden: true }));
+  expect(onRewind).toHaveBeenCalledWith("back", "two");
+});
+
+it("a rewind drops the prompt and everything after it, and the cursors there", () => {
+  const t = applyUpdate(conversation(), { sessionUpdate: "session_rewound", cursorId: "back" });
+  expect(t.items.map((i) => "text" in i && i.text)).toEqual(["one", "first"]);
+  expect(t.cursors).toEqual([]);
+  // The same place named after the answer before it; an unknown cursor changes nothing.
+  const named = fold([cursor("back", { rewind: {} }, "agent", "a1")], conversation());
+  expect(applyUpdate(named, { sessionUpdate: "session_rewound", cursorId: "back" }).items).toHaveLength(2);
+  expect(applyUpdate(named, { sessionUpdate: "session_rewound", cursorId: "gone" }).items).toHaveLength(6);
+  expect(fold([cursor("back", null, "agent", "a1")], named).cursors.map((c) => c.id)).toEqual(["end"]);
+  expect(fold([cursor("lost", { rewind: {} }, "agent", "zz")]).cursors).toEqual([]);
 });
 
 it("a pinned chapter shows its name over the prompt and can be taken off", () => {
