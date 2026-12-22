@@ -26,7 +26,12 @@ export function filesOf(dropped: DroppedFile[]): { files: File[]; problems: stri
 export function nativeDrops(ctx: AppletCtx, method: string, resourceId: string | undefined): NativeDrops | undefined {
   const drops = ctx.sdk.drops;
   if (!drops) return undefined;
+  // A drop is read once: Core gives its files to one call.
+  let last = "";
   return (onDrop) => drops.on((drop) => {
+    if (drop.receiptId === last) return;
+    last = drop.receiptId;
+    console.info(`[agent-chat] drop ${drop.receiptId.slice(0, 8)} files=${drop.names.length} folders=${drop.directoryNames.length}`);
     const problems = drop.directoryNames.map((name) => `${name} is a folder; mention it with @ instead`);
     if (!drop.names.length) { onDrop({ files: [], problems }); return; }
     void ctx.methods[method]({ resourceId, receiptId: drop.receiptId }, { fileSources: [{ kind: "native-drop", receiptId: drop.receiptId }] })

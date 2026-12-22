@@ -21,7 +21,9 @@ test("a dropped image reaches the message box, and its receipt goes with the cal
   const h = host({ files: [{ name: "cat.png", size: 6, parts: [btoa("abc"), btoa("def")] }] });
   const box = composer(h.drops);
   act(() => h.drop({ receiptId: "x1", names: ["cat.png"], directoryNames: [] }));
+  act(() => h.drop({ receiptId: "x1", names: ["cat.png"], directoryNames: [] }));
   await waitFor(() => expect(box.querySelectorAll(".comp-agent-chat-composer__attachment")).toHaveLength(1));
+  expect(h.readDrop).toHaveBeenCalledTimes(1);
   expect(h.readDrop).toHaveBeenCalledWith({ resourceId: "r1", receiptId: "x1" }, { fileSources: [{ kind: "native-drop", receiptId: "x1" }] });
 });
 

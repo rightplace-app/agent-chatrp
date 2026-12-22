@@ -131,7 +131,9 @@ export function Composer({ agents, agentId, onPickProvider, state, session, text
     });
   }, [onTyping]);
   if (attachRef) attachRef.current = addFiles;
-  useEffect(() => nativeDrops?.(({ files, problems }) => { setDragging(false); addFiles(files, problems); }), [nativeDrops, addFiles]);
+  const addFilesRef = useRef(addFiles);
+  addFilesRef.current = addFiles;
+  useEffect(() => nativeDrops?.(({ files, problems }) => { setDragging(false); addFilesRef.current(files, problems); }), [nativeDrops]);
   const agent = agents.find((a) => a.id === agentId) ?? session?.agent;
   const phase = state?.phase;
   const turn = phase === "turn";
