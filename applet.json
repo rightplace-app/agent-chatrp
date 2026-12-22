@@ -39,9 +39,15 @@
     "resources:read",
     "fs:project",
     "fs:local:read",
+    "native:capabilities",
     "places:write",
     "media:read"
   ],
+  "nativeCapabilities": {
+    "isolatedMethods": [
+      "@rightplace/agent-chat.readDrop"
+    ]
+  },
   "categories": [
     {
       "id": "system",
@@ -536,6 +542,73 @@
         "kind:getter",
         "safety:read-only"
       ]
+    },
+    {
+      "name": "@rightplace/agent-chat.readDrop",
+      "category": "chats",
+      "permission": "agentChat:read",
+      "defaultEnabled": true,
+      "description": "The files the person just dropped on a chat, once per drop, for attaching them: name, size and base64 parts. At most 10 files of 5 MB each; a larger one comes without its content.",
+      "handler": "backend",
+      "paramsSchema": {
+        "type": "object",
+        "properties": {
+          "resourceId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "receiptId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "receiptId"
+        ],
+        "additionalProperties": false
+      },
+      "returnsSchema": {
+        "type": "object",
+        "properties": {
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "size": {
+                  "type": "integer"
+                },
+                "parts": {
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "name",
+                "size",
+                "parts"
+              ]
+            }
+          }
+        },
+        "required": [
+          "files"
+        ]
+      },
+      "tags": [
+        "kind:getter",
+        "safety:read-only"
+      ],
+      "maxResultBytes": 16777216
     },
     {
       "name": "@rightplace/agent-chat.deleteChat",

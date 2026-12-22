@@ -40,6 +40,12 @@ const SEEN_BACKFILL: &str = "UPDATE chats SET seen_at = last_used_at WHERE seen_
 const SKIPPED_FOLDERS: [&str; 3] = ["node_modules", "target", "dist"];
 /// The largest file `readFile` returns (a mention sent as embedded context).
 const MAX_READ_BYTES: u64 = 256 * 1024;
+/// A drop's files: how many, how large one may be, and how much all together
+/// (a method result is at most 16 MiB of base64).
+const MAX_DROP_FILES: usize = 10;
+const MAX_DROP_FILE_BYTES: u64 = 5 * 1024 * 1024;
+const MAX_DROP_BYTES: u64 = 11 * 1024 * 1024;
+const DROP_CHUNK_BYTES: u64 = 768 * 1024;
 
 rp_applet_guest::methods! {
     health => health,
@@ -50,6 +56,7 @@ rp_applet_guest::methods! {
     listFolders => list_folders,
     listEntries => list_entries,
     readFile => read_file,
+    readDrop => read_drop,
     archiveChat => archive_chat,
     startAgent => start_agent,
     sendToAgent => send_to_agent,
@@ -295,6 +302,48 @@ fn read_file(ctx: &Ctx, params: Value) -> R {
     Ok(json!({ "path": path, "text": text, "size": size }))
 }
 
+/// The files the person just dropped on the page. Core gives them once per
+/// drop, for this call only, and only to an Applet granted `fs:local:read`.
+/// A file that is too large comes with `parts: null`.
+fn read_drop(ctx: &Ctx, params: Value) -> R {
+    let receipt = text(&params, "receiptId")?;
+    let claimed = ctx.op("localFs.claimDrop", json!({ "receiptId": receipt }))?;
+    let files = claimed.get("files").unwrap_or(&claimed).as_array().cloned().unwrap_or_default();
+    let mut room = MAX_DROP_BYTES;
+    let mut out = Vec::new();
+    for file in files.iter().take(MAX_DROP_FILES) {
+        let opened = ctx.op("localFs.openRead", json!({ "leaseId": file["leaseId"] }))?;
+        let session = opened["sessionId"].as_str().ok_or_else(|| MethodError::coded("failed", "a dropped file could not be opened"))?.to_owned();
+        let size = opened["size"].as_u64().unwrap_or(u64::MAX);
+        let parts = if size > MAX_DROP_FILE_BYTES || size > room { Ok(Value::Null) } else { read_parts(ctx, &session) };
+        ctx.op("localFs.closeRead", json!({ "sessionId": session }))?;
+        let parts = parts?;
+        if !parts.is_null() {
+            room -= size;
+        }
+        out.push(json!({ "name": file["name"], "size": size, "parts": parts }));
+    }
+    Ok(json!({ "files": out }))
+}
+
+fn read_parts(ctx: &Ctx, session: &str) -> R {
+    let mut parts = Vec::new();
+    loop {
+        let chunk = ctx.op("localFs.readChunk", json!({ "sessionId": session, "bytes": DROP_CHUNK_BYTES }))?;
+        let data = chunk["data"].as_str().unwrap_or_default();
+        let eof = chunk["eof"] == true;
+        if data.is_empty() && !eof {
+            return Err(MethodError::coded("failed", "a dropped file could not be read to its end"));
+        }
+        if !data.is_empty() {
+            parts.push(json!(data));
+        }
+        if eof {
+            return Ok(Value::Array(parts));
+        }
+    }
+}
+
 fn send_to_agent(ctx: &Ctx, params: Value) -> R {
     let key = text(&params, "key")?;
     let message = params.get("text").and_then(Value::as_str).ok_or_else(|| bad("text is required"))?;
@@ -430,6 +479,29 @@ mod tests {
         let listed = list_entries(&ctx(), json!({})).unwrap();
         assert_eq!(listed["folders"], json!(["src"]));
         assert_eq!(listed["files"], json!([{ "name": "A.ts", "size": 9 }, { "name": "b.md", "size": 20 }]));
+    }
+
+    #[test]
+    fn a_drop_is_read_in_parts_and_a_large_file_comes_without_content() {
+        let reads = std::cell::Cell::new(0);
+        set_op_handler(move |name, params| Ok(match name {
+            "localFs.claimDrop" => {
+                assert_eq!(params["receiptId"], "r1");
+                json!([{ "name": "a.png", "leaseId": "l1", "path": "/d/a.png" }, { "name": "big.png", "leaseId": "l2", "path": "/d/big.png" }])
+            }
+            "localFs.openRead" if params["leaseId"] == "l1" => json!({ "sessionId": "s1", "size": 6 }),
+            "localFs.openRead" => json!({ "sessionId": "s2", "size": MAX_DROP_FILE_BYTES + 1 }),
+            "localFs.readChunk" => {
+                assert_eq!(params["sessionId"], "s1");
+                reads.set(reads.get() + 1);
+                json!({ "data": if reads.get() == 1 { "YWJj" } else { "ZGVm" }, "eof": reads.get() == 2 })
+            }
+            "localFs.closeRead" => Value::Null,
+            other => panic!("{other}"),
+        }));
+        let read = read_drop(&ctx(), json!({ "receiptId": "r1" })).unwrap();
+        assert_eq!(read["files"][0], json!({ "name": "a.png", "size": 6, "parts": ["YWJj", "ZGVm"] }));
+        assert_eq!(read["files"][1]["parts"], Value::Null);
     }
 
     #[test]

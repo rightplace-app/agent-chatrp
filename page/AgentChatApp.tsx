@@ -8,6 +8,7 @@ import { ProviderMark } from "./providerMarks.js";
 import { Spinner } from "./Spinner.js";
 import { PermissionCard } from "./PermissionCard.js";
 import { Thread } from "./Thread.js";
+import { nativeDrops as hearDrops, type NativeDrops } from "./nativeDrop.js";
 import { chatFolder, isOutside, projectRootFrom } from "./folders.js";
 import { openWebLink } from "./openLink.js";
 import type { ResolveImage } from "./remoteImages.js";
@@ -209,6 +210,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
   // providers are in; a chat that is gone leaves the new-chat page.
   const viewState = ctx.sdk.viewState;
   // Contexts dragged inside RightPlace onto the composer (feature-detected: older Core UI has none).
+  const nativeDrops = useMemo(() => hearDrops(ctx, `${A}.readDrop`, resourceId), [ctx, resourceId]);
   const dropContext = useMemo<ContextDropTarget | undefined>(() => {
     const ids = ctx.sdk.contextIds;
     return ids?.dropTarget ? (el, handlers) => ids.dropTarget(el, handlers) : undefined;
@@ -651,7 +653,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
         {error && <p className="comp-agent-chat-app__error px-4 py-2 wrap-anywhere text-destructive" role="alert">{error}</p>}
         {selected && session && current ? (
           <ChatView
-            session={session} state={current} dropContext={dropContext}
+            session={session} state={current} dropContext={dropContext} nativeDrops={nativeDrops}
             text={texts[session.key] ?? ""} onText={(t) => setTexts((prev) => ({ ...prev, [session.key]: t }))}
             agents={agents ?? []}
             openLink={openLink}
@@ -675,7 +677,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
             {agentsError ?? "No provider is turned on. Turn one on in Settings > Providers."}
           </div>
         ) : (
-          <div className="comp-agent-chat-new flex min-h-0 flex-1 flex-col justify-center px-4 pb-[12vh]" {...fileDrop(draftAttachRef)}>
+          <div className="comp-agent-chat-new flex min-h-0 flex-1 flex-col justify-center px-4 pb-[12vh]" {...fileDrop(draftAttachRef, !!nativeDrops)}>
             <div className="comp-agent-chat-new__column mx-auto w-full max-w-4xl">
               {draftAgent && (
                 <div className="comp-agent-chat-new__hello mb-6 flex flex-col items-center gap-2 text-center">
@@ -710,7 +712,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
                 listEntries={isOutside(draftCwd) ? undefined : (dir) => listEntriesIn(draftCwd, dir)}
                 onNewChat={newChat}
                 attachRef={draftAttachRef}
-                dropContext={dropContext}
+                dropContext={dropContext} nativeDrops={nativeDrops}
                 autoFocus
                 focusKey={newChatTick}
               />
@@ -744,8 +746,8 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
   );
 }
 
-function ChatView({ session, state, dropContext, text, onText, onSend, agents, openLink, resolveImage, listEntries, onNewChat, onRename }: {
-  dropContext?: ContextDropTarget;
+function ChatView({ session, state, dropContext, nativeDrops, text, onText, onSend, agents, openLink, resolveImage, listEntries, onNewChat, onRename }: {
+  dropContext?: ContextDropTarget; nativeDrops?: NativeDrops;
   session: AgentSession; state: SessionState; text: string; onText: (t: string) => void; onSend: (t: string, mentions: Mention[], attachments: PendingAttachment[]) => void; agents: AgentInfo[];
   openLink: (href: string) => void; resolveImage: ResolveImage | null; listEntries?: (dir: string) => Promise<EntryList>; onNewChat: () => void; onRename?: () => void;
 }) {
@@ -792,7 +794,7 @@ function ChatView({ session, state, dropContext, text, onText, onSend, agents, o
     </>
   ) : null;
   return (
-    <div className="comp-agent-chat-view flex min-h-0 flex-1 flex-col" {...fileDrop(attachRef)}>
+    <div className="comp-agent-chat-view flex min-h-0 flex-1 flex-col" {...fileDrop(attachRef, !!nativeDrops)}>
       <Thread key={session.key} items={items} agent={session.agent} live={state.phase === "turn"}
         followKey={`${state.phase}:${state.permissions.length}`} footer={footer} openLink={openLink} resolveImage={resolveImage} />
       <div className="comp-agent-chat-view__dock shrink-0 px-4 pt-2 pb-4">
@@ -800,7 +802,7 @@ function ChatView({ session, state, dropContext, text, onText, onSend, agents, o
           <Composer
             agents={agents} agentId={session.agent.id} state={state} session={session}
             text={text} onText={onText} onSend={onSend} autoFocus
-            listEntries={listEntries} onNewChat={onNewChat} onRename={onRename} attachRef={attachRef} dropContext={dropContext}
+            listEntries={listEntries} onNewChat={onNewChat} onRename={onRename} attachRef={attachRef} dropContext={dropContext} nativeDrops={nativeDrops}
           />
         </div>
       </div>
@@ -808,12 +810,12 @@ function ChatView({ session, state, dropContext, text, onText, onSend, agents, o
   );
 }
 
-/** Files dropped anywhere on the chat area go to the composer's attachments. */
-function fileDrop(attach: { current: ((files: File[]) => void) | null }) {
+/** Files dropped anywhere on the chat area go to the composer's attachments; with `native`, the host brings them (nativeDrop.ts). */
+function fileDrop(attach: { current: ((files: File[]) => void) | null }, native: boolean) {
   const hasFiles = (t: DataTransfer | null) => !!t && Array.from(t.types).includes("Files");
   return {
     onDragOver: (e: DragEvent) => { if (hasFiles(e.dataTransfer)) { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; } },
-    onDrop: (e: DragEvent) => { if (!hasFiles(e.dataTransfer)) return; e.preventDefault(); attach.current?.(Array.from(e.dataTransfer.files)); },
+    onDrop: (e: DragEvent) => { if (!hasFiles(e.dataTransfer)) return; e.preventDefault(); if (!native) attach.current?.(Array.from(e.dataTransfer.files)); },
   };
 }
 

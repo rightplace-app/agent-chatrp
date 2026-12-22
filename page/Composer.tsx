@@ -11,7 +11,9 @@ import { Spinner } from "./Spinner.js";
 import { FolderPicker } from "./FolderPicker.js";
 import { ModelPicker, selectOptions, splitModelName } from "./ModelPicker.js";
 import { mentionsInText, mentionToken, type Mention } from "./acp/prompt.js";
-import { kindOf, MAX_ATTACHMENTS, mimeOf, refusal, sizeProblem, type PendingAttachment } from "./acp/attachments.js";
+import type { NativeDrops } from "./nativeDrop.js";
+import { shrinkImage } from "./shrinkImage.js";
+import { kindOf, MAX_ATTACHMENTS, messageProblem, mimeOf, refusal, sizeProblem, type PendingAttachment } from "./acp/attachments.js";
 import { addChip, withContext, type ContextChip, type ContextDropTarget } from "./acp/contextChips.js";
 import { commandList, commandPrompt, entryList, triggerAt, type CommandItem, type EntryItem, type EntryList, type OwnCommandId } from "./commands.js";
 
@@ -41,6 +43,8 @@ export interface ComposerProps {
   attachRef?: { current: ((files: File[]) => void) | null };
   /** Makes the box a drop target for contexts dragged inside RightPlace (absent on older Core UI). */
   dropContext?: ContextDropTarget;
+  /** Files dropped from the desktop, when RightPlace's window takes the drop (see nativeDrop.ts). */
+  nativeDrops?: NativeDrops;
   /** The folders and files in a folder of the chat's folder (relative path, "" for the chat's folder), for "@". */
   listEntries?: (dir: string) => Promise<EntryList>;
   /** "/new": a new chat. */
@@ -66,7 +70,7 @@ export interface ComposerProps {
  * and its model are chips in the box. While the provider starts, its steps
  * show at the top of the box and typing stays open; a turn turns send into stop.
  */
-export function Composer({ agents, agentId, onPickProvider, state, session, text, onText, onTyping, onSend, attachRef, dropContext, listEntries, onNewChat, onRename, autoFocus, focusKey, folder = "", onPickFolder, listFolders, pickOutside, rootName = "Project folder" }: ComposerProps) {
+export function Composer({ agents, agentId, onPickProvider, state, session, text, onText, onTyping, onSend, attachRef, dropContext, nativeDrops, listEntries, onNewChat, onRename, autoFocus, focusKey, folder = "", onPickFolder, listFolders, pickOutside, rootName = "Project folder" }: ComposerProps) {
   const [choosingFolder, setChoosingFolder] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const mdRef = useRef<MarkdownInputRef>(null);
@@ -96,14 +100,15 @@ export function Composer({ agents, agentId, onPickProvider, state, session, text
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   /** Reads picked, dropped or pasted files into attachments (base64), within the size and count limits. */
-  const addFiles = useCallback((files: File[]) => {
-    if (!files.length) return;
+  const addFiles = useCallback((files: File[], alreadyRefused: string[] = []) => {
+    if (!files.length) { if (alreadyRefused.length) setAttachError(alreadyRefused.join(" · ")); return; }
     onTyping?.();
-    const problems: string[] = [];
-    const reads = files.map((file) => {
+    const problems: string[] = [...alreadyRefused];
+    const reads = files.map(async (picked) => {
+      const problem = sizeProblem(picked.name, picked.size, mimeOf(picked.name, picked.type));
+      if (problem) { problems.push(problem); return null; }
+      const file = await shrinkImage(picked, mimeOf(picked.name, picked.type));
       const mimeType = mimeOf(file.name, file.type);
-      const problem = sizeProblem(file.name, file.size, mimeType);
-      if (problem) { problems.push(problem); return Promise.resolve(null); }
       return new Promise<PendingAttachment | null>((resolve) => {
         const reader = new FileReader();
         reader.onload = () => {
@@ -126,13 +131,15 @@ export function Composer({ agents, agentId, onPickProvider, state, session, text
     });
   }, [onTyping]);
   if (attachRef) attachRef.current = addFiles;
+  useEffect(() => nativeDrops?.(({ files, problems }) => { setDragging(false); addFiles(files, problems); }), [nativeDrops, addFiles]);
   const agent = agents.find((a) => a.id === agentId) ?? session?.agent;
   const phase = state?.phase;
   const turn = phase === "turn";
   const caps = session ? session.promptCapabilities : { image: false, embeddedContext: false, known: false };
   const providerName = (agents.find((a) => a.id === agentId) ?? session?.agent)?.name ?? "This provider";
   const refusals = attachments.map((a) => refusal(a, caps, providerName));
-  const blocked = refusals.find((r) => r !== null) ?? null;
+  const refused = refusals.find((r) => r !== null);
+  const blocked = refused ? `${refused}. Remove it to send.` : messageProblem(attachments);
   // An ended or failed provider starts again for the message; after a sign-in
   // in the provider's own program, sending again is how the chat goes on.
   const canSendNow = () => phase !== "turn";
@@ -299,7 +306,7 @@ export function Composer({ agents, agentId, onPickProvider, state, session, text
       <div ref={boxRef} className={`comp-agent-chat-composer__box rounded-2xl border bg-card px-3 pt-3 pb-2 shadow-sm ${dragging || contextOver ? "comp-agent-chat-composer__box--drop border-primary" : "border-border"}`}
         onDragOver={(e) => { if (hasFiles(e.dataTransfer)) { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; setDragging(true); } }}
         onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false); }}
-        onDrop={(e) => { if (!hasFiles(e.dataTransfer)) return; e.preventDefault(); e.stopPropagation(); setDragging(false); addFiles(Array.from(e.dataTransfer.files)); }}>
+        onDrop={(e) => { if (!hasFiles(e.dataTransfer)) return; e.preventDefault(); e.stopPropagation(); setDragging(false); if (!nativeDrops) addFiles(Array.from(e.dataTransfer.files)); }}>
         {phase === "starting" && agent && (
           <div className="comp-agent-chat-composer__start mb-2 flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-border/60 px-1 pb-2" role="status">
             <Spinner size={14} className="comp-agent-chat-composer__spinner opacity-70" />
@@ -337,7 +344,7 @@ export function Composer({ agents, agentId, onPickProvider, state, session, text
         )}
         {(blocked || attachError) && (
           <div className="comp-agent-chat-composer__attach-note mb-1.5 px-1 wrap-anywhere text-destructive" role="alert">
-            {blocked ? `${blocked}. Remove it to send.` : attachError}
+            {blocked ?? attachError}
           </div>
         )}
         {mentioned.length > 0 && (

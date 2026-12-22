@@ -17,6 +17,16 @@ export interface PendingAttachment { id: string; name: string; mimeType: string;
 export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 export const MAX_FILE_BYTES = 1024 * 1024;
 export const MAX_ATTACHMENTS = 10;
+/** Core writes at most 1 MiB to a provider in one message; what is left is for the text and mentions. */
+export const MAX_MESSAGE_DATA = 960 * 1024;
+/** An image larger than this is made smaller when it is attached, so that a message can carry it. */
+export const SHRINK_IMAGE_BYTES = 350 * 1024;
+
+/** Why these attachments cannot go in one message, or null. */
+export function messageProblem(attachments: Pick<PendingAttachment, "data">[]): string | null {
+  const total = attachments.reduce((sum, a) => sum + a.data.length, 0);
+  return total > MAX_MESSAGE_DATA ? "The attachments are too large for one message. Remove one, or send them in separate messages." : null;
+}
 
 /** Image types agents take (ACP leaves the list to the agent; these are the common ones). */
 const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
