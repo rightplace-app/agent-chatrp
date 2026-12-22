@@ -21,7 +21,10 @@ test("with no provider on, the button opens Settings > Providers", async () => {
   fireEvent.click(await screen.findByRole("button", { name: "Set up providers" }));
   await waitFor(() => expect(open).toHaveBeenCalledWith("/settings/providers"));
   expect(screen.queryByText(/then choose Providers/)).toBeNull();
-  expect(screen.getByRole("list", { name: "Providers you can turn on" }).children).toHaveLength(8);
+  const list = screen.getByRole("list", { name: "Providers you can turn on" });
+  expect(list.children).toHaveLength(8);
+  expect(list.lastElementChild?.textContent?.trim()).toBe("RightPlace Agent");
+  expect(list.lastElementChild?.querySelectorAll("svg rect")).toHaveLength(8); // its own mark, not the generic robot
 });
 
 test.each([["does nothing", async () => null], ["refuses", async () => { throw new Error("Scope 'navigation:write' not granted"); }], ["is missing", undefined]])(

@@ -765,7 +765,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
           {chats.map((c) => (
             <button key={c.id} type="button" className={`comp-agent-chat-app__chat flex w-full items-center gap-2 truncate rounded px-2 py-1 text-left hover:bg-foreground/5 ${c.id === selected ? "bg-foreground/5" : ""}`}
               data-rp-id={c.id} data-rp-type="agent-chat.chat" data-rp-label={chatTitle(c)} onClick={() => { setListOpen(false); open(c); }}>
-              <ProviderMark icon={agentOf(c.agentId)?.icon} size={14} />
+              <ProviderMark icon={agentOf(c.agentId)?.icon ?? c.agentId} size={14} />
               <span className="truncate">{chatTitle(c)}</span>
             </button>
           ))}
