@@ -22,7 +22,21 @@ Four ideas were given:
 | 4 | Equals who talk, debates, a swarm | Technically yes | Only as a bounded review round with a decider | Free conversation between agents is where published systems fail: loops, cost, easy agreement. A round with a fixed number of turns and one decider keeps the benefit |
 
 Recommended first phase: **Agents** (idea 3). The person makes an agent once (name, picture, instructions, skills, default
-provider and model) and starts chats with it. Applet only, no Core change.
+provider and model) and calls it from any chat with `@name`. Applet only, no Core change.
+
+**Owner's direction, 2026-12-22 (after the first version of this document).** It changes sections 5.6, 6 and 7, and
+where an older sentence disagrees, this wins:
+
+- A chat stays an ordinary session, as today. It does not belong to an agent. Agents are **called from a chat**.
+- Calling an agent opens a child chat on that agent's provider. The child is an ordinary chat too, with the agent's
+  identity attached; the person can open it and write to it.
+- A "team run" and a "review round" are not screens or kinds of object. A run is a chat in which agents were called.
+  A round is one block inside a chat.
+- Sub-agents that a provider starts by itself are temporary agents. They show in the same places as called agents
+  (under the chat, in the chat), marked as temporary and read-only. They come after our own agents work well.
+- The interface has no screens to switch between: one sidebar (Agents, Chats) and one pane.
+- Sections 5.1 to 5.5 keep their rules. Where they say "lead", read "the chat that called"; where they say "run",
+  read "that chat with the agents called in it"; "roster" is the person's agents.
 
 ## 1. Evidence: the eight providers
 
@@ -325,26 +339,45 @@ What is **not** offered: an open room where agents talk until they are done, age
 conversation, or a swarm that divides its own work without a lead. Each of these is a failure mode in section 3 with no
 stop condition a person can understand.
 
-### 5.6 Provider-native sub-agents
+### 5.6 Temporary agents (a provider's own sub-agents)
 
-They stay as they are: a Claude Code chat can still use its own sub-agents, and they show inside that chat as tool
-calls, as today. Agent Chat does not try to list them as team members, because five providers show them five ways and
-the protocol does not let a client talk to them (1.3). The sidebar tree shows only chats Agent Chat owns. A later,
-separate improvement can show `subagent_update` children as read-only rows under a chat where a provider announces
-them.
+A provider can start sub-agents by itself (Claude Code's Agent tool, Codex's children, Antigravity's
+`invoke_subagent`). Agent Chat neither starts nor owns them. They are shown as **temporary agents** of the chat they
+run in, in the same list as the agents the person called, so that one chat shows everything working for it.
+
+| | A called agent (ours) | A temporary agent (the provider's) |
+|---|---|---|
+| Started by | The person, or the chat's model through our method | The provider, inside its own process |
+| Provider | The agent's own, any of the eight | The parent's provider only |
+| Identity | Saved: name, picture, instructions, skills, notes | The name the provider reports (for example "Explore") |
+| Its chat | An ordinary chat; can be opened and written to | A read-only view of what the provider reports; no composer |
+| Permission requests | Answered by the person, shown on the parent chat | The provider's own handling, as today |
+| After it ends | The chat stays | The row stays in that chat as finished; nothing else is kept |
+| Cost | Its own count, summed into the parent chat's total | Counted by the provider inside the parent's usage |
+
+What can be shown differs by provider and is stated as it is, never filled in: Claude Code marks each nested step with
+`parentToolUseId` (the steps can be grouped under the temporary agent); Codex announces children with
+`subagent_update`; Antigravity gives one opaque tool call (one row, no steps). The page has no handling of these marks
+today (checked 2026-12-22: no `parentToolUseId` or `subagent` in `page/`), so a temporary agent is a plain tool call
+until phase 3.
 
 ## 6. The interface
 
-See the mockups: [`mockups/agent-teams.html`](../mockups/agent-teams.html). Six screens, each also at a narrow width.
+See the mockup: [`mockups/agent-teams.html`](../mockups/agent-teams.html). One window, also at a narrow width. There are
+no screens to switch between.
 
-| Screen | What it shows |
+| Place | What it shows |
 |---|---|
-| Agents | The person's agents as rows: picture, name, role, default provider and model. "New agent". Starting a chat with one |
-| Edit agent | Name, picture, role; instructions (one text box); skills; default provider, model, mode; notes (folded). A line says how this provider receives the instructions. Details are folded |
-| Chat with an agent | The agent's picture and name where the provider's name is today; the provider and model stay as chips in the composer. "Delegate..." and "Continue with another provider" in the chat's menu |
-| Sidebar tree | A run is a row with its lead; children are indented under it with a state mark; "Needs you" count on the lead's row. Chats without a run look as today |
-| Team run | Members as cards (state, current step, tokens), the budget bar, the list of things waiting for the person, Stop all. Clicking a member opens its chat |
-| Review round | The question on top, one column per member (stacked on a narrow pane), the cross-reading under each, the decision at the bottom, and the turn and budget counters |
+| Sidebar, Agents | The person's saved agents, with "+" to add one. Clicking one opens it in the pane for editing. Temporary agents are never listed here |
+| Sidebar, Chats | Every chat, with "+" for a new one. A chat in which agents were called has them indented under it: called agents with their picture, temporary agents with a dashed outline, each with a state mark. A count on the chat's row says how many requests wait for the person |
+| Pane: an agent | Name, picture, role; instructions (one text box) and a line saying how this provider receives them; default provider, model, mode. Skills, notes and the fallback provider are folded |
+| Pane: a chat | The chat as today. `@name` in the composer (or the "@" button, or the menu) calls an agent. A called agent appears in the conversation as a card: who, what for, state, tokens, and its report when it comes. A temporary agent appears as the same card with a dashed outline and "Started by <provider>" |
+| Top of a chat with agents | One line: pictures, "3 agents, 2 temporary", and how many wait for the person. Requests from every agent of the chat are answered right under it. Opening the line lists the agents with state and tokens, the budget, and Stop all |
+| Pane: a called agent's chat | An ordinary chat with the agent's picture and name, a link back to the chat that called it, the brief, and a composer. Its menu has "Continue with another provider" and "Edit" |
+| Pane: a temporary agent | Read-only: who started it, its steps as the provider reports them, its result. No composer |
+| A review round | A block inside a chat, started by "Ask @A @B @C: question" or the menu: one column per agent (stacked on a narrow pane), the cross-reading under each, the decision under all, turn and budget counters. The decision is made by the chat that asked (its model did not argue) or by the person |
+
+A chat, a run and a round are therefore one thing, a chat; what differs is only what was called in it.
 
 Wording follows the app: "agent" is the person's saved profile; "provider" stays the program (Claude Code, Codex).
 Until now the Applet called providers "agents" in places (`listAgents`, "Agents" category); the user-facing word for
@@ -359,11 +392,11 @@ Each phase is useful alone. "Check" is through the real app on 라코인, in Dev
 
 | # | After it, the person can | Applet work | Core work | Check |
 |---|---|---|---|---|
-| **1. Agents** | Make and edit agents; start a chat with one; see its name and picture in the chat and the sidebar; change the model and keep the agent; export and import an agent file | Agent records in the Applet's state; Agents and Edit screens; identity text and the three ways (5.2); `agentProfileId` on a chat; skills as paths; the word "provider" in the interface | None | One agent started on each provider that is signed in: it answers with its name; change the model, ask again; edit the instructions, restart, ask again. Claude Code and Antigravity by way A/B, OpenCode and Devin by way C |
-| **2. Delegate** | From a chat, hand a brief to another agent on any provider; see the child under the parent in the sidebar; get its report back in the parent chat; answer children's permission requests from one place; a writing child works in its own worktree | `parentChatId`, the message table, sender on queue rows, `startChild` / `sendMessage` / `report` from the page; quiet sessions for a run's chats; tree; "Needs you" | None | A Claude Code parent, an Antigravity child and an OpenCode child in a test repository: brief, report, a permission request answered from the parent's view, two worktrees, close and reopen the app in the middle |
-| **3. Agents delegate** | Let a lead start children and exchange messages by itself, inside limits; see the run's members, cost and budget; stop everything | The methods as `tools[]`, `mcp: ["rightplace"]` at start, a skill that teaches them, caller check, limits and pause, run view, cost sums | None expected; verify that `caller().agent.conversation` is the chat id | A lead told "split this into two parts and delegate": children appear, limits pause the run at a low test budget, Stop all ends every process, a child's attempt to start a child is refused |
-| **4. Teams and review rounds** | Save a roster as a team; start a run from a team; put one question to several agents and get a decision | Team records, start dialog, round state machine (independent, cross-reading, decision), round view | None | A round of three providers on a real design question, decider is the person; then with an agent decider; stop at the turn limit |
-| **5. Memory and handover** | Agents keep notes across chats; continue a chat's work with another provider | `remember`, notes in the identity text, notes editor; handover summary and journal fallback; rpid in the handover | None | Teach an agent a fact in one chat, start a new chat on another provider, ask for it; hand a half-done task from Claude Code to Antigravity |
+| **1. Agents, called by the person** | Make and edit agents in the sidebar; call one from any chat with `@name`; see it under the chat and as a card in it; open its chat and write to it; get its report back in the calling chat; answer its permission requests on the calling chat; a writing agent works in its own worktree; export and import an agent file | Agent records in the Applet's state; the agent pane; identity text and the three ways (5.2); `agentProfileId` and `parentChatId` on a chat; the message table and `startChild` / `report` from the page; quiet sessions for called chats; the tree, the card, the line at the top; skills as paths; the word "provider" in the interface | None | From a Claude Code chat, call an Antigravity agent and an OpenCode agent in a test repository: each answers with its name, reports back, a permission request is answered on the calling chat, two worktrees; edit the instructions and call again; close and reopen the app in the middle |
+| **2. The chat's model calls agents** | Let the chat's own model call agents and exchange messages with them, inside limits; see cost and budget; stop everything | The methods as `tools[]`, `mcp: ["rightplace"]` at start, a skill that teaches them, caller check, limits and pause, cost sums | None expected; verify that `caller().agent.conversation` is the chat id | A chat told "split this into two parts and give them to Kai and Noor": the agents appear, limits pause at a low test budget, Stop all ends every process, a called agent's attempt to call another is refused |
+| **3. Temporary agents** | See the sub-agents a provider starts by itself in the same list and the same cards, read-only | Group Claude Code's nested steps by `parentToolUseId`; read Codex's `subagent_update`; one row for an opaque call; the read-only pane | None | Tell Claude Code to start three sub-agents: three temporary rows with their steps and tokens, finished rows stay; the same request on Codex and on Antigravity shows what each reports and nothing more |
+| **4. Review rounds and teams** | Put one question to several agents and get a decision, inside a chat; save a set of agents as a team and call it by one name | Round state machine (independent, cross-reading, decision), the round block; team records, `@team` | None | A round of three providers on a real design question decided by the person; then decided by the chat; stop at the turn limit |
+| **5. Memory and handover** | Agents keep notes across calls; continue a called agent's work with another provider | `remember`, notes in the identity text, notes editor; handover summary and journal fallback; rpid in the handover | None | Teach an agent a fact in one chat, call it from another chat on another provider, ask for it; hand a half-done task from Claude Code to Antigravity |
 
 
 ## 8. Decisions for the owner
