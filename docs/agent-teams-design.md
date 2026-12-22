@@ -484,10 +484,10 @@ Each phase is useful alone. "Check" is through the real app on 라코인, in Dev
 
 | # | Decision | Recommendation |
 |---|---|---|
-| A | Start with phase 1 (agents as saved profiles), then 2 | Yes |
-| B | "One agent across providers" means: same name, instructions, skills and notes, and the conversation is carried by a handover note, shown as "continued" | Accept. One session across providers is not possible with any of the eight |
+| A | Start with phase 1 (agents as saved profiles), then 2. Decided 2026-12-22 | Decided |
+| B | "One agent across providers" means: same name, instructions, skills and notes, and the conversation is carried by a handover note, shown as "continued". Decided 2026-12-22 | Decided |
 | C | Debates only as a review round with a fixed number of turns and one decider; no open room, no swarm without a lead. Decided 2026-12-22: the chat that asked decides, and the person can step in | Decided |
-| D | Agents may start other agents only as the lead of a run the person started, from that run's roster, two levels, four at once; only the person answers permission requests | Accept these defaults |
+| D | Agents may start other agents only as the lead of a run the person started, from that run's roster, two levels, four at once; only the person answers permission requests. Decided 2026-12-22 | Decided |
 | E | Decided 2026-12-22: the agent is a Resource of its own Applet and a data type whose value is its address; shared as a Resource; two memories; chats and sign-ins never shared (5.7) | Decided |
 | F | Decided 2026-12-22: the new Applet is `@rightplace/agent`, shown as "Agents" | Decided |
 
