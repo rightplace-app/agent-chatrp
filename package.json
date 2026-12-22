@@ -5,7 +5,8 @@
   "packageManager": "pnpm@10.21.0",
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "check:widths": "node tests/pane-width/run.mjs"
   },
   "dependencies": {
     "@rightplace/applet-sdk": "link:../../rightplace-project/apps/rightplace-applet-sdk",

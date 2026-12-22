@@ -285,7 +285,7 @@ export function Composer({ agents, agentId, onPickProvider, state, session, text
   const modelShort = modelFull ? splitModelName(modelFull).short : undefined;
 
   return (
-    <div className="comp-agent-chat-composer relative">
+    <div className="comp-agent-chat-composer @container relative min-w-0">
       {shown && (
         <ComposerMenu
           rows={shown.kind === "command" ? commandRows : entryRows}
@@ -312,7 +312,7 @@ export function Composer({ agents, agentId, onPickProvider, state, session, text
         {(attachments.length > 0 || contexts.length > 0) && (
           <div className="comp-agent-chat-composer__attachments mb-2 flex flex-wrap items-start gap-2">
             {contexts.map((c) => (
-              <span key={c.rpid} className="comp-agent-chat-composer__context-chip flex h-10 max-w-64 items-center gap-1.5 rounded-lg border border-border pr-1 pl-2"
+              <span key={c.rpid} className="comp-agent-chat-composer__context-chip flex h-10 max-w-[min(16rem,100%)] min-w-0 items-center gap-1.5 rounded-lg border border-border pr-1 pl-2"
                 data-rp-id={c.rpid} data-rp-type="agent-chat.context" data-rp-label={c.title} title={c.line}>
                 <Link2 size={14} className="comp-agent-chat-composer__context-kind shrink-0 opacity-70" aria-hidden />
                 <span className="comp-agent-chat-composer__context-title truncate">{c.title}</span>
@@ -322,7 +322,7 @@ export function Composer({ agents, agentId, onPickProvider, state, session, text
               </span>
             ))}
             {attachments.map((a, i) => (
-              <span key={a.id} className={`comp-agent-chat-composer__attachment relative flex items-center gap-1.5 rounded-lg border ${refusals[i] ? "comp-agent-chat-composer__attachment--refused border-destructive" : "border-border"} ${a.kind === "image" ? "p-0.5" : "h-10 max-w-56 pr-7 pl-2"}`}
+              <span key={a.id} className={`comp-agent-chat-composer__attachment relative flex items-center gap-1.5 rounded-lg border ${refusals[i] ? "comp-agent-chat-composer__attachment--refused border-destructive" : "border-border"} ${a.kind === "image" ? "p-0.5" : "h-10 max-w-[min(14rem,100%)] min-w-0 pr-7 pl-2"}`}
                 data-rp-id={a.id} data-rp-type="agent-chat.attachment" data-rp-label={a.name} title={refusals[i] ?? a.name}>
                 {a.kind === "image" ? (
                   <img className="comp-agent-chat-composer__thumb size-14 rounded-md object-cover" src={`data:${a.mimeType};base64,${a.data}`} alt={a.name} />
@@ -336,14 +336,14 @@ export function Composer({ agents, agentId, onPickProvider, state, session, text
           </div>
         )}
         {(blocked || attachError) && (
-          <div className="comp-agent-chat-composer__attach-note mb-1.5 px-1 text-destructive" role="alert">
+          <div className="comp-agent-chat-composer__attach-note mb-1.5 px-1 wrap-anywhere text-destructive" role="alert">
             {blocked ? `${blocked}. Remove it to send.` : attachError}
           </div>
         )}
         {mentioned.length > 0 && (
           <div className="comp-agent-chat-composer__mentions mb-1.5 flex flex-wrap gap-1.5">
             {mentioned.map((m) => (
-              <span key={m.path} className="comp-agent-chat-composer__mention flex h-6 max-w-72 items-center gap-1 rounded-md bg-foreground/5 pr-0.5 pl-1.5"
+              <span key={m.path} className="comp-agent-chat-composer__mention flex h-6 max-w-[min(18rem,100%)] min-w-0 items-center gap-1 rounded-md bg-foreground/5 pr-0.5 pl-1.5"
                 data-rp-id={m.path} data-rp-type={m.kind === "folder" ? "folder" : "file"} data-rp-label={m.path} title={m.path}>
                 {m.kind === "folder" ? <Folder size={13} className="shrink-0 opacity-70" /> : <File size={13} className="shrink-0 opacity-70" />}
                 <span className="truncate">{m.path}</span>
@@ -392,8 +392,8 @@ export function Composer({ agents, agentId, onPickProvider, state, session, text
         {hintShown && (
           <div className="comp-agent-chat-composer__hint px-1 opacity-70">/{hintShown.name} {hintShown.hint}</div>
         )}
-        <div className="comp-agent-chat-composer__row mt-1.5 flex items-center gap-1">
-          <button type="button" className="comp-agent-chat-composer__attach flex size-8 items-center justify-center rounded-lg hover:bg-foreground/5"
+        <div className="comp-agent-chat-composer__row mt-1.5 flex items-center gap-1 @max-[15rem]:flex-wrap">
+          <button type="button" className="comp-agent-chat-composer__attach flex size-8 shrink-0 items-center justify-center rounded-lg hover:bg-foreground/5"
             aria-label="Attach images or files" title="Attach images or files" onClick={() => fileInputRef.current?.click()}>
             <Paperclip size={16} className="opacity-70" />
           </button>
@@ -402,29 +402,29 @@ export function Composer({ agents, agentId, onPickProvider, state, session, text
             onChange={(e) => { addFiles(Array.from(e.target.files ?? [])); e.target.value = ""; }} />
           {modes.length > 0 && (
             <ChipMenu
-              className="comp-agent-chat-composer__mode" label="Mode"
-              trigger={<><Settings2 size={15} className="opacity-70" /><span>{modes.find((m) => m.value === currentMode)?.name ?? "Mode"}</span></>}
+              className="comp-agent-chat-composer__mode" label="Mode" title={modes.find((m) => m.value === currentMode)?.name}
+              trigger={<><Settings2 size={15} className="shrink-0 opacity-70" /><span className="truncate">{modes.find((m) => m.value === currentMode)?.name ?? "Mode"}</span></>}
               choices={modes} current={currentMode ?? undefined} onPick={setMode}
             />
           )}
-          <div className="flex-1" />
+          <div className="min-w-0 flex-1" />
           <button type="button"
-            className="comp-agent-chat-composer__provider flex h-8 min-w-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2 hover:bg-foreground/5"
+            className="comp-agent-chat-composer__provider flex h-8 max-w-full min-w-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2 hover:bg-foreground/5"
             aria-label="Provider and model" title={modelFull ? `${agent?.name ?? ""} · ${modelFull}` : agent?.name}
             onClick={() => { onTyping?.(); setPicking(true); }}>
             <ProviderMark icon={agent?.icon} size={16} />
             <span className="max-w-56 truncate">{modelShort ?? agent?.name ?? "Choose a provider"}</span>
-            {sideValue && <span className="comp-agent-chat-composer__provider-sub hidden opacity-70 sm:inline">{sideValue}</span>}
+            {sideValue && <span className="comp-agent-chat-composer__provider-sub hidden opacity-70 @xl:inline">{sideValue}</span>}
             <ChevronDown size={14} className="shrink-0 opacity-70" />
           </button>
           {turn ? (
-            <button type="button" className="comp-agent-chat-composer__stop ml-1 flex size-8 items-center justify-center rounded-full bg-destructive text-destructive-foreground"
+            <button type="button" className="comp-agent-chat-composer__stop ml-1 flex size-8 shrink-0 items-center justify-center rounded-full bg-destructive text-destructive-foreground"
               aria-label="Stop" title="Stop" onClick={() => void session?.cancel()}>
               <Square size={11} fill="currentColor" />
             </button>
           ) : (
             <button type="button"
-              className={`comp-agent-chat-composer__send ml-1 flex size-8 items-center justify-center rounded-full ${canSend ? "bg-primary text-primary-foreground" : "bg-foreground/10"}`}
+              className={`comp-agent-chat-composer__send ml-1 flex size-8 shrink-0 items-center justify-center rounded-full ${canSend ? "bg-primary text-primary-foreground" : "bg-foreground/10"}`}
               aria-label="Send" title={phase === "starting" ? "Send when ready" : "Send"} disabled={!canSend} onClick={send}>
               <ArrowUp size={16} strokeWidth={2.4} />
             </button>
@@ -433,13 +433,13 @@ export function Composer({ agents, agentId, onPickProvider, state, session, text
       </div>
       <div className="comp-agent-chat-composer__foot flex flex-wrap items-center gap-x-3 gap-y-1 px-2 pt-2 opacity-70">
         {onPickFolder && listFolders ? (
-          <button type="button" className="comp-agent-chat-composer__folder comp-agent-chat-composer__folder--pick -mx-1 flex h-6 items-center gap-1.5 whitespace-nowrap rounded-md px-1 hover:bg-foreground/5"
+          <button type="button" className="comp-agent-chat-composer__folder comp-agent-chat-composer__folder--pick -mx-1 flex h-6 max-w-full min-w-0 items-center gap-1.5 whitespace-nowrap rounded-md px-1 hover:bg-foreground/5"
             title={`Folder the provider runs in: ${folder || rootName}`} onClick={() => setChoosingFolder(true)}>
-            <Folder size={14} />{folder ? folderName(folder) : rootName}<ChevronDown size={13} />
+            <Folder size={14} className="shrink-0" /><span className="truncate">{folder ? folderName(folder) : rootName}</span><ChevronDown size={13} className="shrink-0" />
           </button>
         ) : state?.cwd ? (
-          <span className="comp-agent-chat-composer__folder flex items-center gap-1.5 whitespace-nowrap" title={`${state.cwd} (a chat keeps the folder it started in)`}>
-            <Folder size={14} />{folderName(state.cwd)}
+          <span className="comp-agent-chat-composer__folder flex max-w-full min-w-0 items-center gap-1.5 whitespace-nowrap" title={`${state.cwd} (a chat keeps the folder it started in)`}>
+            <Folder size={14} className="shrink-0" /><span className="truncate">{folderName(state.cwd)}</span>
           </span>
         ) : null}
         <span className="comp-agent-chat-composer__status ml-auto flex items-center gap-1.5 whitespace-nowrap">{statusText(state)}</span>
@@ -488,7 +488,7 @@ function ComposerMenu({ rows, kind, active, providerName, loading, emptyText, on
               data-rp-id={id} data-rp-type={type} data-rp-label={label}
               onMouseMove={() => { if (index !== active) onHover(index); }} onClick={() => onChoose(index)}>
               {"source" in row ? null : row.kind === "folder" ? <Folder size={14} className="shrink-0 opacity-70" /> : <File size={14} className="shrink-0 opacity-70" />}
-              <span className="comp-agent-chat-composer__menu-name shrink-0 font-medium">{label}</span>
+              <span className="comp-agent-chat-composer__menu-name max-w-full min-w-0 shrink-0 truncate font-medium">{label}</span>
               {"source" in row && <span className="comp-agent-chat-composer__menu-desc min-w-0 truncate opacity-70">{row.description}</span>}
               {"source" in row || !row.path.includes("/") || row.self ? null : (
                 <span className="comp-agent-chat-composer__menu-desc ml-auto min-w-0 truncate opacity-70">{row.path.slice(0, row.path.lastIndexOf("/", row.path.length - 2) + 1)}</span>
@@ -513,20 +513,20 @@ export function Elapsed({ since }: { since: number }) {
 
 function StartStep({ done, now, children }: { done: boolean; now: boolean; children: ReactNode }) {
   return (
-    <span className={`comp-agent-chat-composer__step flex items-center gap-1 ${now ? "font-medium" : "opacity-70"}`}>
+    <span className={`comp-agent-chat-composer__step flex min-w-0 items-center gap-1 wrap-anywhere ${now ? "font-medium" : "opacity-70"}`}>
       {done && <Check size={14} />}{children}
     </span>
   );
 }
 
-function ChipMenu({ className, label, trigger, choices, current, onPick }: {
-  className: string; label: string; trigger: ReactNode; choices: Choice[]; current?: string; onPick: (value: string) => void;
+function ChipMenu({ className, label, title, trigger, choices, current, onPick }: {
+  className: string; label: string; title?: string; trigger: ReactNode; choices: Choice[]; current?: string; onPick: (value: string) => void;
 }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <button type="button" className={`${className} flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg px-2 hover:bg-foreground/5 data-[state=open]:bg-foreground/5`} aria-label={label}>
-          {trigger}<ChevronDown size={14} className="opacity-70" />
+        <button type="button" className={`${className} flex h-8 max-w-full min-w-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2 hover:bg-foreground/5 data-[state=open]:bg-foreground/5`} aria-label={label} title={title}>
+          {trigger}<ChevronDown size={14} className="shrink-0 opacity-70" />
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent side="top" align="start" className={`${className}-menu min-w-44`}>

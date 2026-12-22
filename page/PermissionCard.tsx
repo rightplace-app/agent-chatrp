@@ -38,7 +38,7 @@ export function PermissionCard({ title, options, onAnswer }: { title: string; op
       <div ref={optionsRef} className="comp-agent-chat-view__permission-options mt-2 flex flex-wrap gap-2">
         {options.map((option) => (
           <Button key={option.optionId} size="sm" variant={option.kind.startsWith("allow") ? "default" : "outline"}
-            className="comp-agent-chat-view__permission-option h-auto min-h-8 max-w-full whitespace-normal break-words py-1.5 text-left"
+            className="comp-agent-chat-view__permission-option h-auto min-h-8 max-w-full whitespace-normal wrap-anywhere py-1.5 text-left"
             onClick={() => onAnswer(option.optionId)}>
             {option.name}
           </Button>

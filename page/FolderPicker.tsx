@@ -98,15 +98,15 @@ export function FolderPicker({ open, onClose, value, onPick, listFolders, rootNa
         )}
       </div>
       {(outsideError || outside) && (
-        <p className={`comp-agent-chat-folders__outside-note shrink-0 break-words border-b border-border px-4 py-2 ${outsideError ? "text-destructive" : ""}`} role={outsideError ? "alert" : undefined}>
+        <p className={`comp-agent-chat-folders__outside-note shrink-0 wrap-anywhere border-b border-border px-4 py-2 ${outsideError ? "text-destructive" : ""}`} role={outsideError ? "alert" : undefined}>
           {outsideError ?? <>Now using <span className="font-medium">{value}</span>, outside the project.</>}
         </p>
       )}
       <nav className="comp-agent-chat-folders__crumbs flex shrink-0 flex-wrap items-center gap-0.5 border-b border-border px-3 py-1.5" aria-label="Folder path">
         {[rootName, ...parts].map((name, i) => (
-          <span key={i} className="flex items-center gap-0.5">
+          <span key={i} className="flex max-w-full min-w-0 items-center gap-0.5">
             {i > 0 && <ChevronRight size={13} className="opacity-70" />}
-            <button type="button" className={`comp-agent-chat-folders__crumb rounded-md px-1.5 py-0.5 hover:bg-foreground/5 ${i === parts.length ? "font-medium" : "opacity-70"}`}
+            <button type="button" className={`comp-agent-chat-folders__crumb min-w-0 truncate rounded-md px-1.5 py-0.5 hover:bg-foreground/5 ${i === parts.length ? "font-medium" : "opacity-70"}`}
               onClick={() => setPath(parts.slice(0, i).join("/"))}>
               {name}
             </button>
@@ -134,9 +134,9 @@ export function FolderPicker({ open, onClose, value, onPick, listFolders, rootNa
           );
         })}
       </div>
-      <div className="comp-agent-chat-folders__foot flex shrink-0 items-center gap-2 border-t border-border px-4 py-2.5">
-        <span className="min-w-0 truncate opacity-70">{path ? path : rootName}</span>
-        <Button variant="ghost" size="sm" className="ml-auto" onClick={onClose}>Cancel</Button>
+      <div className="comp-agent-chat-folders__foot flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-border px-4 py-2.5">
+        <span className="mr-auto max-w-full min-w-0 truncate opacity-70">{path ? path : rootName}</span>
+        <Button variant="ghost" size="sm" onClick={onClose}>Cancel</Button>
         <Button size="sm" className="comp-agent-chat-folders__use" onClick={() => choose(path)}>Use this folder</Button>
       </div>
     </Modal>

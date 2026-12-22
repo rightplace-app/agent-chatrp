@@ -193,7 +193,7 @@ export function Thread({ items, agent, live, followKey, footer, openLink, resolv
     <div className="comp-agent-chat-thread relative min-h-0 flex-1">
       <div ref={scrollRef} onScroll={onScroll} onWheel={onWheel}
         className={`comp-agent-chat-thread__scroll absolute inset-0 overflow-y-auto pt-6 pr-4 pb-4 [overflow-anchor:none] ${prompts.length > 1 ? "pl-9" : "pl-4"}`}>
-        <div ref={contentRef} className="comp-agent-chat-thread__column mx-auto w-full max-w-4xl">
+        <div ref={contentRef} className="comp-agent-chat-thread__column mx-auto w-full max-w-4xl wrap-anywhere">
           {hidden > 0 && (
             <div className="comp-agent-chat-thread__earlier flex justify-center pb-4">
               <Button variant="ghost" size="sm" className="comp-agent-chat-thread__earlier-button opacity-70" onClick={loadEarlier}>
@@ -230,7 +230,7 @@ export function Thread({ items, agent, live, followKey, footer, openLink, resolv
       )}
       {hasNew && (
         <Button size="sm" variant="secondary" onClick={jumpToBottom}
-          className="comp-agent-chat-thread__new absolute bottom-3 left-1/2 -translate-x-1/2 gap-1.5 rounded-full shadow-md">
+          className="comp-agent-chat-thread__new absolute bottom-3 left-1/2 max-w-[calc(100%-1rem)] -translate-x-1/2 gap-1.5 rounded-full shadow-md">
           <ArrowDown size={14} />New content below
         </Button>
       )}
@@ -293,10 +293,10 @@ const RunView = memo(function RunView({ items, live, openLink }: { items: ChatIt
     <div className="comp-agent-chat-item comp-agent-chat-item--run" data-rp-id={items[0].id} data-rp-type="agent-chat.steps" data-rp-label={`${items.length} steps`}>
       <Toggle open={open} onClick={() => setOpen((o) => !o)}>
         <ListChecks size={14} className="shrink-0" />
-        <span className="comp-agent-chat-item__label shrink-0">{running ? "Working" : "Worked"} · {items.length} steps</span>
-        <span className="comp-agent-chat-item__kinds min-w-0 truncate">{stepSummary(items)}</span>
+        <span className="comp-agent-chat-item__label min-w-0 truncate">{running ? "Working" : "Worked"} · {items.length} steps</span>
+        <span className="comp-agent-chat-item__kinds min-w-0 shrink-[999] truncate">{stepSummary(items)}</span>
         {running && <Spinner size={12} />}
-        {failed > 0 && <span className="comp-agent-chat-item__failed shrink-0 text-destructive">{failed} failed</span>}
+        {failed > 0 && <span className="comp-agent-chat-item__failed min-w-0 truncate text-destructive">{failed} failed</span>}
       </Toggle>
       {open && (
         <div className="comp-agent-chat-item__steps mt-1 space-y-1 border-l-2 border-border pl-3">
@@ -320,7 +320,7 @@ function PromptBubble({ item }: { item: Extract<ChatItem, { kind: "user" }> }) {
       {contexts.length > 0 && (
         <div className="comp-agent-chat-thread__contexts flex max-w-[80%] flex-wrap justify-end gap-1.5">
           {contexts.map((c) => (
-            <span key={c.rpid} className="comp-agent-chat-thread__context-chip flex h-10 max-w-64 items-center gap-1.5 rounded-lg border border-border px-2"
+            <span key={c.rpid} className="comp-agent-chat-thread__context-chip flex h-10 max-w-[min(16rem,100%)] min-w-0 items-center gap-1.5 rounded-lg border border-border px-2"
               data-rp-id={c.rpid} data-rp-type="agent-chat.context" data-rp-label={c.title} title={c.line}>
               <Link2 size={14} className="comp-agent-chat-thread__context-kind shrink-0 opacity-70" aria-hidden />
               <span className="comp-agent-chat-thread__context-title truncate">{c.title}</span>
@@ -331,20 +331,20 @@ function PromptBubble({ item }: { item: Extract<ChatItem, { kind: "user" }> }) {
       {images.length > 0 && (
         <div className="comp-agent-chat-item__attachments flex max-w-[80%] flex-wrap justify-end gap-1.5">
           {images.map((a) => (
-            <ImageView key={a.id} src={a.dataUrl!} alt={a.name} className="comp-agent-chat-item__thumb h-24 w-auto max-w-60 rounded-lg border border-border object-cover" />
+            <ImageView key={a.id} src={a.dataUrl!} alt={a.name} className="comp-agent-chat-item__thumb h-24 w-auto max-w-[min(15rem,100%)] rounded-lg border border-border object-cover" />
           ))}
         </div>
       )}
       {files.length > 0 && (
         <div className="comp-agent-chat-item__files flex max-w-[80%] flex-wrap justify-end gap-1.5">
           {files.map((a) => (
-            <span key={a.id} className="comp-agent-chat-item__file flex max-w-60 items-center gap-1 rounded-md border border-border px-2 py-0.5" title={a.name}>
+            <span key={a.id} className="comp-agent-chat-item__file flex max-w-[min(15rem,100%)] min-w-0 items-center gap-1 rounded-md border border-border px-2 py-0.5" title={a.name}>
               <Paperclip size={12} className="shrink-0" /><span className="truncate">{a.name}</span>
             </span>
           ))}
         </div>
       )}
-      {rest && <div className="comp-agent-chat-item__text max-w-[80%] whitespace-pre-wrap break-words rounded-2xl bg-foreground/5 px-3.5 py-2">{rest}</div>}
+      {rest && <div className="comp-agent-chat-item__text max-w-[80%] whitespace-pre-wrap wrap-anywhere rounded-2xl bg-foreground/5 px-3.5 py-2">{rest}</div>}
     </div>
   );
 }
@@ -411,7 +411,7 @@ const StepView = memo(function StepView({ item, live, openLink, bare = false }: 
       return <PromptBubble item={item} />;
     case "agent":
       return (
-        <div className="comp-agent-chat-item comp-agent-chat-item--agent min-w-0 break-words"
+        <div className="comp-agent-chat-item comp-agent-chat-item--agent min-w-0"
           data-rp-id={item.id} data-rp-type="agent-chat.message" data-rp-label={item.text.slice(0, 80)}>
           <Markdown id={item.id} text={item.text} live={live} openLink={openLink} />
         </div>
@@ -482,7 +482,7 @@ function ToolRow({ item }: { item: Extract<ChatItem, { kind: "tool" }> }) {
       <Icon size={14} className="shrink-0" />
       <span className="comp-agent-chat-item__title min-w-0 truncate">{item.title}</span>
       {running && <Spinner size={12} />}
-      {failed && <span className="comp-agent-chat-item__failed shrink-0 text-destructive">Failed</span>}
+      {failed && <span className="comp-agent-chat-item__failed min-w-0 truncate text-destructive">Failed</span>}
     </>
   );
   return (

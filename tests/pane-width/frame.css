@@ -1,0 +1,7 @@
+@import "tailwindcss";
+@import "../../../../rightplace-project/apps/rightplace-core/src/styles/theme-tokens.css";
+@source "../../page";
+@source "../../../../rightplace-project/packages/ui/src";
+@source "../../../../rightplace-project/packages/markdown-editor/src";
+@custom-variant dark (&:is(.dark *));
+:root { --toolbar-height: 32px } html,body { margin:0; height:100%; font-size:14px; background: var(--background); color: var(--foreground) } #root { height:100% }

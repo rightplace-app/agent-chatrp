@@ -1,0 +1,48 @@
+// Mounts the real page with a fixed session in a pane of this frame's width and reports what is drawn outside it.
+import "./frame.css";
+import { mount } from "../../page/mount.js";
+const q = new URLSearchParams(location.search);
+const chat = q.get("chat") === "1";
+const chats = [{ id: "c1", agentId: "claude", agentSessionId: "s", title: "A chat with a rather long title that does not fit", createdAt: 1, lastUsedAt: Date.now() }];
+const A = "@rightplace/agent-chat.";
+const agents = [{ id: "claude", name: "Claude Code Agent", icon: "claude", version: "2.1.18-beta" }];
+const ctx: any = { resourceId: "r1", methods: { [A + "listAgents"]: async () => ({ agents }), [A + "listChats"]: async () => ({ chats }), [A + "listFolders"]: async () => ({ folders: ["a-folder-with-a-rather-long-name-inside-the-project"] }) },
+  sdk: { events: { listen: async () => () => {}, emit: async () => {} },
+    viewState: { get: async (k: string) => (chat && k === "lastChatId" ? "c1" : null), set: async () => {}, delete: async () => {} },
+    workspaces: { updateTab: async () => {}, ...(q.get("list") === "1" ? {} : { setSidebar: async () => true, onSidebarAction: () => () => {} }) } } };
+mount(document.getElementById("root")!, ctx);
+const sleep = (n: number) => new Promise((r) => setTimeout(r, n));
+(async () => {
+  const typed = q.get("text") ?? "hi";
+  await sleep(500);
+  if (!chat && q.get("phase")) {
+    const ta: any = document.querySelector("[contenteditable=true], textarea");
+    if (ta?.tagName === "TEXTAREA") { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(ta, typed); ta.dispatchEvent(new Event("input", { bubbles: true })); }
+    else if (ta) { ta.focus(); document.execCommand("insertText", false, typed); }
+  }
+  if (q.get("open")) for (const b of document.querySelectorAll<HTMLElement>(".comp-agent-chat-item__toggle, .comp-agent-chat-section__more")) b.click();
+  await sleep(700);
+  if (q.get("open")) for (const b of document.querySelectorAll<HTMLElement>(".comp-agent-chat-item__steps .comp-agent-chat-item__toggle")) b.click();
+  await sleep(500);
+  const click = q.get("click");
+  if (click) { document.querySelector<HTMLElement>({ list: ".comp-agent-chat-app__list-toggle", model: ".comp-agent-chat-composer__provider", folder: ".comp-agent-chat-composer__folder--pick" }[click] ?? "none")?.click(); await sleep(600); }
+  // Every element drawn past the pane, unless an ancestor (inside the page) clips or scrolls it.
+  const W = document.getElementById("root")!.clientWidth, out: any[] = [];
+  const names = (e: Element) => (typeof e.className === "string" ? e.className.split(" ").find((c) => c.includes("comp-") ) : "") || e.tagName.toLowerCase();
+  for (const e of document.querySelectorAll("#root *, .comp-modal, .comp-modal *")) {
+    const r = e.getBoundingClientRect(); if (!r.width || !r.height) continue;
+    let right = r.right, left = r.left;
+    for (let p = e.parentElement; p && p.id !== "root" && p !== document.body; p = p.parentElement) {
+      if (!p.classList.contains("comp-agent-chat-app") && getComputedStyle(p).overflowX !== "visible") { const c = p.getBoundingClientRect(); if (right > c.right) right = c.right; left = Math.max(left, c.left); }
+    }
+    if (right > W + 0.5 || left < -0.5) out.push([names(e), Math.round(r.left), Math.round(r.right)]);
+  }
+  const box = document.querySelector(".comp-agent-chat-composer__box")?.getBoundingClientRect();
+  const row = document.querySelector(".comp-agent-chat-composer__row") as HTMLElement | null;
+  // Scrolling boxes that hide part of the page sideways.
+  const hid = [...document.querySelectorAll<HTMLElement>("#root .comp-agent-chat-thread__scroll, #root main, #root .comp-agent-chat-composer__box, .comp-modal, .comp-agent-chat-picker__main, .comp-agent-chat-picker__models")].filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => names(e) + ":" + e.scrollWidth + ">" + e.clientWidth);
+  const sc = document.querySelector(".comp-agent-chat-thread__scroll"); const wide: any[] = [];
+  if (sc && sc.scrollWidth > sc.clientWidth + 1) for (const e of sc.querySelectorAll("*")) if (e.getBoundingClientRect().right > sc.getBoundingClientRect().right + 1) wide.push(names(e) + "<" + names(e.parentElement!));
+  parent.postMessage({ q: location.search, wide: wide.slice(0, 6), w: W, box: box && [Math.round(box.left), Math.round(box.right)], row: row && [row.scrollWidth, row.clientWidth], n: out.length, out: out.slice(0, 5), hid }, "*");
+})();
+window.addEventListener("error", (e) => parent.postMessage({ q: location.search, err: String(e.message) }, "*"));

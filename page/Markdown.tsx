@@ -53,7 +53,7 @@ const components: Components = {
   ol: ({ children, start }) => <ol start={start} className="my-2 list-decimal space-y-1 pl-5">{children}</ol>,
   li: ({ children }) => <li className="leading-relaxed">{children}</li>,
   table: ({ children }) => (
-    <div className="my-3 overflow-x-auto rounded-md border border-border">
+    <div className="my-3 overflow-x-auto rounded-md border wrap-break-word border-border">
       <table className="w-full border-collapse text-left">{children}</table>
     </div>
   ),

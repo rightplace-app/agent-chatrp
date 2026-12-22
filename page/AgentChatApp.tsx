@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { useSidebarHost, type AppletCtx, type SidebarAction, type SidebarHostMenuPresenter, type SidebarModel } from "@rightplace/applet-sdk/v2";
-import { Archive, ArchiveRestore, Pencil, Trash2 } from "lucide-react";
+import { Archive, ArchiveRestore, PanelLeft, Pencil, Trash2 } from "lucide-react";
 import { Button, ConfirmDialog, Input, Modal } from "@rightplace/ui";
 import { AgentSession, forgetChat, WRITTEN_EVENT, type AgentInfo, type SessionHost, type SessionState } from "./acp/session.js";
 import { Composer, Elapsed } from "./Composer.js";
@@ -573,6 +573,8 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
   }, [chats, open, newChat, states, archive, toggleArchived]);
   const { hostSidebar } = useSidebarHost({ ctx, model, onAction });
 
+  // In a narrow pane the page's own chat list (hosts without a sidebar) opens over the chat instead of beside it.
+  const [listOpen, setListOpen] = useState(false);
   const chat = selected ? chats.find((c) => c.id === selected) : undefined;
 
   // The tab shows the open chat: its title and its provider's mark; "New chat"
@@ -611,33 +613,42 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
   const draftAgent = agentOf(draftAgentId ?? undefined);
 
   return (
-    <div className="comp-agent-chat-app flex h-full min-h-0">
+    <div className="comp-agent-chat-app @container relative flex h-full min-h-0 w-full min-w-0 overflow-hidden">
       {!hostSidebar && (
-        <aside className="comp-agent-chat-app__aside w-60 shrink-0 overflow-auto border-r border-border/40 p-2">
-          <Button size="sm" className="comp-agent-chat-app__new w-full" onClick={newChat}>New chat</Button>
+        <>
+        {listOpen && <div className="comp-agent-chat-app__shade absolute inset-0 z-30 bg-background/70 @2xl:hidden" aria-hidden onClick={() => setListOpen(false)} />}
+        <aside id="comp-agent-chat-list" className={`comp-agent-chat-app__aside w-60 max-w-[85%] shrink-0 overflow-auto border-r border-border/40 bg-background p-2 @2xl:static @2xl:block ${listOpen ? "comp-agent-chat-app__aside--open absolute inset-y-0 left-0 z-40" : "hidden"}`}>
+          <Button size="sm" className="comp-agent-chat-app__new w-full" onClick={() => { setListOpen(false); newChat(); }}>New chat</Button>
           {chats.map((c) => (
             <button key={c.id} type="button" className={`comp-agent-chat-app__chat flex w-full items-center gap-2 truncate rounded px-2 py-1 text-left hover:bg-foreground/5 ${c.id === selected ? "bg-foreground/5" : ""}`}
-              data-rp-id={c.id} data-rp-type="agent-chat.chat" data-rp-label={chatTitle(c)} onClick={() => open(c)}>
+              data-rp-id={c.id} data-rp-type="agent-chat.chat" data-rp-label={chatTitle(c)} onClick={() => { setListOpen(false); open(c); }}>
               <ProviderMark icon={agentOf(c.agentId)?.icon} size={14} />
               <span className="truncate">{chatTitle(c)}</span>
             </button>
           ))}
         </aside>
+        </>
       )}
       <main className="comp-agent-chat-app__main flex min-w-0 flex-1 flex-col">
         <div className="comp-agent-chat-app__toolbar flex shrink-0 items-center gap-2 border-b border-border/40 px-3" style={{ height: "var(--toolbar-height)" }}>
-          <span className="comp-agent-chat-app__title truncate font-medium">{chat ? chatTitle(chat) : "New chat"}</span>
+          {!hostSidebar && (
+            <button type="button" className="comp-agent-chat-app__list-toggle -ml-1 flex size-6 shrink-0 items-center justify-center rounded hover:bg-foreground/5 @2xl:hidden"
+              aria-label="Chats" title="Chats" aria-expanded={listOpen} aria-controls="comp-agent-chat-list" onClick={() => setListOpen((v) => !v)}>
+              <PanelLeft size={15} className="opacity-70" />
+            </button>
+          )}
+          <span className="comp-agent-chat-app__title min-w-0 truncate font-medium">{chat ? chatTitle(chat) : "New chat"}</span>
           {session && (
-            <span className="comp-agent-chat-app__provider ml-auto flex items-center gap-1.5 whitespace-nowrap opacity-70">
+            <span className="comp-agent-chat-app__provider ml-auto flex min-w-0 items-center gap-1.5 opacity-70 @max-xs:hidden">
               <ProviderMark icon={session.agent.icon} size={14} />
-              {session.agent.name}{session.agent.version ? ` ${session.agent.version}` : ""}
+              <span className="truncate">{session.agent.name}{session.agent.version ? ` ${session.agent.version}` : ""}</span>
             </span>
           )}
           {session && (
-            <Button variant="ghost" size="sm" className="comp-agent-chat-app__close h-6" onClick={() => void closeChat(session.key)}>Close</Button>
+            <Button variant="ghost" size="sm" className="comp-agent-chat-app__close h-6 shrink-0 @max-xs:ml-auto" onClick={() => void closeChat(session.key)}>Close</Button>
           )}
         </div>
-        {error && <p className="comp-agent-chat-app__error px-4 py-2 text-destructive" role="alert">{error}</p>}
+        {error && <p className="comp-agent-chat-app__error px-4 py-2 wrap-anywhere text-destructive" role="alert">{error}</p>}
         {selected && session && current ? (
           <ChatView
             session={session} state={current} dropContext={dropContext}
@@ -671,13 +682,13 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
                   <span className="comp-agent-chat-new__mark flex size-10 items-center justify-center rounded-xl bg-foreground/5">
                     <ProviderMark icon={draftAgent.icon} size={24} />
                   </span>
-                  <span className="comp-agent-chat-new__title text-xl font-semibold tracking-tight">
+                  <span className="comp-agent-chat-new__title max-w-full wrap-anywhere text-xl font-semibold tracking-tight">
                     {draftState?.phase === "starting" ? `Starting ${draftAgent.name}`
                       : draftState?.phase === "failed" ? `${draftAgent.name} could not start`
                       : `Chat with ${draftAgent.name}`}
                   </span>
                   {draftState?.phase === "failed" && draftState.error && (
-                    <p className="comp-agent-chat-new__error max-w-2xl whitespace-pre-wrap break-words text-left text-destructive" role="alert">{draftState.error}</p>
+                    <p className="comp-agent-chat-new__error max-w-[min(42rem,100%)] whitespace-pre-wrap wrap-anywhere text-left text-destructive" role="alert">{draftState.error}</p>
                   )}
                 </div>
               )}
@@ -768,7 +779,7 @@ function ChatView({ session, state, dropContext, text, onText, onSend, agents, o
       {state.authMethods.length > 0 && state.phase === "auth" && (
         <div className="comp-agent-chat-view__auth flex flex-wrap gap-2">
           {state.authMethods.filter((m) => m.type !== "terminal").map((m) => (
-            <Button key={m.id} size="sm" variant="outline" onClick={() => void session.authenticate(m.id)}>{m.name}</Button>
+            <Button key={m.id} size="sm" variant="outline" className="comp-agent-chat-view__auth-method h-auto min-h-8 max-w-full whitespace-normal wrap-anywhere py-1.5 text-left" onClick={() => void session.authenticate(m.id)}>{m.name}</Button>
           ))}
         </div>
       )}
