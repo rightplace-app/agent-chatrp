@@ -5,7 +5,7 @@ const q = new URLSearchParams(location.search);
 const chat = q.get("chat") === "1";
 const chats = [{ id: "c1", agentId: "claude", agentSessionId: "s", title: "A chat with a rather long title that does not fit", createdAt: 1, lastUsedAt: Date.now() }];
 const A = "@rightplace/agent-chat.";
-const agents = [{ id: "claude", name: "Claude Code Agent", icon: "claude", version: "2.1.18-beta" }, ...(q.get("local") ? [{ id: "opencode", name: "OpenCode", icon: "opencode", version: "2.6.6" }, { id: "local:Qwen/q", name: "Qwen2.5-0.5B-Instruct-GGUF", icon: "local-model", kind: "localModel" }, { id: "local:ibm/g", name: "granite-4.0-h-micro-GGUF", icon: "local-model", kind: "localModel" }] : [])];
+const agents = [{ id: "claude", name: "Claude Code Agent", icon: "claude", version: "2.1.18-beta" }];
 // size=160, width=full, font=Georgia: the saved appearance; settings=1: the Appearance section instead of the chat.
 const look = JSON.stringify({ textSize: Number(q.get("size") ?? 120), width: q.get("width") ?? "medium", font: q.get("font") ?? "", codeFont: "" });
 // queue=1: messages wait, paused with the longest reason; git=1: the folder is in a repository with worktrees.
@@ -40,7 +40,6 @@ const sleep = (n: number) => new Promise((r) => setTimeout(r, n));
   await sleep(500);
   const click = q.get("click");
   if (click) { document.querySelector<HTMLElement>({ list: ".comp-agent-chat-app__list-toggle", model: ".comp-agent-chat-composer__provider", folder: ".comp-agent-chat-composer__folder--pick" }[click] ?? "none")?.click(); await sleep(600); }
-  if (q.get("local")) { [...document.querySelectorAll<HTMLElement>(".comp-agent-chat-picker__provider")].pop()?.click(); await sleep(400); }
   // Every element drawn past the pane, unless an ancestor (inside the page) clips or scrolls it.
   const W = document.getElementById("root")!.clientWidth, out: any[] = [];
   const names = (e: Element) => (typeof e.className === "string" ? e.className.split(" ").find((c) => c.includes("comp-") ) : "") || e.tagName.toLowerCase();

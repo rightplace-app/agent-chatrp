@@ -25,8 +25,7 @@ const READ_PAUSE_MS = 40;
 /** How long an attached page waits for the page that started the agent to open the conversation before it does so itself. */
 const TAKEOVER_MS = 5000;
 
-/** `kind`: `agent` (a program that speaks ACP) or `localModel` (a model on this device, Settings > Providers > Local models). */
-export interface AgentInfo { id: string; name: string; icon: string; version?: string | null; initialModeId?: string | null; kind?: "agent" | "localModel"; /** A local model's own name, where `name` is its provider's (harness.ts). */ model?: string }
+export interface AgentInfo { id: string; name: string; icon: string; version?: string | null; initialModeId?: string | null }
 export interface PermissionOption { optionId: string; name: string; kind: string }
 export interface PermissionAsk { id: number; title: string; toolKind: string; options: PermissionOption[] }
 export interface SessionMode { id: string; name: string; description?: string | null }

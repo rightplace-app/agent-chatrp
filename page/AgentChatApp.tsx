@@ -9,7 +9,6 @@ import { ProviderMark } from "./providerMarks.js";
 import { Spinner } from "./Spinner.js";
 import { PermissionCard } from "./PermissionCard.js";
 import { Thread } from "./Thread.js";
-import { shownAgents } from "./harness.js";
 import { Onboarding } from "./Onboarding.js";
 import { nativeDrops as hearDrops, type NativeDrops } from "./nativeDrop.js";
 import { chatFolder, isOutside, projectRootFrom } from "./folders.js";
@@ -107,7 +106,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
     })().finally(() => setChatsLoaded(true));
     const agentsLoaded = (async () => {
       const agentList = await call("listAgents");
-      setAgents(shownAgents((agentList as { agents?: AgentInfo[] })?.agents ?? []));
+      setAgents((agentList as { agents?: AgentInfo[] })?.agents ?? []);
     })();
     const [chatsResult, agentsResult] = await Promise.allSettled([chatsLoaded, agentsLoaded]);
     if (chatsResult.status === "rejected") setError(String(chatsResult.reason));
@@ -132,7 +131,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
   const reloadAgents = useCallback(async () => {
     try {
       const agentList = await call("listAgents");
-      const next = shownAgents((agentList as { agents?: AgentInfo[] })?.agents ?? []);
+      const next = (agentList as { agents?: AgentInfo[] })?.agents ?? [];
       setAgents((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
       setAgentsError(null);
     } catch {

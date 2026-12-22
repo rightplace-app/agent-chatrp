@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
 import { Check, Search } from "lucide-react";
 import { Modal } from "@rightplace/ui";
 import { ACP_MODEL_OPTION, type AgentInfo, type AgentSession, type SessionState } from "./acp/session.js";
-import { providersOf } from "./harness.js";
 import { ProviderMark } from "./providerMarks.js";
 import { Spinner } from "./Spinner.js";
 
@@ -58,25 +57,19 @@ export function ModelPicker({ open, onClose, agents, agentId, onPickProvider, st
 
   useEffect(() => { if (open) { setQuery(""); setActive(0); } }, [open]);
 
-  const providers = useMemo(() => providersOf(agents, agentId), [agents, agentId]);
-  // The harness's models are the local models; Core runs each as an agent of its own, so
-  // choosing one changes the chat's agent, which only a chat with no message can do.
-  const harness = agent?.kind === "localModel" ? providers.find((p) => p.models.length > 0) : undefined;
   const models = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return (harness ? harness.models.map((m) => ({ value: m.id, name: m.model ?? m.name })) : modelOption?.options ?? [])
+    return (modelOption?.options ?? [])
       .filter((o) => !q || o.name.toLowerCase().includes(q) || o.value.toLowerCase().includes(q))
       .map((o) => ({ ...o, ...splitModelName(o.name) }));
-  }, [modelOption, harness, query]);
+  }, [modelOption, query]);
   useEffect(() => { setActive((i) => Math.min(i, Math.max(0, models.length - 1))); }, [models.length]);
   useEffect(() => {
     listRef.current?.querySelector(`[data-index="${active}"]`)?.scrollIntoView({ block: "nearest" });
   }, [active]);
 
-  const currentModel = harness ? agent?.id : modelOption?.currentValue;
   const pickModel = (value: string) => {
-    if (harness) { if (value !== agent?.id) { if (!onPickProvider) return; onPickProvider(value); } }
-    else if (modelOption && value !== modelOption.currentValue) setOption(modelOption.id, "the model", value);
+    if (modelOption && value !== modelOption.currentValue) setOption(modelOption.id, "the model", value);
     onClose();
   };
 
@@ -95,8 +88,7 @@ export function ModelPicker({ open, onClose, agents, agentId, onPickProvider, st
 
   const phase = state?.phase;
   let empty: string | null = null;
-  if (harness) empty = models.length ? null : "No model matches.";
-  else if (!state && startsOnSend && agent) empty = `${agent.name} starts with your first message, in the new worktree. Choose its model after that.`;
+  if (!state && startsOnSend && agent) empty = `${agent.name} starts with your first message, in the new worktree. Choose its model after that.`;
   else if (!state) empty = agent ? `Starting ${agent.name}. Its models show in a moment.` : "Choose a provider.";
   else if (phase === "starting") empty = `Starting ${agent?.name ?? "the provider"}. Its models show in a moment.`;
   else if (phase === "failed") empty = `${agent?.name ?? "The provider"} could not start.${state?.error ? ` ${state.error}` : ""}`;
@@ -110,25 +102,24 @@ export function ModelPicker({ open, onClose, agents, agentId, onPickProvider, st
       className="comp-agent-chat-picker flex overflow-hidden max-sm:flex-col">
       <nav className="comp-agent-chat-picker__providers w-52 shrink-0 overflow-y-auto border-r border-border p-2 max-sm:max-h-36 max-sm:w-full max-sm:border-r-0 max-sm:border-b" aria-label="Providers">
           <div className="px-2 pt-1 pb-1.5 opacity-70">Providers</div>
-          {providers.map(({ agent: a, models: own }) => {
+          {agents.map((a) => {
             const current = a.id === agent?.id;
             const locked = !onPickProvider && !current;
-            const detail = own.length ? `${own.length} local ${own.length === 1 ? "model" : "models"}` : a.version;
             return (
-              <button key={own.length ? "harness" : a.id} type="button" disabled={locked}
+              <button key={a.id} type="button" disabled={locked}
                 className={`comp-agent-chat-picker__provider flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left ${current ? "bg-foreground/10" : "hover:bg-foreground/5"} ${locked ? "cursor-default opacity-70" : ""}`}
                 onClick={() => { if (!current) onPickProvider?.(a.id); }}
                 data-rp-id={a.id} data-rp-type="agent-chat.provider" data-rp-label={a.name}>
                 <ProviderMark icon={a.icon} size={18} />
                 <span className="flex min-w-0 flex-col leading-tight">
                   <span className="truncate">{a.name}</span>
-                  {detail && <span className="truncate opacity-70">{detail}</span>}
+                  {a.version && <span className="truncate opacity-70">{a.version}</span>}
                 </span>
               </button>
             );
           })}
           {!onPickProvider && (
-            <p className="comp-agent-chat-picker__locked px-2 pt-2 opacity-70">{harness ? "This chat keeps its provider and model. Start a new chat for another one." : "A chat keeps its provider. Start a new chat for another one."}</p>
+            <p className="comp-agent-chat-picker__locked px-2 pt-2 opacity-70">A chat keeps its provider. Start a new chat for another one.</p>
           )}
         </nav>
       <div className="comp-agent-chat-picker__main flex min-h-0 min-w-0 flex-1 flex-col">
@@ -151,13 +142,12 @@ export function ModelPicker({ open, onClose, agents, agentId, onPickProvider, st
           ) : models.map((m, i) => {
             const header = m.group !== lastGroup ? m.group : null;
             lastGroup = m.group;
-            const current = m.value === currentModel;
-            const locked = !!harness && !onPickProvider && !current;
+            const current = m.value === modelOption?.currentValue;
             return (
               <div key={m.value}>
                 {header && <div className="comp-agent-chat-picker__group px-2 pt-3 pb-1 opacity-70">{header}</div>}
-                <button type="button" role="option" aria-selected={current} data-index={i} disabled={locked}
-                  className={`${locked ? "opacity-70 " : ""}comp-agent-chat-picker__model flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left ${i === active ? "bg-foreground/10" : "hover:bg-foreground/5"}`}
+                <button type="button" role="option" aria-selected={current} data-index={i}
+                  className={`comp-agent-chat-picker__model flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left ${i === active ? "bg-foreground/10" : "hover:bg-foreground/5"}`}
                   onMouseMove={() => setActive(i)} onClick={() => pickModel(m.value)}>
                   <span className="truncate">{m.short}</span>
                   {current && <Check size={15} className="ml-auto shrink-0" />}

@@ -1,6 +1,5 @@
 import type { CSSProperties } from "react";
 import { Button } from "@rightplace/ui";
-import { HARNESS } from "./harness.js";
 import { ProviderMark } from "./providerMarks.js";
 
 /** What can be turned on in Settings > Providers, by Core's icon name; the order they are shown in. */
@@ -12,7 +11,7 @@ const PROVIDERS = [
   { icon: "hermes", name: "Hermes" },
   { icon: "grok-build", name: "Grok Build" },
   { icon: "devin", name: "Devin" },
-  { icon: "rightplace", name: HARNESS },
+  { icon: "rightplace", name: "RightPlace Agent" },
 ] as const;
 
 /**
