@@ -7,7 +7,7 @@
  * §4.4 (one turn), §11.1 and §11.2.
  */
 import { startError } from "../folders.js";
-import { AcpRpc, AcpRpcError } from "./rpc.js";
+import { AcpRpc, AcpRpcError, errorDetail } from "./rpc.js";
 import { ChatLog, type LogEntry } from "./chatLog.js";
 import { addNotice, emptyTranscript, type Attachment, type Transcript } from "./transcript.js";
 import type { ContentBlock } from "./prompt.js";
@@ -85,6 +85,8 @@ export class AgentSession {
   private caughtUp = false;
   private waiters: (() => void)[] = [];
   readonly stderr: string[] = [];
+  /** The provider's error output since the last prompt was sent. */
+  private turnStderr: string[] = [];
 
   constructor(
     private readonly host: SessionHost,
@@ -239,6 +241,7 @@ export class AgentSession {
     if (event.stream === "stderr" && typeof event.chunk === "string") {
       this.stderr.push(event.chunk);
       if (this.stderr.length > 200) this.stderr.splice(0, this.stderr.length - 200);
+      this.turnStderr = [...this.turnStderr, event.chunk].slice(-200);
       return;
     }
     void this.read();
@@ -349,6 +352,7 @@ export class AgentSession {
     let written = true;
     const prompt = blocks?.length ? blocks : [{ type: "text", text }];
     let mine: number | null = null;
+    this.turnStderr = [];
     try {
       await this.rpc.request("session/prompt", { sessionId, prompt }, (id) => {
         mine = id;
@@ -360,6 +364,11 @@ export class AgentSession {
       written = error instanceof AcpRpcError;
       // The journal already shows an error the agent answered with, and an agent that stopped.
       if (!(error instanceof AcpRpcError)) this.log.local((t) => addNotice(t, error instanceof Error ? error.message : String(error), "error"));
+      else if (!errorDetail(error.error)) {
+        // Without a reason in the answer, what the provider wrote on its error output in this turn may say it.
+        const output = this.errorOutput(this.turnStderr);
+        if (output) this.log.local((t) => addNotice(t, output, "error"));
+      }
     } finally {
       if (this.sending === mine) this.sending = null;
       this.publish();
@@ -456,8 +465,8 @@ export class AgentSession {
   }
 
   /** The provider's last error output lines (warnings about deprecations left out), at most 600 characters. */
-  errorOutput(): string {
-    const lines = this.stderr.join("").split(/\r?\n/)
+  errorOutput(chunks: readonly string[] = this.stderr): string {
+    const lines = chunks.join("").split(/\r?\n/)
       .map((line) => line.trim())
       .filter((line) => line && !/DeprecationWarning|--trace-deprecation/.test(line));
     return lines.slice(-8).join("\n").slice(-600);
@@ -465,11 +474,6 @@ export class AgentSession {
 
   private fail(error: unknown): void {
     let message = error instanceof Error ? error.message : String(error);
-    // An agent's error often says what went wrong only in `data`.
-    if (error instanceof AcpRpcError && error.error.data !== undefined) {
-      const data = typeof error.error.data === "string" ? error.error.data : JSON.stringify(error.error.data);
-      message = `${message} (${error.error.code}): ${data.slice(0, 600)}`;
-    }
     // A provider that exits on its own says why only on its error output.
     const output = this.errorOutput();
     if (output && !message.includes(output.slice(0, 80))) message = `${message}\n${output}`;

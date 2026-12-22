@@ -166,7 +166,24 @@ describe("AgentSession", () => {
     expect(a.state.transcript.items[0]).toMatchObject({ kind: "notice" });
     await a.session.prompt("hi");
     expect(a.state.phase).toBe("ready");
-    expect(a.state.transcript.items.at(-1)).toMatchObject({ kind: "notice", tone: "error", text: "Internal error" });
+    expect(a.state.transcript.items.at(-1)).toMatchObject({ kind: "notice", tone: "error", text: "Internal error (-32603). The provider gave no reason." });
+  });
+
+  it("shows the provider's own reason for a failed turn, and its error output when it gives none", async () => {
+    const data: unknown[] = [{ details: "Model x needs a context window of 64,000 tokens." }, { details: "" }];
+    const core: FakeCore = new FakeCore(agent((m, emit) => {
+      if (data.length === 1) core.stderr("TimeoutError: no answer from the gateway\n");
+      emit({ jsonrpc: "2.0", id: m.id, error: { code: -32603, message: "Internal error", data: data.shift() } });
+    }));
+    const a = page(core);
+    await a.session.start(null);
+    await a.session.prompt("one");
+    expect(a.state.transcript.items.at(-1)).toMatchObject({ text: "Internal error (-32603): Model x needs a context window of 64,000 tokens." });
+    await a.session.prompt("two");
+    expect(a.state.transcript.items.slice(-2)).toMatchObject([
+      { text: "Internal error (-32603). The provider gave no reason." },
+      { text: "TimeoutError: no answer from the gateway" },
+    ]);
   });
 
   it("asks to sign in with the agent's own program when -32000 comes with no auth methods", async () => {

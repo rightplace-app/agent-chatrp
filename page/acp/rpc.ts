@@ -5,9 +5,32 @@
  */
 export interface RpcError { code: number; message: string; data?: unknown }
 
+/** What a provider put in an error's `data`: its words when it wrote some, else the data as JSON; "" when it says nothing. */
+export function errorDetail({ message, data }: RpcError): string {
+  let detail = "";
+  if (typeof data === "string") detail = data;
+  else if (data && typeof data === "object") {
+    const fields = data as Record<string, unknown>;
+    const named = [fields.details, fields.detail, fields.message, fields.error, fields.reason].find((v) => typeof v === "string" && v.trim());
+    if (named) detail = named as string;
+    else if (Object.values(fields).some((v) => v !== null && v !== "")) detail = JSON.stringify(data);
+  } else if (data !== undefined && data !== null) detail = String(data);
+  detail = detail.trim();
+  if (detail === message.trim()) return "";
+  return detail.length > 1000 ? `${detail.slice(0, 1000)}…` : detail;
+}
+
+/** An error in full, for the person: the message, the code, and the provider's own detail, or that it gave none. */
+export function errorText(error: RpcError): string {
+  const detail = errorDetail(error);
+  if (detail) return `${error.message} (${error.code}): ${detail}`;
+  // "Internal error" is the protocol's own wording: alone it says nothing, so say that nothing more came.
+  return /^internal error\.?$/i.test(error.message.trim()) ? `${error.message} (${error.code}). The provider gave no reason.` : error.message;
+}
+
 export class AcpRpcError extends Error {
   constructor(readonly error: RpcError) {
-    super(error.message);
+    super(errorText(error));
   }
 }
 

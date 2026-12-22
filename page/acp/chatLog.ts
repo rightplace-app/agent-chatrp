@@ -5,7 +5,7 @@
  * same entries, so two windows agree on the messages, the running turn and
  * the open permission requests without talking to each other. Pure: no I/O.
  */
-import type { RpcError } from "./rpc.js";
+import { errorText, type RpcError } from "./rpc.js";
 import { addNotice, addUserPrompt, addUserText, applyUpdate, emptyTranscript, keepTimes, type Attachment, type SessionModels, type Transcript } from "./transcript.js";
 
 export interface LogEntry { seq: number; at: number; dir: "start" | "in" | "out" | "exit"; text: string; cut?: boolean }
@@ -241,7 +241,7 @@ export class ChatLog {
         this.update((t) => addNotice(t, this.authMethods.length ? "The agent asks you to sign in." : `Sign in with ${this.agentName}'s own program, then send again.`, "error"));
       } else if (error) {
         // A failed turn is a JSON-RPC error, not a stop reason (phase 0); the session stays usable.
-        this.update((t) => addNotice(t, error.message, "error"));
+        this.update((t) => addNotice(t, errorText(error), "error"));
       } else {
         const reason = result?.stopReason;
         if (typeof reason === "string" && reason !== "end_turn") this.update((t) => addNotice(t, `Stopped: ${reason}`));
