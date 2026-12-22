@@ -37,30 +37,52 @@ export function codeSummary(code: string): { first: string; lines: number } {
 
 /** The preview's messages to the card. */
 export const PREVIEW_HEIGHT = "agent-chat-preview:height";
+/** `what`: "scripts" or "remote", held back until the person asks. */
 export const PREVIEW_BLOCKED = "agent-chat-preview:blocked";
 
-/** Added to Core's own preview policy; a page must satisfy both, so this one can only take away. */
-const OFFLINE_POLICY = "default-src 'none'; script-src 'unsafe-inline' blob:; style-src 'unsafe-inline' data:; "
-  + "img-src data: blob:; font-src data:; media-src data: blob:";
+/** What the person asked a preview to do; neither happens by itself. */
+export interface PreviewAllows {
+  /** Run the page's own scripts. */
+  scripts: boolean;
+  /** Load the page's images, styles, fonts and media from the web. */
+  remote: boolean;
+}
 
-const MEASURE = `<script>(function(){
-var last=0,told=false;
+/** Added to Core's own preview policy; a page must satisfy both, so this one can only take away. */
+function previewPolicy({ scripts, remote }: PreviewAllows, nonce: string): string {
+  const web = remote ? " https:" : "";
+  return [
+    "default-src 'none'",
+    // With a nonce only the measuring script below runs: no script, event handler or javascript: address of the page.
+    scripts ? "script-src 'unsafe-inline' blob:" : `script-src 'nonce-${nonce}'`,
+    `style-src 'unsafe-inline' data:${web}`,
+    `img-src data: blob:${web}`,
+    `font-src data:${web}`,
+    `media-src data: blob:${web}`,
+  ].join("; ");
+}
+
+const MEASURE = `(function(){
+var last=0,told={};
 function send(){var r=document.documentElement,b=r.scrollHeight>window.innerHeight?r.scrollHeight:r.getBoundingClientRect().height;
 b=Math.ceil(b);if(b&&b!==last){last=b;parent.postMessage({type:"${PREVIEW_HEIGHT}",height:b},"*")}}
-addEventListener("securitypolicyviolation",function(e){if(!told&&/^(https?|wss?):?/i.test(e.blockedURI||"")&&/^(img|style|font|media)-src/.test(e.effectiveDirective)){told=true;parent.postMessage({type:"${PREVIEW_BLOCKED}"},"*")}});
+addEventListener("securitypolicyviolation",function(e){var d=e.effectiveDirective,u=e.blockedURI||"",
+w=/^script-src/.test(d)&&u==="inline"?"scripts":/^(img|style|font|media)-src/.test(d)&&/^https:?/i.test(u)?"remote":"";
+if(w&&!told[w]){told[w]=1;parent.postMessage({type:"${PREVIEW_BLOCKED}",what:w},"*")}});
 new ResizeObserver(send).observe(document.documentElement);addEventListener("load",send);
-})()</script>`;
+})()`;
 
 /**
- * The page handed to Core's preview: the agent's HTML, with a script that
- * reports its height and, unless the person asked for them, a policy that
- * refuses files from the web. A preview opens by itself, so showing a reply
- * must not contact an address the agent wrote. Both go right after the
- * doctype, before anything of the page's own can run.
+ * The page handed to Core's preview: the agent's HTML, with a policy that
+ * holds back its scripts and its files from the web until the person asks for
+ * them, and a script that reports the page's height and what was held back. A
+ * preview opens by itself, so showing a reply must neither run code nor contact
+ * an address the agent wrote. Both go right after the doctype, before anything
+ * of the page's own.
  */
-export function previewDocument(html: string, allowRemote: boolean): string {
-  const doctype = /^\s*<!doctype[^>]*>/i.exec(html)?.[0] ?? "<!doctype html>";
-  const rest = html.slice(/^\s*<!doctype[^>]*>/i.exec(html)?.[0].length ?? 0);
-  const policy = allowRemote ? "" : `<meta http-equiv="Content-Security-Policy" content="${OFFLINE_POLICY}">`;
-  return `${doctype}${policy}${MEASURE}${rest}`;
+export function previewDocument(html: string, allows: PreviewAllows): string {
+  const doctype = /^\s*<!doctype[^>]*>/i.exec(html)?.[0] ?? "";
+  const nonce = crypto.getRandomValues(new Uint32Array(4)).join("");
+  return `${doctype || "<!doctype html>"}<meta http-equiv="Content-Security-Policy" content="${previewPolicy(allows, nonce)}">`
+    + `<script nonce="${nonce}">${MEASURE}</script>${html.slice(doctype.length)}`;
 }

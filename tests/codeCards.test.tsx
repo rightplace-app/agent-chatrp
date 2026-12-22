@@ -31,14 +31,19 @@ describe("code block source", () => {
   it("maps fence names to code view languages", () => {
     expect([editorLanguage("bash"), editorLanguage("TSX"), editorLanguage(""), editorLanguage("css")]).toEqual(["shell", "typescript", "plaintext", "css"]);
   });
-  it("puts the offline policy before anything of the page, and leaves it out once asked", () => {
+  it("holds back scripts and web files before anything of the page, until each is allowed", () => {
     const page = "<!-- <head> --><!DOCTYPE html><html><head><script>x()</script>";
-    const offline = previewDocument(page, false);
-    expect(offline.indexOf("Content-Security-Policy")).toBeLessThan(offline.indexOf("x()"));
-    expect(offline.startsWith("<!doctype html><meta")).toBe(true);
-    expect(previewDocument("<!DOCTYPE html>\n<p>", false).match(/doctype/gi)).toHaveLength(1);
-    expect(offline).not.toMatch(/https:/);
-    expect(previewDocument(page, true)).not.toContain("Content-Security-Policy");
+    const policy = (doc: string) => /content="([^"]*)"/.exec(doc)![1];
+    const held = previewDocument(page, { scripts: false, remote: false });
+    expect(held.startsWith("<!doctype html><meta http-equiv=\"Content-Security-Policy\"")).toBe(true);
+    const nonce = /script-src 'nonce-(\d+)'/.exec(policy(held))![1];
+    expect(held).toContain(`<script nonce="${nonce}">`);
+    expect(policy(held)).not.toMatch(/script-src[^;]*unsafe-inline|https:/);
+    expect(previewDocument(page, { scripts: false, remote: false })).not.toContain(nonce);
+    expect(policy(previewDocument(page, { scripts: true, remote: false }))).toMatch(/script-src 'unsafe-inline'/);
+    expect(policy(previewDocument(page, { scripts: true, remote: false }))).not.toContain("https:");
+    expect(policy(previewDocument(page, { scripts: false, remote: true }))).toMatch(/script-src 'nonce-.*img-src[^;]*https:/);
+    expect(previewDocument("<!DOCTYPE html>\n<p>", { scripts: false, remote: false }).match(/doctype/gi)).toHaveLength(1);
   });
 });
 
@@ -66,25 +71,34 @@ describe("HTML card", () => {
     expect(container.querySelector("iframe")).toBeTruthy();
   });
 
-  it("fits the page up to a limit, and loads web files only when asked", () => {
+  it("fits the page up to a limit, and runs scripts and loads web files only when asked", () => {
     const { container } = render(thread(reply(html)));
     const box = () => container.querySelector<HTMLElement>(".comp-agent-chat-html__preview")!;
-    const frame = container.querySelector("iframe")!;
-    const post = vi.spyOn(frame.contentWindow!, "postMessage");
-    say(frame, { type: "rp-html-preview:ready" });
-    expect((post.mock.calls[0][0] as { html: string }).html).toContain("Content-Security-Policy");
-    say(frame, { type: PREVIEW_HEIGHT, height: 90 });
+    /** The page sent to the frame now shown. */
+    const sent = () => {
+      const frame = container.querySelector("iframe")!;
+      const post = vi.spyOn(frame.contentWindow!, "postMessage");
+      say(frame, { type: "rp-html-preview:ready" });
+      return { frame, page: (post.mock.calls[0][0] as { html: string }).html };
+    };
+    const first = sent();
+    expect(first.page).toContain("script-src 'nonce-");
+    say(first.frame, { type: PREVIEW_HEIGHT, height: 90 });
     expect(box().style.height).toBe("90px");
-    say(frame, { type: PREVIEW_HEIGHT, height: 9000 });
+    say(first.frame, { type: PREVIEW_HEIGHT, height: 9000 });
     expect(box().style.height).toBe("480px");
+    expect(screen.queryByText("Run")).toBeNull();
     expect(screen.queryByText("Load them")).toBeNull();
-    say(frame, { type: PREVIEW_BLOCKED });
+    say(first.frame, { type: PREVIEW_BLOCKED, what: "scripts" });
+    say(first.frame, { type: PREVIEW_BLOCKED, what: "remote" });
+    fireEvent.click(screen.getByText("Run"));
+    const second = sent();
+    expect(second.frame).not.toBe(first.frame);
+    expect(second.page).toContain("script-src 'unsafe-inline'");
+    expect(second.page).not.toContain("data: https:");
+    expect(screen.queryByText("Run")).toBeNull();
     fireEvent.click(screen.getByText("Load them"));
-    const again = container.querySelector("iframe")!;
-    expect(again).not.toBe(frame);
-    const postAgain = vi.spyOn(again.contentWindow!, "postMessage");
-    say(again, { type: "rp-html-preview:ready" });
-    expect((postAgain.mock.calls[0][0] as { html: string }).html).not.toContain("Content-Security-Policy");
+    expect(sent().page).toContain("data: https:");
   });
 
   it("uses the same card for an HTML file a tool wrote", () => {

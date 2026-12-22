@@ -13,7 +13,7 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ComponentType, type ReactNode, type RefObject } from "react";
 import { Button, CopyButton, SegmentedToggle } from "@rightplace/ui";
 import type { CodeEditorProps } from "@rightplace/code-editor";
-import { ChevronRight, Code, Eye } from "lucide-react";
+import { ChevronRight, Code, Eye, Globe, Play } from "lucide-react";
 import { codeSummary, editorLanguage, PREVIEW_BLOCKED, PREVIEW_HEIGHT, previewDocument } from "./acp/codeBlocks.js";
 import { Spinner } from "./Spinner.js";
 
@@ -85,14 +85,16 @@ function Waiting({ height, children }: { height: number; children: ReactNode }) 
  * (public/_rp-html-preview.html): a frame sandboxed without same-origin, so its
  * scripts cannot reach this page, with no requests, frames or forms. It is the
  * one frame an Applet page may open (rpFramePolicy frame-src). It opens by
- * itself, so files from the web wait for a click (previewDocument).
+ * itself, so the page's scripts and its files from the web wait for a click
+ * (previewDocument).
  */
 function HtmlPreview({ id, label, html }: { id: string; label: string; html: string }) {
   const box = useRef<HTMLDivElement>(null);
   const frame = useRef<HTMLIFrameElement>(null);
   const [height, setHeight] = useKept(`${id}:height`, PREVIEW_START);
-  const [allowRemote, setAllowRemote] = useKept(`${id}:remote`, false);
-  const [blocked, setBlocked] = useState(false);
+  const [scripts, setScripts] = useKept(`${id}:scripts`, false);
+  const [remote, setRemote] = useKept(`${id}:remote`, false);
+  const [held, setHeld] = useState({ scripts: false, remote: false });
   const near = useNear(box);
   useHeightKeepsPlace(box, height);
   useEffect(() => {
@@ -100,34 +102,41 @@ function HtmlPreview({ id, label, html }: { id: string; label: string; html: str
     const onMessage = (event: MessageEvent) => {
       const target = frame.current?.contentWindow;
       if (!target || event.source !== target) return;
-      const data = event.data as { type?: string; height?: unknown } | null;
+      const data = event.data as { type?: string; height?: unknown; what?: unknown } | null;
       if (data?.type === "rp-html-preview:ready") {
-        target.postMessage({ type: "rp-html-preview:render", html: previewDocument(html, allowRemote) }, "*");
+        target.postMessage({ type: "rp-html-preview:render", html: previewDocument(html, { scripts, remote }) }, "*");
       } else if (data?.type === PREVIEW_HEIGHT && typeof data.height === "number" && Number.isFinite(data.height)) {
         setHeight(Math.min(PREVIEW_MAX, Math.max(PREVIEW_MIN, Math.ceil(data.height))));
-      } else if (data?.type === PREVIEW_BLOCKED) {
-        setBlocked(true);
+      } else if (data?.type === PREVIEW_BLOCKED && (data.what === "scripts" || data.what === "remote")) {
+        const what = data.what;
+        setHeld((prev) => ({ ...prev, [what]: true }));
       }
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [near, html, allowRemote, setHeight]);
+  }, [near, html, scripts, remote, setHeight]);
   return (
     <>
       <div ref={box} className="comp-agent-chat-html__preview bg-white" style={{ height }}>
         {near && (
-          <iframe key={allowRemote ? "remote" : "offline"} ref={frame} title={`Preview of ${label}`} sandbox="allow-scripts"
+          <iframe key={`${scripts}:${remote}`} ref={frame} title={`Preview of ${label}`} sandbox="allow-scripts"
             src={new URL("/_rp-html-preview.html", window.location.href).href}
             className="comp-agent-chat-html__frame block h-full w-full" />
         )}
       </div>
-      {blocked && !allowRemote && (
-        <div className="comp-agent-chat-html__remote flex items-center gap-2 border-t border-border px-2 py-1">
-          <span className="min-w-0 flex-1 opacity-70">This page uses files from the web.</span>
-          <Button size="sm" variant="ghost" className="comp-agent-chat-html__remote-load" onClick={() => setAllowRemote(true)}>Load them</Button>
-        </div>
-      )}
+      {held.scripts && !scripts && <Held text="This page has scripts. They are not running." action="Run" icon={<Play size={14} />} onClick={() => setScripts(true)} />}
+      {held.remote && !remote && <Held text="This page uses files from the web." action="Load them" icon={<Globe size={14} />} onClick={() => setRemote(true)} />}
     </>
+  );
+}
+
+/** Something the preview holds back, and the button that allows it. */
+function Held({ text, action, icon, onClick }: { text: string; action: string; icon: ReactNode; onClick: () => void }) {
+  return (
+    <div className="comp-agent-chat-html__held flex items-center gap-2 border-t border-border px-2 py-1">
+      <span className="min-w-0 flex-1 opacity-70">{text}</span>
+      <Button size="sm" variant="outline" className="comp-agent-chat-html__allow gap-1.5" onClick={onClick}>{icon}{action}</Button>
+    </div>
   );
 }
 
