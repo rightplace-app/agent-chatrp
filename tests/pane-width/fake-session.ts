@@ -24,6 +24,7 @@ export class AgentSession {
       { id: "u2", kind: "user", text: "second" },
       { id: "n1", kind: "notice", text: "Error: " + W, tone: "error" },
     ];
+    if (q.get("actions")) t.items.push({ id: "a2", kind: "agent", text: "The last answer.", at: Date.now() - 300000 });
     this.state = { phase: p, transcript: t, sessionId: "s", modes: [{ id: "m1", name: long ? "Bypass all permission requests" : "Plan" }, { id: "m2", name: "Manual" }],
       permissions: q.get("perm") ? [{ id: 1, title: "Run " + W, toolKind: "execute", options: [{ optionId: "a", name: "Yes, and don't ask again for " + W, kind: "allow_always" }, { optionId: "b", name: "No", kind: "reject_once" }] }] : [],
       authMethods: p === "auth" ? [{ id: "z", name: "Sign in with " + W }] : [], error: p === "failed" ? "Could not start " + W : null, startStep: p === "starting" ? "session" : null,
@@ -48,5 +49,7 @@ export class AgentSession {
     setTimeout(() => show("ready", items("new")), 1200);
     setTimeout(() => show("ready", [...items("new")]), 1400);
   }
+  canFork = !!q.get("actions");
+  async startFork() { this.state = { ...this.state, phase: "ready", transcript: { ...this.state.transcript, items: [{ id: "s0", kind: "user", text: "old" }, { id: "s1", kind: "user", text: "And what is " + W + "?", at: 1 }, { id: "s2", kind: "agent", text: "It is " + W, at: 1 }] } }; this.onState(this.state); }
   async restart() {} async stop() {} async discard() {} leave() {} async cancel() {} async setMode() {} async chooseMode() {} async setOption() {}
 }

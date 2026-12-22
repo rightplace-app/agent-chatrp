@@ -24,6 +24,8 @@ export const WRITTEN_EVENT = "@rightplace/agent-chat.written";
 const READ_PAUSE_MS = 40;
 /** How long an attached page waits for the page that started the agent to open the conversation before it does so itself. */
 const TAKEOVER_MS = 5000;
+/** How long a chat that is thrown away waits for its provider to delete the conversation. */
+const DELETE_WAIT_MS = 3000;
 
 export interface AgentInfo { id: string; name: string; icon: string; version?: string | null; initialModeId?: string | null }
 export interface PermissionOption { optionId: string; name: string; kind: string }
@@ -72,6 +74,8 @@ export class AgentSession {
   private lastChange = 0;
   private folder: string | null = null;
   private previousSessionId: string | null = null;
+  /** The provider's conversation this chat begins as a copy of (`session/fork`). */
+  private forkOf: string | null = null;
   /** The mode chosen on this page, also while the provider was not running. */
   private chosenMode: string | null = null;
   /** Set when a start fails; cleared by the next start. */
@@ -171,6 +175,24 @@ export class AgentSession {
     }
   }
 
+  /** Whether the provider copies a conversation, and opens the copy with what was said. */
+  get canFork(): boolean {
+    const sessions = this.log.capabilities.sessionCapabilities as { fork?: unknown } | undefined;
+    return !!sessions?.fork && this.log.capabilities.loadSession === true;
+  }
+
+  /**
+   * Starts this chat as a copy of the provider's conversation `sessionId`, in
+   * the mode that conversation is in. The other chat is not touched: the copy
+   * is made by this chat's own process. Throws when there is no copy.
+   */
+  async startFork(sessionId: string, folder: string | null, modeId: string | null): Promise<void> {
+    this.forkOf = sessionId;
+    this.chosenMode = modeId;
+    await this.start(null, folder);
+    if (this.failure !== null) throw new Error(this.failure);
+  }
+
   /** Starts again a chat whose agent ended (idle limit, a crash, Core restarted) and continues its conversation. */
   restart(): Promise<void> {
     return this.start(this.log.sessionId ?? this.previousSessionId, this.folder);
@@ -210,6 +232,11 @@ export class AgentSession {
   }
 
   private async openSession(cwd: string): Promise<void> {
+    if (this.forkOf && !this.previousSessionId) {
+      const copy = await this.rpc.request<{ sessionId?: string } | null>("session/fork", { sessionId: this.forkOf, cwd, mcpServers: [] });
+      if (!copy?.sessionId) throw new Error(`${this.agent.name} made no copy of this conversation.`);
+      this.previousSessionId = copy.sessionId;
+    }
     const previous = this.previousSessionId;
     const load = previous !== null && this.log.capabilities.loadSession === true;
     // The mode this chat was in, from its journal, before the provider answers with its own default.
@@ -468,6 +495,13 @@ export class AgentSession {
 
   /** Ends the agent and removes the chat's journal (a new chat nobody sent, a deleted chat). */
   async discard(): Promise<void> {
+    if (this.log.running && this.log.turnOpen) await this.cancel();
+    // A copy nobody keeps must not stay in the provider's own list of conversations.
+    const sessions = this.log.capabilities.sessionCapabilities as { delete?: unknown } | undefined;
+    if (this.forkOf && this.log.sessionId && this.log.sessionId !== this.forkOf && sessions?.delete && this.log.running) {
+      const asked = this.rpc.request("session/delete", { sessionId: this.log.sessionId }).catch(() => {});
+      await Promise.race([asked, new Promise((resolve) => setTimeout(resolve, DELETE_WAIT_MS))]);
+    }
     await this.stop();
     await forgetChat(this.host, this.key);
   }

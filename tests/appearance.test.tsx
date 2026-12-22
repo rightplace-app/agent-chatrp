@@ -28,7 +28,7 @@ function device(saved?: unknown, failSave = false) {
   }) as never;
   return { page, rows, set };
 }
-const content = () => document.querySelector<HTMLElement>(".comp-agent-chat-app__content")!;
+const content = () => document.querySelector<HTMLElement>(".comp-agent-chat-app__body")!;
 const slider = () => screen.getByLabelText("Text size") as HTMLInputElement;
 
 test("a broken or partial saved value is repaired", () => {

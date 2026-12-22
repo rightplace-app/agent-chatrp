@@ -8,7 +8,9 @@ import { Composer, Elapsed } from "./Composer.js";
 import { ProviderMark } from "./providerMarks.js";
 import { Spinner } from "./Spinner.js";
 import { PermissionCard } from "./PermissionCard.js";
-import { Thread } from "./Thread.js";
+import { Thread, type AnswerActions } from "./Thread.js";
+import { SideChat, sideItems } from "./SideChat.js";
+import { forgetChapters, useChapters, type Chapters } from "./chapters.js";
 import { Onboarding } from "./Onboarding.js";
 import { nativeDrops as hearDrops, type NativeDrops } from "./nativeDrop.js";
 import { chatFolder, folderTrust, isOutside, projectRootFrom } from "./folders.js";
@@ -50,6 +52,15 @@ function newId(): string {
 /** A new chat before its first message: its provider and, once started, its session key. */
 /** What a failed call says, without the error's class name. */
 const messageOf = (cause: unknown): string => (cause instanceof Error ? cause.message : String(cause));
+
+/** "Title (fork)", then "Title (fork 2)", …: a name the list does not have yet. */
+export function forkTitle(title: string, taken: readonly string[]): string {
+  const base = title.replace(/ \(fork(?: \d+)?\)$/, "").slice(0, 68);
+  for (let n = 1; ; n += 1) {
+    const name = `${base} (fork${n > 1 ? ` ${n}` : ""})`;
+    if (!taken.includes(name)) return name;
+  }
+}
 
 interface Draft { key: string; agentId: string; started: boolean; cwd: string }
 
@@ -161,7 +172,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
   const promptRef = useRef<(key: string, message: { text: string; mentions: Mention[]; attachments: PendingAttachment[] }, requestId?: number) => Promise<SendOutcome>>(async () => "unsent");
 
   /** Starts a session for `key`; the chat record is written only once the chat is saved. */
-  const startSession = useCallback((key: string, agent: AgentInfo, previousSessionId: string | null, cwd: string | null = null) => {
+  const startSession = useCallback((key: string, agent: AgentInfo, previousSessionId: string | null, cwd: string | null = null, fork?: { of: string; modeId: string | null }): Promise<void> => {
     const session = new AgentSession(
       host, key, agent,
       (state) => { setStates((prev) => ({ ...prev, [key]: state })); queues.current.get(key)?.look(); },
@@ -189,7 +200,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
       (cause) => setError(messageOf(cause)),
     ));
     setStates((prev) => ({ ...prev, [key]: session.snapshot }));
-    void session.start(previousSessionId, cwd);
+    return fork ? session.startFork(fork.of, cwd, fork.modeId) : session.start(previousSessionId, cwd);
   }, [host, call, refresh, ctx]);
 
   // Another window started or used a chat this page does not run: read the list again.
@@ -242,7 +253,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
       return;
     }
     setError(null);
-    startSession(chat.id, agent, chat.agentSessionId, chat.cwd ?? null);
+    void startSession(chat.id, agent, chat.agentSessionId, chat.cwd ?? null);
   }, [agentOf, startSession]);
 
   // The chat that was open last time, per Resource (ctx.sdk.viewState, kept in
@@ -321,7 +332,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
     const next = { key, agentId, started: true, cwd };
     draftRef.current = next;
     setDraft(next);
-    startSession(key, agent, null, cwd || null);
+    void startSession(key, agent, null, cwd || null);
   }, [agentOf, startSession, stopSession]);
 
   const pickDraftProvider = warmDraft;
@@ -455,7 +466,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
     if (!draft?.started || draft.agentId !== agentId || draft.cwd !== cwd) {
       if (draft?.started) void stopSession(draft.key);
       key = newId();
-      startSession(key, agentOf(agentId)!, null, cwd || null);
+      void startSession(key, agentOf(agentId)!, null, cwd || null);
     }
     setDraft(null);
     setTexts((prev) => ({ ...prev, new: "" }));
@@ -571,7 +582,10 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
       if (worktree && madeByAgentChat(worktree) && !shared) setChatWorktree({ chatId: chat.id, folder, worktree });
     });
   }, [call]);
+  const sideRef = useRef<{ key: string; of: string } | null>(null);
+  const closeSideRef = useRef<() => void>(() => {});
   const leaveChat = useCallback(async (id: string) => {
+    if (sideRef.current?.of === id) closeSideRef.current();
     if (selected === id) newChat();
     if (sessions.current.has(id)) await stopSession(id);
   }, [selected, newChat, stopSession]);
@@ -594,6 +608,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
       await call("deleteChat", { id: chat.id });
       void call("stopAgent", { key: chat.id }).catch(() => {}).then(() => forgetChat(host, chat.id));
       savedIds.current.delete(chat.id);
+      forgetChapters(viewState, chat.id);
       setChats((prev) => prev.filter((c) => c.id !== chat.id));
       if (left) {
         // No chat works there any more. A folder with uncommitted work stays, and Git lists it.
@@ -604,6 +619,64 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
       setError(String(cause));
     }
   }, [deleting, chatWorktree, leaveChat, call, host]);
+
+  // A copy of a chat, made by its provider: a chat of its own (fork), or one
+  // beside it for a question (side chat), which goes away when it is closed.
+  const [copying, setCopying] = useState<"fork" | "side" | null>(null);
+  const [side, setSide] = useState<{ key: string; of: string } | null>(null);
+  const closeSide = useCallback(() => {
+    const open = sideRef.current;
+    if (!open) return;
+    sideRef.current = null;
+    setSide(null);
+    void stopSession(open.key);
+  }, [stopSession]);
+  closeSideRef.current = closeSide;
+  const saveCopy = useCallback(async (key: string, of: string) => {
+    const source = chatsRef.current.find((c) => c.id === of);
+    const session = sessions.current.get(key);
+    if (!session) return;
+    const cwd = relFolders.current.get(key) ?? "";
+    const title = forkTitle(source?.title || "New chat", chatsRef.current.map((c) => c.title));
+    // A person's title: the provider's own title for the copy is the first chat's.
+    const saved = (await call("saveChat", { chat: { id: key, agentId: session.agent.id, title, titleBy: "person", agentSessionId: session.snapshot.sessionId, cwd: cwd || null } })) as { chat: ChatRecord };
+    savedIds.current.add(key);
+    draftSessionIds.current.delete(key);
+    setChats((prev) => [saved.chat, ...prev.filter((c) => c.id !== key)]);
+    touchedRef.current = true;
+    setSelected(key);
+  }, [call]);
+  const copyChat = useCallback(async (of: string, as: "fork" | "side") => {
+    const source = sessions.current.get(of);
+    const from = source?.snapshot.sessionId;
+    if (!source || !from) return;
+    const key = newId();
+    const cwd = relFolders.current.get(of) ?? chatsRef.current.find((c) => c.id === of)?.cwd ?? "";
+    relFolders.current.set(key, cwd);
+    setError(null);
+    if (as === "side") {
+      closeSide();
+      sideRef.current = { key, of };
+      setSide(sideRef.current);
+    }
+    setCopying(as);
+    try {
+      await startSession(key, source.agent, null, cwd || null, { of: from, modeId: source.snapshot.transcript.currentModeId });
+      if (as === "fork") await saveCopy(key, of);
+    } catch (cause) {
+      // A side chat closed while it was starting is not an error.
+      if (as === "side" && sideRef.current?.key !== key) return;
+      if (as === "side") closeSide(); else void stopSession(key);
+      setError(`${source.agent.name} could not copy this chat: ${messageOf(cause)}`);
+    } finally {
+      setCopying((now) => (now === as ? null : now));
+    }
+  }, [startSession, saveCopy, closeSide, stopSession]);
+  const keepSide = useCallback(() => {
+    const open = sideRef.current;
+    if (!open) return;
+    void saveCopy(open.key, open.of).then(() => { sideRef.current = null; setSide(null); }).catch((cause) => setError(messageOf(cause)));
+  }, [saveCopy]);
 
   const commitRename = useCallback(() => {
     const chat = renaming;
@@ -712,8 +785,15 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
       return result.status === "ok" && result.mime.startsWith("image/") && result.localUrl ? result.localUrl : null;
     };
   }, [ctx, resourceId]);
+  const chapters = useChapters(viewState, chat ? chat.id : null);
   const current = selected ? states[selected] : undefined;
   const session = selected ? sessions.current.get(selected) : undefined;
+  const sideSession = side && side.of === selected ? sessions.current.get(side.key) : undefined;
+  const sideState = side && side.of === selected ? states[side.key] : undefined;
+  // The provider says whether it copies a conversation; one with a turn running is not copied.
+  const canCopy = !!session?.canFork && !!chat && (current?.phase === "ready" || current?.phase === "ended");
+  const actions = useMemo<AnswerActions>(() => (canCopy && selected
+    ? { onFork: () => void copyChat(selected, "fork"), onSideChat: () => void copyChat(selected, "side"), busy: copying } : {}), [canCopy, selected, copyChat, copying]);
   const draftState = draft?.started ? states[draft.key] : undefined;
   const draftAgent = agentOf(draftAgentId ?? undefined);
   // The repository of the chat on screen, read again when a turn ends (the provider may have changed files).
@@ -793,7 +873,8 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
           )}
         </div>
         <AppearanceContext.Provider value={appearance}>
-        <div className="comp-agent-chat-app__content flex min-h-0 flex-1 flex-col" style={chatStyle(appearance)}>
+        <div className="comp-agent-chat-app__body relative flex min-h-0 flex-1" style={chatStyle(appearance)}>
+        <div className="comp-agent-chat-app__content flex min-h-0 min-w-0 flex-1 flex-col">
         {error && <p className="comp-agent-chat-app__error px-4 py-2 wrap-anywhere text-destructive" role="alert">{error}</p>}
         {selected && session && current ? (
           <ChatView
@@ -808,6 +889,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
             listEntries={isOutside(chat?.cwd ?? relFolders.current.get(session.key)) ? undefined : (dir) => listEntriesIn(chat?.cwd ?? relFolders.current.get(session.key) ?? "", dir)}
             onNewChat={newChat}
             onRename={chat ? () => { setRenameText(chatTitle(chat)); setRenaming(chat); } : undefined}
+            actions={actions} chapters={chapters}
           />
         ) : selected && chat ? (
           <div className="comp-agent-chat-app__unavailable m-auto flex max-w-md flex-col items-center gap-4 p-6 text-center">
@@ -869,6 +951,20 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
           </div>
         )}
         </div>
+        {side && sideSession && sideState && (
+          <SideChat onClose={closeSide} onKeep={sideState.phase === "ready" && sideItems(sideState.transcript.items, true).some((item) => item.kind === "user") ? keepSide : undefined}>
+            <ChatView
+              session={sideSession} state={{ ...sideState, transcript: { ...sideState.transcript, items: sideItems(sideState.transcript.items, sideState.phase !== "starting") } }}
+              text={texts[side.key] ?? ""} onText={(t) => setTexts((prev) => ({ ...prev, [side.key]: t }))}
+              agents={agents ?? []} openLink={openLink} resolveImage={resolveImage} git={null}
+              onSend={(t, mentions, attachments, typed) => { setTexts((prev) => ({ ...prev, [side.key]: "" })); void deliver(side.key, t, mentions, attachments, typed); }}
+              queue={queues.current.get(side.key)} queueView={queueViews[side.key]} onError={(cause) => setError(messageOf(cause))}
+              listEntries={isOutside(relFolders.current.get(side.key)) ? undefined : (dir) => listEntriesIn(relFolders.current.get(side.key) ?? "", dir)}
+              onNewChat={newChat}
+            />
+          </SideChat>
+        )}
+        </div>
         </AppearanceContext.Provider>
       </main>
       <ConfirmDialog
@@ -912,7 +1008,8 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
   );
 }
 
-function ChatView({ session, state, git, onReview, queue, queueView, onError, dropContext, nativeDrops, text, onText, onSend, agents, openLink, resolveImage, listEntries, onNewChat, onRename }: {
+function ChatView({ session, state, git, onReview, queue, queueView, onError, dropContext, nativeDrops, text, onText, onSend, agents, openLink, resolveImage, listEntries, onNewChat, onRename, actions, chapters }: {
+  actions?: AnswerActions; chapters?: Chapters | null;
   git: GitState | null; onReview?: () => void;
   queue?: ChatQueue; queueView?: QueueView; onError: (cause: unknown) => void;
   dropContext?: ContextDropTarget; nativeDrops?: NativeDrops;
@@ -967,7 +1064,7 @@ function ChatView({ session, state, git, onReview, queue, queueView, onError, dr
   return (
     <div className="comp-agent-chat-view flex min-h-0 flex-1 flex-col" {...fileDrop(attachRef, !!nativeDrops)}>
       <Thread key={session.key} items={items} agent={session.agent} live={state.phase === "turn"}
-        followKey={`${state.phase}:${state.permissions.length}`} footer={footer} openLink={openLink} resolveImage={resolveImage} />
+        followKey={`${state.phase}:${state.permissions.length}`} footer={footer} openLink={openLink} resolveImage={resolveImage} actions={actions} chapters={chapters} />
       <div className="comp-agent-chat-view__dock shrink-0 px-4 pt-2 pb-4">
         <div className="mx-auto w-full max-w-(--agent-chat-width)">
           {queue && queueView && (

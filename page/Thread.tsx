@@ -13,10 +13,10 @@
  * - Agent replies are Markdown (Markdown.tsx: no raw HTML, code blocks as
  *   cards); links open through the host.
  */
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Button, CopyButton } from "@rightplace/ui";
+import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Button, CopyButton, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@rightplace/ui";
 import {
-  ArrowDown, ArrowRightLeft, Brain, ChevronRight, FilePen, FileText, Globe, Image as ImageIcon, Link2, ListChecks, Paperclip, Search,
+  ArrowDown, ArrowRightLeft, Brain, ChevronRight, FilePen, FileText, Globe, Image as ImageIcon, Link2, ListChecks, MessagesSquare, Paperclip, Pin, PinOff, Search, Split,
   SquareTerminal, Trash2, Wrench, type LucideIcon,
 } from "lucide-react";
 import type { AgentInfo } from "./acp/session.js";
@@ -27,6 +27,7 @@ import { useAgo } from "./ago.js";
 import { Spinner } from "./Spinner.js";
 import { splitContext } from "./acp/contextLines.js";
 import { ImageResolverContext, type ResolveImage } from "./remoteImages.js";
+import { chapterSections, promptTitle, toggleChapter, type Chapters } from "./chapters.js";
 import { HtmlCard, KeptContext } from "./CodeCards.js";
 import { Markdown } from "./Markdown.js";
 
@@ -41,6 +42,16 @@ const TOOL_TEXT_LIMIT = 20_000;
 
 type OpenLink = (href: string) => void;
 
+/** What can be done from an answer besides copying it. An action the chat's provider cannot do is absent. */
+export interface AnswerActions {
+  /** A new chat that begins as a copy of this one. */
+  onFork?: () => void;
+  /** A copy of this chat beside it. */
+  onSideChat?: () => void;
+  /** One of them is being made. */
+  busy?: "fork" | "side" | null;
+}
+
 export interface ThreadProps {
   items: ChatItem[];
   agent: AgentInfo;
@@ -53,9 +64,15 @@ export interface ThreadProps {
   openLink: OpenLink;
   /** Fetches a remote image through Core; null in a host without it. */
   resolveImage?: ResolveImage | null;
+  actions?: AnswerActions;
+  /** The chat's chapters; absent for a chat that keeps none. */
+  chapters?: Chapters | null;
 }
 
-export function Thread({ items, agent, live, followKey, footer, openLink, resolveImage = null }: ThreadProps) {
+/** For the rows under the answers; a context, so that a change reaches them without drawing the sections again. */
+const ActionsContext = createContext<AnswerActions & { pinned: ReadonlySet<string>; onPin?: (sectionId: string) => void }>({ pinned: new Set() });
+
+export function Thread({ items, agent, live, followKey, footer, openLink, resolveImage = null, actions, chapters = null }: ThreadProps) {
   const sections = useMemo(() => groupSections(items), [items]);
   const [hidden, setHidden] = useState(() => initialHidden(sections, INITIAL_ITEMS));
   const [hasNew, setHasNew] = useState(false);
@@ -193,6 +210,11 @@ export function Thread({ items, agent, live, followKey, footer, openLink, resolv
     }
   }, [sections]);
 
+  const pinned = useMemo(() => new Set(chapters ? chapterSections(sections, chapters.list).keys() : []), [sections, chapters]);
+  const rowActions = useMemo(() => ({
+    ...actions, pinned,
+    onPin: chapters ? (id: string) => chapters.change(toggleChapter(sections, chapters.list, id)) : undefined,
+  }), [actions, pinned, chapters, sections]);
   const shown = sections.slice(hidden);
   const lastIndex = sections.length - 1;
   const prompts = sections.map((section, index) => ({ section, index })).filter((entry) => entry.section.prompt);
@@ -200,6 +222,7 @@ export function Thread({ items, agent, live, followKey, footer, openLink, resolv
   return (
     <ImageResolverContext.Provider value={resolveImage}>
     <KeptContext.Provider value={kept}>
+    <ActionsContext.Provider value={rowActions}>
     <div className="comp-agent-chat-thread relative min-h-0 flex-1">
       <div ref={scrollRef} onScroll={onScroll} onWheel={onWheel}
         className={`comp-agent-chat-thread__scroll absolute inset-0 overflow-y-auto pt-6 pr-4 pb-4 [overflow-anchor:none] ${prompts.length > 1 ? "pl-9" : "pl-4"}`}>
@@ -213,14 +236,29 @@ export function Thread({ items, agent, live, followKey, footer, openLink, resolv
           )}
           {shown.map((section, offset) => {
             const index = hidden + offset;
-            return (
-              <SectionView key={section.id} section={section} first={offset === 0} agent={agent}
+            const view = (
+              <SectionView key={section.id} section={section} first={offset === 0 || pinned.has(section.id)} agent={agent}
                 live={live && index === lastIndex} last={index === lastIndex} openLink={openLink} />
             );
+            return pinned.has(section.id) ? [<ChapterLine key={`chapter-${section.id}`} title={promptTitle(section.prompt!)} first={offset === 0} onRemove={() => rowActions.onPin?.(section.id)} />, view] : view;
           })}
           {footer && <div className="comp-agent-chat-thread__footer mt-4 space-y-4">{footer}</div>}
         </div>
       </div>
+      {pinned.size > 0 && (
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <button type="button" className="comp-agent-chat-thread__chapters absolute top-2 right-4 z-10 flex h-7 max-w-[calc(100%-2rem)] items-center gap-1.5 rounded-md border border-border bg-background px-2 hover:bg-muted" aria-label={`Chapters, ${pinned.size}`} title="Chapters">
+              <Pin size={13} className="shrink-0" />{pinned.size}
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="comp-agent-chat-thread__chapter-menu max-w-sm">
+            {prompts.filter(({ section }) => pinned.has(section.id)).map(({ section, index }) => (
+              <DropdownMenuItem key={section.id} onSelect={() => jumpToSection(index)}><span className="min-w-0 truncate">{promptTitle(section.prompt!)}</span></DropdownMenuItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
       {prompts.length > 1 && (
         <nav className="comp-agent-chat-thread__rail absolute top-1/2 left-2 flex max-h-[80%] -translate-y-1/2 flex-col items-start gap-1 overflow-hidden py-1" aria-label="Prompts">
           {prompts.map(({ section, index }) => {
@@ -232,7 +270,7 @@ export function Thread({ items, agent, live, followKey, footer, openLink, resolv
                 className="comp-agent-chat-thread__tick flex h-2 w-5 shrink-0 items-center justify-start"
                 data-rp-id={section.id} data-rp-type="agent-chat.prompt" data-rp-label={label}
                 onClick={() => jumpToSection(index)}>
-                <span className={`block h-0.5 rounded-full ${active ? "w-4 bg-foreground" : "w-2.5 bg-muted-foreground hover:w-4 hover:bg-foreground"}`} />
+                <span className={`block rounded-full ${pinned.has(section.id) ? "h-1" : "h-0.5"} ${active ? "w-4 bg-foreground" : pinned.has(section.id) ? "w-4 bg-primary" : "w-2.5 bg-muted-foreground hover:w-4 hover:bg-foreground"}`} />
               </button>
             );
           })}
@@ -245,6 +283,7 @@ export function Thread({ items, agent, live, followKey, footer, openLink, resolv
         </Button>
       )}
     </div>
+    </ActionsContext.Provider>
     </KeptContext.Provider>
     </ImageResolverContext.Provider>
   );
@@ -282,7 +321,7 @@ const SectionView = memo(function SectionView({ section, first, agent, live, las
           </div>
         );
       })}
-      {answer && !live && <MessageActions text={answer.text} at={answer.at} name="answer" always={last} />}
+      {answer && !live && <MessageActions text={answer.text} at={answer.at} name="answer" always={last} sectionId={section.prompt ? section.id : undefined} />}
       </div>
     </section>
   );
@@ -291,11 +330,42 @@ const SectionView = memo(function SectionView({ section, first, agent, live, las
 
 type Answer = Extract<ChatItem, { kind: "agent" }>;
 
-/** Under a sent message or a finished answer: copy it, and when it was. Shown while the pointer or the focus is on it; the last answer always shows it. */
-function MessageActions({ text, at, name, always = false }: { text: string; at?: number; name: "message" | "answer"; always?: boolean }) {
+/** Where a chapter begins: its name over the prompt. */
+function ChapterLine({ title, first, onRemove }: { title: string; first: boolean; onRemove: () => void }) {
+  return (
+    <div className={`comp-agent-chat-chapter mb-4 flex items-center gap-2 border-b border-border pb-1.5 ${first ? "" : "mt-8"}`}>
+      <Pin size={14} className="shrink-0" />
+      <h3 className="comp-agent-chat-chapter__title min-w-0 flex-1 truncate font-semibold">{title}</h3>
+      <ActionButton icon={PinOff} label="Unpin chapter" onClick={onRemove} />
+    </div>
+  );
+}
+
+function ActionButton({ icon: Icon, label, onClick, on, busy, disabled }: { icon: LucideIcon; label: string; onClick: () => void; on?: boolean; busy?: boolean; disabled?: boolean }) {
+  return (
+    <button type="button" className={`comp-agent-chat-actions__button flex size-6 shrink-0 items-center justify-center rounded hover:bg-foreground/10 disabled:opacity-70 ${on ? "" : "opacity-70 hover:opacity-100"}`}
+      aria-label={label} title={label} aria-pressed={on} aria-busy={busy || undefined} disabled={disabled} onClick={onClick}>
+      {busy ? <Spinner size={13} /> : <Icon size={14} />}
+    </button>
+  );
+}
+
+/**
+ * Under a sent message or a finished answer: copy it, and when it was. Shown
+ * while the pointer or the focus is on it; the last answer always shows it. An
+ * answer can be pinned as a chapter; the last one can also be forked or asked
+ * about in a side chat, because every provider copies a conversation as it
+ * stands now, not up to an earlier message.
+ */
+function MessageActions({ text, at, name, always = false, sectionId }: { text: string; at?: number; name: "message" | "answer"; always?: boolean; sectionId?: string }) {
+  const { onFork, onSideChat, busy, pinned, onPin } = useContext(ActionsContext);
+  const isPinned = !!sectionId && pinned.has(sectionId);
   return (
     <div className={`comp-agent-chat-actions comp-agent-chat-actions--${name} mt-1 flex h-6 items-center gap-1.5 ${always ? "" : "invisible group-focus-within/message:visible group-hover/message:visible"}`}>
       {text.trim() && <CopyButton value={text.trim()} title={`Copy ${name}`} className="comp-agent-chat-actions__copy" />}
+      {name === "answer" && always && onFork && <ActionButton icon={Split} label="Fork into a new chat" busy={busy === "fork"} disabled={!!busy} onClick={onFork} />}
+      {name === "answer" && sectionId && onPin && <ActionButton icon={isPinned ? PinOff : Pin} label={isPinned ? "Unpin chapter" : "Pin as chapter"} on={isPinned} onClick={() => onPin(sectionId)} />}
+      {name === "answer" && always && onSideChat && <ActionButton icon={MessagesSquare} label="Ask in a side chat" busy={busy === "side"} disabled={!!busy} onClick={onSideChat} />}
       {at !== undefined && <MessageTime at={at} />}
     </div>
   );
