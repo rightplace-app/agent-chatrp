@@ -209,7 +209,7 @@ svg{flex:none}
     <button class="mock-bar__tab" id="themeBtn">Dark</button>
   </div>
 </div>
-<div class="mock-bar__note">One window. Agents and chats are in the sidebar. A chat is an ordinary session; agents are called from it with @. A team run or a review round is not a separate screen: it is a chat in which agents were called.</div>
+<div class="mock-bar__note">One window. Agents and chats are in the sidebar. A chat is an ordinary session; agents are called from it with @. A team run or a review round is not a separate screen: it is a chat in which agents were called. An agent is a Resource of its own Applet (click one): it can be shared; chats cannot.</div>
 
 <div class="app-window" id="win">
   <aside class="app-sidebar">
@@ -280,7 +280,7 @@ function agentView(id) {
   const way = a.way === "system"
     ? `${a.provider} takes these as its own instructions. A change applies the next time ${a.name || "the agent"} is called.`
     : `${a.provider} has no field for instructions, so they go in front of the first message. A change is sent to running chats as a message.`;
-  return `<div class="agent-chat__toolbar">${navBtn}${face(a)}<span class="agent-chat__toolbar-title">${a.name || "New agent"}</span><div class="agent-chat__toolbar-meta"><span class="sub">Agent</span></div></div>
+  return `<div class="agent-chat__toolbar">${navBtn}${face(a)}<span class="agent-chat__toolbar-title">${a.name || "New agent"}</span><div class="agent-chat__toolbar-meta"><span class="sub">Agents Applet</span>${id === "new" ? "" : `<span class="pill">Shared with 2</span>`}</div></div>
   <div class="agent-chat__scroll"><div class="agent-chat__column">
     <div class="agent-form__head">${face(a, true)}<input class="agent-form__name" value="${a.name}" placeholder="Name" ${TA}></div>
     <div class="face-pick">${["#7c3aed", "#0d9488", "#db2777", "#ea580c", "#2563eb", "#64748b"].map((c) => `<button aria-pressed="${c === a.color}" title="Colour"><span class="face" style="background:${c}"></span></button>`).join("")}</div>
@@ -294,15 +294,20 @@ function agentView(id) {
     <details class="agent-form__more"><summary>Skills (2)</summary>
       <div class="agent-form__chips" style="padding-bottom:12px"><span class="pill">code-review ✕</span><span class="pill">writing-plans ✕</span><button class="pill">+ Add skill</button></div>
       <p class="sub">The agent is told each skill's name and where its file is, and reads it when the work needs it.</p></details>
-    <details class="agent-form__more"><summary>Notes (3)</summary>
-      <p class="sub">What ${a.name || "the agent"} has written down to remember. Loaded each time it is called. You can edit or delete any of it.</p>
-      <textarea class="agent-form__text" style="min-height:84px" ${TA}>- This project's tests run with pnpm test, not npm.
-- Ryan wants short reports with a table.
-- Never edit files under release/.</textarea></details>
+    <details class="agent-form__more" open><summary>${a.name || "The agent"}'s own memory (2) <span class="pill">Shared</span></summary>
+      <p class="sub">Shared with everyone this agent is shared with. Only people add to it; the agent cannot.</p>
+      <ul class="steps"><li><span style="flex:1">Tests run with pnpm test, not npm.</span><span class="sub">Ryan · Dec 20</span></li><li><span style="flex:1">Never edit files under release/.</span><span class="sub">Dana · Dec 21</span></li></ul>
+      <button class="pill">+ Add</button></details>
+    <details class="agent-form__more" open><summary>Memory on this computer (2) <span class="pill">Only here</span></summary>
+      <p class="sub">What ${a.name || "the agent"} wrote down in your chats. It stays on this computer.</p>
+      <ul class="steps"><li><span style="flex:1">Ryan wants short reports with a table.</span><button class="pill" title="Share with everyone who has this agent">Add to ${a.name || "the agent"}'s memory</button></li><li><span style="flex:1">The staging database is called inv_stage.</span><button class="pill">Add to ${a.name || "the agent"}'s memory</button></li></ul></details>
     <details class="agent-form__more"><summary>If the provider is not available</summary>
       <div class="agent-form__chips" style="padding-bottom:12px"><span class="sub">Offer to continue with</span><button class="pill">Antigravity ▾</button></div></details>
-    <div class="agent-form__foot"><button class="btn">Export file</button>${id === "new" ? `<button class="btn">Import file</button>` : ""}<button class="btn btn--main">Save</button></div>
-    <p class="sub">Agents are kept on this computer. Sign-ins stay with each provider. To use ${a.name || "an agent"}, type @${a.name || "name"} in any chat.</p>
+    ${id === "new" ? "" : `<details class="agent-form__more" open><summary>Chats on this computer (${CHATS.flatMap((c) => c.kids.filter((k) => k.agent === id)).length})</summary>
+      <p class="sub">Only your own chats. Chats are never shared.</p>
+      ${CHATS.flatMap((c) => c.kids.filter((k) => k.agent === id).map((k) => `<button class="strip__row" data-sel="kid:${c.id}/${k.id}">${plainFace(c)}<span class="strip__row-name">${k.task} <span class="muted">in ${c.title}</span></span><span class="sub">${k.tok}</span></button>`)).join("") || `<p class="sub">None yet.</p>`}</details>`}
+    <div class="agent-form__foot"><button class="btn">Share…</button><button class="btn btn--main">Save</button></div>
+    <p class="sub">An agent can be shared. Chats and sign-ins never are: everyone signs in to ${a.provider} on their own computer. To use ${a.name || "an agent"}, type @${a.name || "name"} in any chat.</p>
   </div></div>`;
 }
 

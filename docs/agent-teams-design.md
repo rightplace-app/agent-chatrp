@@ -35,6 +35,10 @@ where an older sentence disagrees, this wins:
 - Sub-agents that a provider starts by itself are temporary agents. They show in the same places as called agents
   (under the chat, in the chat), marked as temporary and read-only. They come after our own agents work well.
 - The interface has no screens to switch between: one sidebar (Agents, Chats) and one pane.
+- The agent is not kept inside Agent Chat. It is a Resource of a new Applet, and "agent" is an Applet Data Type
+  (section 5.7, owner 2026-12-22). Section 5.7 replaces "Agent file" and "Notes" of 5.1 and decision E.
+- A review round is decided by the chat that asked. The person can step in at any point: answer in place of an agent,
+  stop the round, or overrule the decision.
 - Sections 5.1 to 5.5 keep their rules. Where they say "lead", read "the chat that called"; where they say "run",
   read "that chat with the agents called in it"; "roster" is the person's agents.
 
@@ -361,6 +365,83 @@ What can be shown differs by provider and is stated as it is, never filled in: C
 today (checked 2026-12-22: no `parentToolUseId` or `subagent` in `page/`), so a temporary agent is a plain tool call
 until phase 3.
 
+### 5.7 The agent is its own Applet (owner, 2026-12-22)
+
+Decided by the owner: an agent is made in an Applet of its own, one agent is one Resource, "agent" is registered as an
+Applet Data Type whose value is only the agent's address, the agent can be shared with other people while chats cannot,
+the memory an agent has on one device is a different thing from the agent's own memory, sign-ins are never shared, and
+opening an agent shows only the opener's own chats.
+
+**The two Applets**
+
+| | Agent Applet (new; working name `@rightplace/agent`, shown as "Agents") | Agent Chat (`@rightplace/agent-chat`) |
+|---|---|---|
+| Owns | The agent: name, picture, role, instructions, skills, the agent's own memory, default provider, model and mode, fallback provider | Chats, their journals, queues, worktrees, the messages between chats |
+| Unit | One agent = one Resource, type `rightplace.agent.agent` (rule 67) | One chat |
+| Kept | The Resource's folder in the project (relative path, rule 16) | `chats.db`, this device only |
+| Shared | Yes, as a Resource is shared | Never |
+| Page | The agent: edit it, see its memory, see the chats it took part in on this device | The chats |
+
+**What is in an agent's folder** (all of it shared with the Resource):
+
+| File | Content |
+|---|---|
+| `agent.json` | Name, picture, role, default provider id, model, mode, fallback provider id. Names only: no key, token or sign-in (rule 86) |
+| `instructions.md` | The instructions |
+| `skills/` | The skill files themselves, not paths on one person's computer, so they exist for everyone the agent is shared with |
+| `memory.md` | The agent's own memory (below) |
+
+Which files are synced is the Agent Applet's own declaration (rule 68). This design proposes no change to sync.
+
+**The data type.** `@rightplace/agent:agent`, format `json`, providers `self`. The value is an address and nothing an
+agent could be rebuilt from: `{ "resourceId": "…", "name": "Mira" }`, with a Markdown form of the name and role. The
+content is read from the Agent Applet at every call, so an edit applies to the next call and an old handed-over value
+cannot carry old instructions.
+
+| Use | How |
+|---|---|
+| `@name` in Agent Chat, and its Agents list | Agent Chat calls `@rightplace/agent.list` (the agents of this project) and `@rightplace/agent.get` (one agent's identity text and settings). The data-type design has no query of another Applet's data by type yet (its scope B), so the list comes from the method |
+| Drag or right-click an agent onto a chat | The data type: Agent Chat `accepts` `@rightplace/agent:agent` with the action "Call in this chat" |
+| Other Applets | Any Applet can accept the type, for example a ticket given to an agent. Not designed here |
+| Opening an agent | The Agent Applet's page calls `@rightplace/agent-chat.listChats` with the agent's Resource id and shows the result under "Chats on this computer". Another person who opens the same agent sees their own chats, never these |
+
+Calls between the two Applets go by canonical method names with their scopes declared (rules 27 and 64). A chat stores
+`agentResourceId` (in place of `agentProfileId` of 5.1). An agent whose Resource was deleted or unshared leaves its
+chats readable; calling it again is refused with that reason.
+
+**Two memories**
+
+| | The agent's own memory | The agent's memory on this device |
+|---|---|---|
+| Where | `memory.md` in the Resource | The Agent Applet's device-only store, keyed by the Resource id |
+| Shared | Yes | Never: no sync, no export with the agent |
+| Who writes | A person, by an explicit act: editing it on the agent's page, or "Add to the agent's memory" on one device note | The agent, with `remember`, in any chat on this device |
+| Can an agent write it | No. No method writes it for a caller that is a chat | Yes |
+| Each entry shows | Who added it and when | Which chat wrote it and when |
+| Loaded at a call | First, under a heading that says these are notes from the people who share this agent | After it, under "your notes on this computer" |
+| Limit | 8,000 characters together; beyond it the oldest device notes are left out and the page says so | |
+
+Reasons for the split: a note an agent writes in a private chat must not reach other people without the person
+choosing it, and text another person (or their agent) wrote must not be able to arrive in my agent's memory by itself
+and steer it.
+
+**What sharing an agent means for safety.** Instructions, skills and the agent's own memory are text written by other
+people that my agent will follow on my computer. Three limits hold: only people with an editing role on the Resource
+can change them; permission requests are still answered only by me (rule 65); and when any of the three changed since
+this device last called the agent, the call's card says "Changed since you last used it" with what changed, before the
+agent's first answer is acted on. Sign-ins: `agent.json` names a provider; each person signs in on their own computer,
+and a person without that provider is asked which of theirs to use, kept as a device-only choice.
+
+**What changes elsewhere in this document**
+
+- Agent Chat's sidebar section "Agents" lists the project's agent Resources and its "+" opens the Agent Applet's add
+  form. The agent pane of the mockup is the Agent Applet's page.
+- Phase 1 now contains the Agent Applet (Resource type, add form, page, `list` / `get` / `remember`, the data type's
+  definition) besides calling from Agent Chat. Hand-over by drag and right-click follows whichever phase of the
+  data-type work carries Applet-defined types; `@name` does not wait for it.
+- Export and import of an agent as a file is dropped: sharing the Resource replaces it.
+- Core work stays none for the agent itself. Whatever the data-type and sharing work needs is theirs.
+
 ## 6. The interface
 
 See the mockup: [`mockups/agent-teams.html`](../mockups/agent-teams.html). One window, also at a narrow width. There are
@@ -405,9 +486,10 @@ Each phase is useful alone. "Check" is through the real app on 라코인, in Dev
 |---|---|---|
 | A | Start with phase 1 (agents as saved profiles), then 2 | Yes |
 | B | "One agent across providers" means: same name, instructions, skills and notes, and the conversation is carried by a handover note, shown as "continued" | Accept. One session across providers is not possible with any of the eight |
-| C | Debates only as a review round with a fixed number of turns and one decider; no open room, no swarm without a lead | Accept |
+| C | Debates only as a review round with a fixed number of turns and one decider; no open room, no swarm without a lead. Decided 2026-12-22: the chat that asked decides, and the person can step in | Decided |
 | D | Agents may start other agents only as the lead of a run the person started, from that run's roster, two levels, four at once; only the person answers permission requests | Accept these defaults |
-| E | Agents are kept for the account inside Agent Chat on this computer, with export and import as a file; no sync of agents in the first version | Accept; sync of agent profiles (never chats or sign-ins) can follow when asked for |
+| E | Decided 2026-12-22: the agent is a Resource of its own Applet and a data type whose value is its address; shared as a Resource; two memories; chats and sign-ins never shared (5.7) | Decided |
+| F | The new Applet's name: `@rightplace/agent`, shown as "Agents" | Accept, or give the name |
 
 Not asked, because they follow from existing rules: credentials stay on the computer (rule 86); the new message table
 and chat fields are in the Applet's device-only database and need no compatibility work (rule 76); no Core change is
