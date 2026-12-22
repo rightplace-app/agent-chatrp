@@ -374,7 +374,7 @@ opening an agent shows only the opener's own chats.
 
 **The two Applets**
 
-| | Agent Applet (new; working name `@rightplace/agent`, shown as "Agents") | Agent Chat (`@rightplace/agent-chat`) |
+| | Agent Applet (new: `@rightplace/agent`, shown as "Agents") | Agent Chat (`@rightplace/agent-chat`) |
 |---|---|---|
 | Owns | The agent: name, picture, role, instructions, skills, the agent's own memory, default provider, model and mode, fallback provider | Chats, their journals, queues, worktrees, the messages between chats |
 | Unit | One agent = one Resource, type `rightplace.agent.agent` (rule 67) | One chat |
@@ -489,7 +489,7 @@ Each phase is useful alone. "Check" is through the real app on 라코인, in Dev
 | C | Debates only as a review round with a fixed number of turns and one decider; no open room, no swarm without a lead. Decided 2026-12-22: the chat that asked decides, and the person can step in | Decided |
 | D | Agents may start other agents only as the lead of a run the person started, from that run's roster, two levels, four at once; only the person answers permission requests | Accept these defaults |
 | E | Decided 2026-12-22: the agent is a Resource of its own Applet and a data type whose value is its address; shared as a Resource; two memories; chats and sign-ins never shared (5.7) | Decided |
-| F | The new Applet's name: `@rightplace/agent`, shown as "Agents" | Accept, or give the name |
+| F | Decided 2026-12-22: the new Applet is `@rightplace/agent`, shown as "Agents" | Decided |
 
 Not asked, because they follow from existing rules: credentials stay on the computer (rule 86); the new message table
 and chat fields are in the Applet's device-only database and need no compatibility work (rule 76); no Core change is
