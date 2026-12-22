@@ -83,6 +83,11 @@ export class AgentSession {
   private unread = false;
   /** The journal has been read to its end once. */
   private caughtUp = false;
+  /**
+   * Core has said which process the chat has now. Before that the journal may
+   * end in a turn that no longer runs: quitting the app writes no exit entry.
+   */
+  private attached = false;
   private waiters: (() => void)[] = [];
   readonly stderr: string[] = [];
   /** The provider's error output since the last prompt was sent. */
@@ -140,6 +145,7 @@ export class AgentSession {
 
   /** Starts the chat's agent, or attaches to it when it already runs. */
   async start(previousSessionId: string | null, folder?: string | null): Promise<void> {
+    this.attached = false;
     this.previousSessionId = previousSessionId;
     this.folder = folder ?? null;
     this.failure = null;
@@ -157,8 +163,11 @@ export class AgentSession {
       if (!cwd) throw new Error("Core did not report the agent's folder");
       this.publish({ cwd, startStep: "session" });
       await this.read();
+      this.attached = true;
+      this.publish();
       await this.openConversation(cwd, !started.alreadyRunning);
     } catch (error) {
+      this.attached = true;
       if (!this.left) this.fail(startError(error, this.folder));
     }
   }
@@ -330,7 +339,7 @@ export class AgentSession {
   queueFacts(): QueueFacts {
     const { log } = this;
     return {
-      phase: this.phase(), known: this.caughtUp, permissions: log.permissions.length,
+      phase: this.phase(), known: this.caughtUp && this.attached, permissions: log.permissions.length,
       startSeq: log.startSeq, startedAt: log.startedAt, lastAt: log.lastAt, turnEnd: log.turnEnd,
       sent: (startSeq, id) => log.promptSent(startSeq, id),
     };

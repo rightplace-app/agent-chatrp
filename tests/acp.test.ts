@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { AcpRpc, AcpRpcError } from "../page/acp/rpc";
 import { ChatLog, type LogEntry } from "../page/acp/chatLog";
+import { ChatQueue } from "../page/acp/queue";
 import { applyUpdate, emptyTranscript } from "../page/acp/transcript";
 import { AgentSession, type SessionHost, type SessionState } from "../page/acp/session";
 
@@ -60,7 +61,7 @@ class FakeCore {
   constructor(private readonly script: Script, private readonly pageSize = 1000) {}
 
   private add(dir: LogEntry["dir"], text: string): void {
-    this.entries.push({ seq: this.entries.length + 1, at: 0, dir, text });
+    this.entries.push({ seq: this.entries.length + 1, at: Date.now(), dir, text });
   }
   private tell(event: string, payload: object): void {
     for (const l of [...this.listeners]) if (l.event === `@rightplace/agent-chat.${event}`) l.handler({ key: "chat-1", ...payload });
@@ -201,6 +202,37 @@ describe("AgentSession", () => {
     await a.session.start(null);
     expect(a.state.phase).toBe("failed");
     expect(a.state.error).toContain("bad option");
+  });
+});
+
+describe("a chat after the app was quit in the middle of a turn", () => {
+  it("keeps its waiting messages: the old turn is not taken for a running one", async () => {
+    // Quitting the app leaves no exit entry: the journal ends in an open turn.
+    const core = new FakeCore(agent((m, emit) => { if (m.method === "session/load") emit({ jsonrpc: "2.0", id: m.id, result: {} }); }));
+    const old = (dir: LogEntry["dir"], body: object): LogEntry => ({ seq: core.entries.length + 1, at: 1000, dir, text: JSON.stringify(body) });
+    core.entries.push(old("start", {}));
+    for (const [id, method, result] of [[1, "initialize", {}], [2, "session/new", { sessionId: "s-1" }]] as const) {
+      core.entries.push(old("in", { id, method, params: {} }));
+      core.entries.push(old("out", { id, result }));
+    }
+    core.entries.push(old("in", { id: 3, method: "session/prompt", params: { prompt: [{ type: "text", text: "hi" }] } }));
+    const row = { id: "q1", state: "queued", message: { text: "later" }, claimedAt: null, requestId: null, startSeq: null, createdAt: 2000 };
+    let paused: string | null = null;
+    const sent = vi.fn(async () => "sent" as const);
+    const view: { queue?: ChatQueue } = {};
+    const session = new AgentSession(core.host(), "chat-1", { id: "a", name: "A", icon: "a" }, () => view.queue?.look(), () => {});
+    view.queue = new ChatQueue({
+      call: async (method, params) => { if (method === "pauseQueue") paused = (params.reason as string) ?? null; return method === "listQueue" ? { rows: [row], paused } : { claimed: true, message: row.message, data: [] }; },
+      emit: async () => {},
+    }, "chat-1", session, sent, () => {}, (error) => { throw error; });
+    const real = Date.now();
+    for (const entry of core.entries) entry.at = real - 60_000;
+    row.createdAt = real - 50_000;
+    await session.start("s-1");
+    await vi.waitFor(() => expect(paused).toBe("waiting"));
+    expect(session.queueFacts().phase).toBe("ready");
+    expect(sent).not.toHaveBeenCalled();
+    view.queue.close();
   });
 });
 

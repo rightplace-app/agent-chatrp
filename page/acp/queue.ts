@@ -39,7 +39,7 @@ export interface QueueView { rows: QueueRow[]; paused: string | null }
 /** What the chat's session knows, from Core's journal. */
 export interface QueueFacts {
   phase: Phase;
-  /** The journal has been read to its end once. */
+  /** The journal has been read to its end, and belongs to the process the chat has now. */
   known: boolean;
   permissions: number;
   /** Journal entry and time of the running process's start. */
