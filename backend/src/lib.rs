@@ -192,9 +192,8 @@ fn save_chat(ctx: &Ctx, params: Value) -> R {
 fn delete_chat(ctx: &Ctx, params: Value) -> R {
     let id = text(&params, "id")?;
     migrate(ctx)?;
-    ctx.op("resourceDb.execute", json!({ "database": DB, "sql": "DELETE FROM queue WHERE chat_id = ?1", "params": [id] }))?;
-    let result = ctx.op("resourceDb.execute", json!({ "database": DB, "sql": "DELETE FROM chats WHERE id = ?1", "params": [id] }))?;
-    let changed = result.get("changes").and_then(Value::as_u64).unwrap_or(0);
+    execute(ctx, "DELETE FROM queue WHERE chat_id = ?1", json!([id]))?;
+    let changed = execute(ctx, "DELETE FROM chats WHERE id = ?1", json!([id]))?;
     Ok(json!({ "deleted": changed > 0 }))
 }
 
@@ -204,8 +203,10 @@ const ARCHIVE: &str = "UPDATE chats SET archived_at = ?2,
   WHERE id = ?1";
 
 fn execute(ctx: &Ctx, sql: &str, params: Value) -> Result<u64, MethodError> {
-    let result = ctx.op("resourceDb.execute", json!({ "database": DB, "sql": sql, "params": params }))?;
-    Ok(result.get("changes").and_then(Value::as_u64).unwrap_or(0))
+    // Core answers with the number of changed rows itself.
+    ctx.op("resourceDb.execute", json!({ "database": DB, "sql": sql, "params": params }))?
+        .as_u64()
+        .ok_or_else(|| MethodError::coded("failed", "the database did not say how many rows changed"))
 }
 
 fn query(ctx: &Ctx, sql: &str, params: Value) -> Result<Vec<Value>, MethodError> {
@@ -584,7 +585,7 @@ mod tests {
         let log = writes.clone();
         set_op_handler(move |name, params| {
             Ok(match name {
-                "resourceDb.execute" => { log.borrow_mut().push(params["params"].clone()); json!({ "changes": 1 }) }
+                "resourceDb.execute" => { log.borrow_mut().push(params["params"].clone()); json!(1) }
                 "resourceDb.query" => json!([{ "id": "c1", "agent_id": "opencode", "title": "", "created_at": 1, "last_used_at": 2 }]),
                 _ => json!({}),
             })
@@ -712,7 +713,7 @@ mod tests {
             Ok(match name {
                 "resourceDb.execute" => {
                     log.borrow_mut().push(params["params"].clone());
-                    json!({ "changes": if log.borrow().len() == 1 { 1 } else { 0 } })
+                    json!(u64::from(log.borrow().len() == 1))
                 }
                 _ => json!({}),
             })
@@ -736,7 +737,7 @@ mod tests {
                 "resourceDb.execute" => {
                     assert_eq!(params["sql"], CLAIM);
                     assert_eq!(params["params"][5], 0);
-                    json!({ "changes": won.get() })
+                    json!(won.get())
                 }
                 "resourceDb.query" => json!([{ "payload": "{\"text\":\"hi\"}", "data": "[\"AAAA\"]" }]),
                 _ => json!({}),
@@ -754,7 +755,7 @@ mod tests {
         let log = writes.clone();
         set_op_handler(move |name, params| {
             Ok(match name {
-                "resourceDb.execute" => { log.borrow_mut().push(params.clone()); json!({ "changes": 3 }) }
+                "resourceDb.execute" => { log.borrow_mut().push(params.clone()); json!(3) }
                 "resourceDb.query" => json!([{ "id": "a" }, { "id": "b" }, { "id": "c" }]),
                 _ => json!({}),
             })
@@ -773,7 +774,7 @@ mod tests {
         let log = writes.clone();
         set_op_handler(move |name, params| {
             Ok(match name {
-                "resourceDb.execute" => { log.borrow_mut().push(params["params"].clone()); json!({ "changes": 1 }) }
+                "resourceDb.execute" => { log.borrow_mut().push(params["params"].clone()); json!(1) }
                 "resourceDb.query" => json!([{ "id": "c1", "agent_id": "gemini-cli", "title": "", "created_at": 1, "last_used_at": 2, "archived_at": 5 }]),
                 _ => json!({}),
             })
@@ -795,7 +796,7 @@ mod tests {
             log.borrow_mut().push(name.to_owned());
             Ok(match name {
                 "resourceDb.query" => json!([{ "id": "c1", "agent_id": "gemini-cli", "agent_session_id": "s1", "title": "", "folder_id": null, "created_at": 1, "last_used_at": 2 }]),
-                _ => json!({ "changes": 1 }),
+                _ => json!(1),
             })
         });
         let saved = save_chat(&ctx(), json!({ "chat": { "id": "c1", "agentId": "gemini-cli", "agentSessionId": "s1" } })).unwrap();
