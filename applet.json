@@ -41,6 +41,7 @@
     "fs:local:read",
     "native:capabilities",
     "places:write",
+    "navigation:write",
     "media:read"
   ],
   "nativeCapabilities": {

@@ -8,6 +8,7 @@ import { ProviderMark } from "./providerMarks.js";
 import { Spinner } from "./Spinner.js";
 import { PermissionCard } from "./PermissionCard.js";
 import { Thread } from "./Thread.js";
+import { Onboarding } from "./Onboarding.js";
 import { nativeDrops as hearDrops, type NativeDrops } from "./nativeDrop.js";
 import { chatFolder, isOutside, projectRootFrom } from "./folders.js";
 import { openWebLink } from "./openLink.js";
@@ -108,6 +109,13 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
   // tools, so the list is read again when the window regains focus or becomes
   // visible, and every few seconds while the page is shown. While the list is
   // refused, only a return to the window asks again.
+  /** Opens Settings > Providers over the page. A RightPlace that cannot do it yet answers nothing: then the way there is said in words. */
+  const [settingsHint, setSettingsHint] = useState(false);
+  const openProviders = useCallback(async () => {
+    const opened = await (ctx.sdk.navigation?.setActiveRoute("/settings/providers") as Promise<unknown> | undefined)?.catch(() => null);
+    setSettingsHint((opened as { opened?: boolean } | null | undefined)?.opened !== true);
+  }, [ctx]);
+
   const reloadAgents = useCallback(async () => {
     try {
       const agentList = await call("listAgents");
@@ -664,8 +672,9 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
             onRename={chat ? () => { setRenameText(chatTitle(chat)); setRenaming(chat); } : undefined}
           />
         ) : selected && chat ? (
-          <div className="comp-agent-chat-app__unavailable m-auto max-w-md p-6 text-center opacity-70">
-            {agentsError ?? `This chat's provider, ${agentName(chat.agentId)}, is not turned on. Turn it on in Settings > Providers.`}
+          <div className="comp-agent-chat-app__unavailable m-auto flex max-w-md flex-col items-center gap-4 p-6 text-center">
+            <p className="opacity-80">{agentsError ?? `This chat's provider, ${agentName(chat.agentId)}, is not turned on.${settingsHint ? " Open Settings, then choose Providers." : ""}`}</p>
+            {!agentsError && <Button className="comp-agent-chat-app__setup" onClick={() => void openProviders()}>Set up providers</Button>}
           </div>
         ) : !listReady || !restored ? (
           <div className="comp-agent-chat-app__loading m-auto flex items-center gap-2 opacity-70" role="status">
@@ -673,9 +682,9 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
             Loading…
           </div>
         ) : agents && agents.length === 0 ? (
-          <div className="comp-agent-chat-app__empty m-auto max-w-md p-6 text-center opacity-70">
-            {agentsError ?? "No provider is turned on. Turn one on in Settings > Providers."}
-          </div>
+          agentsError ? (
+            <div className="comp-agent-chat-app__empty m-auto max-w-md p-6 text-center opacity-70">{agentsError}</div>
+          ) : <Onboarding onSetUp={() => void openProviders()} hint={settingsHint} />
         ) : (
           <div className="comp-agent-chat-new flex min-h-0 flex-1 flex-col justify-center px-4 pb-[12vh]" {...fileDrop(draftAttachRef, !!nativeDrops)}>
             <div className="comp-agent-chat-new__column mx-auto w-full max-w-4xl">

@@ -6,10 +6,11 @@ const chat = q.get("chat") === "1";
 const chats = [{ id: "c1", agentId: "claude", agentSessionId: "s", title: "A chat with a rather long title that does not fit", createdAt: 1, lastUsedAt: Date.now() }];
 const A = "@rightplace/agent-chat.";
 const agents = [{ id: "claude", name: "Claude Code Agent", icon: "claude", version: "2.1.18-beta" }];
-const ctx: any = { resourceId: "r1", methods: { [A + "listAgents"]: async () => ({ agents }), [A + "listChats"]: async () => ({ chats }), [A + "listFolders"]: async () => ({ folders: ["a-folder-with-a-rather-long-name-inside-the-project"] }) },
+const ctx: any = { resourceId: "r1", methods: { [A + "listAgents"]: async () => ({ agents: q.get("none") ? [] : agents }), [A + "listChats"]: async () => ({ chats }), [A + "listFolders"]: async () => ({ folders: ["a-folder-with-a-rather-long-name-inside-the-project"] }) },
   sdk: { events: { listen: async () => () => {}, emit: async () => {} },
     viewState: { get: async (k: string) => (chat && k === "lastChatId" ? "c1" : null), set: async () => {}, delete: async () => {} },
     workspaces: { updateTab: async () => {}, ...(q.get("list") === "1" ? {} : { setSidebar: async () => true, onSidebarAction: () => () => {} }) } } };
+if (q.get("dark")) document.documentElement.classList.add("dark"); else document.documentElement.classList.add("light");
 mount(document.getElementById("root")!, ctx);
 const sleep = (n: number) => new Promise((r) => setTimeout(r, n));
 (async () => {

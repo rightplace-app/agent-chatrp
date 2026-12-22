@@ -17,7 +17,7 @@ await build({ configFile: false, root: here, base: "./", cacheDir: path.join(wor
     { find: /^tailwindcss$/, replacement: path.join(core, "node_modules/tailwindcss/index.css") }] },
   build: { outDir: D, minify: false, rollupOptions: { input: path.join(here, "frame.html"), external: [/^@rightplace\/code-editor/], onwarn: () => {} } } });
 const widths = [120, 180, 240, 280, 320, 360, 420, 480, 600, 760, 1000];
-const kinds = only.length ? only : ["", "phase=starting", "phase=failed", "phase=turn", "phase=ready", "phase=ready&mode=short", "chat=1", "chat=1&open=1", "chat=1&perm=1&phase=turn", "chat=1&phase=auth", "click=list", "phase=ready&click=model", "phase=ready&click=folder", "chat=1&click=model", "phase=ready&text=/"].flatMap((k) => ["0", "1"].map((l) => k + "&list=" + l));
+const kinds = only.length ? only : ["", "phase=starting", "phase=failed", "phase=turn", "phase=ready", "phase=ready&mode=short", "chat=1", "chat=1&open=1", "chat=1&perm=1&phase=turn", "chat=1&phase=auth", "click=list", "phase=ready&click=model", "phase=ready&click=folder", "chat=1&click=model", "phase=ready&text=/", "none=1"].flatMap((k) => ["0", "1"].map((l) => k + "&list=" + l));
 const cases = kinds.flatMap((k) => (/w=/.test(k) ? [k] : widths.map((w) => k + "&w=" + w)));
 const page = `<!doctype html><body style="margin:0;background:#888;display:flex;flex-wrap:wrap;gap:12px;align-items:flex-start"><script>
 const cases=${JSON.stringify(cases)}, shot=${!!only.length}, res=[]; let i=0, live=0;
@@ -45,7 +45,7 @@ async function finish(res) {
     const got = new Promise((r) => (ws.onmessage = (m) => r(JSON.parse(m.data)))); ws.send(JSON.stringify({ id: 1, method: "Page.captureScreenshot", params: { format: "png" } }));
     fs.writeFileSync(png, Buffer.from((await got).result.data, "base64"));
   }
-  const bad = res.filter((x) => x.err || x.n || x.hid?.length || !x.box || (x.row && x.row[0] > x.row[1] + 1));
+  const bad = res.filter((x) => x.err || x.n || x.hid?.length || (!x.box && !/none=1/.test(x.q)) || (x.row && x.row[0] > x.row[1] + 1));
   console.log(`${res.length} cases, ${bad.length} bad`); for (const b of bad.slice(0, +process.env.N || 40)) console.log(JSON.stringify(b));
   chrome.once("exit", () => { try { fs.rmSync(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); } catch { /* Chrome still closing: the system clears its temporary folder */ } process.exit(bad.length ? 1 : 0); }); chrome.kill();
 }
