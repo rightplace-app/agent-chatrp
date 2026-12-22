@@ -1,0 +1,412 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent Chat: agents and teams mockup</title>
+<meta name="claude:search" content="Clickable design mockup for named agents and teams in RightPlace Agent Chat. Six screens: the list of agents, editing an agent (name, picture, instructions, skills, provider and model), a chat with a named agent and delegation, a team run with members, budget and things waiting for the person, a review round where several agents answer one question and a decider decides, and the sidebar tree of parent and child chats. A switch shows each screen in a narrow pane.">
+<style>
+:root{color-scheme:light;
+--bg:light-dark(#ffffff,#16161a);--side:light-dark(#f5f5f4,#1d1d22);--card:light-dark(#ffffff,#202026);
+--ink:light-dark(#18181b,#ececef);--line:light-dark(#e6e6e8,#2e2e36);--hov:light-dark(rgba(24,24,27,.06),rgba(236,236,239,.08));
+--chip:light-dark(#f2f2f3,#2a2a31);--stop:#ef4444;--accent:light-dark(#18181b,#ececef);--accent-ink:light-dark(#ffffff,#16161a);
+--ok:#16a34a;--warn:#d97706;--run:#3b82f6;
+--shadow:light-dark(0 1px 2px rgba(0,0,0,.04),0 1px 2px rgba(0,0,0,.4));--stage:light-dark(#eceae6,#0c0c0e)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--stage);color:var(--ink);font:15px/1.55 -apple-system,BlinkMacSystemFont,"Inter","Segoe UI",sans-serif;overflow-x:clip}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;padding:0}
+input,textarea{font:inherit;color:inherit}
+button:focus-visible,textarea:focus-visible,input:focus-visible{outline:2px solid #3b82f6;outline-offset:2px}
+svg{flex:none}
+
+/* mockup chrome (not part of the product) */
+.mock-bar{display:flex;flex-wrap:wrap;align-items:center;gap:12px;max-width:1240px;margin:0 auto;padding:16px 16px 12px}
+.mock-bar__title{font-weight:600;margin-right:auto}
+.mock-bar__tabs{display:flex;flex-wrap:wrap;gap:2px;padding:3px;border-radius:9px;background:var(--hov)}
+.mock-bar__tab{padding:5px 12px;border-radius:7px;min-height:32px}
+.mock-bar__tab:hover{background:var(--hov)}
+.mock-bar__tab--active,.mock-bar__tab--active:hover{background:var(--bg);box-shadow:var(--shadow)}
+.mock-bar__note{max-width:1240px;margin:0 auto;padding:0 16px 12px;opacity:.75}
+
+/* app window */
+.app-window{display:flex;max-width:1240px;height:min(780px,calc(100vh - 150px));min-height:580px;margin:0 16px 24px;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--bg);box-shadow:0 10px 40px rgba(0,0,0,.08)}
+@media(min-width:1272px){.app-window{margin:0 auto 24px}}
+.app-window--narrow{max-width:400px;margin-left:auto;margin-right:auto}
+.app-window--narrow .app-sidebar{display:none}
+.app-sidebar{width:256px;flex:none;background:var(--side);border-right:.5px solid var(--line);display:flex;flex-direction:column;overflow-y:auto}
+.app-sidebar__head{height:32px;flex:none;display:flex;align-items:center;justify-content:space-between;padding:0 10px 0 14px;border-bottom:.5px solid var(--line);font-weight:600}
+.app-sidebar__new{display:flex;align-items:center;gap:6px;padding:3px 8px;border-radius:6px}
+.app-sidebar__new:hover{background:var(--hov)}
+.app-sidebar__label{display:flex;align-items:center;padding:12px 14px 4px;opacity:.75;font-size:13px}
+.app-sidebar__label button{margin-left:auto;padding:0 6px;border-radius:6px}
+.app-sidebar__label button:hover{background:var(--hov)}
+.app-sidebar__item{display:flex;align-items:center;gap:8px;margin:1px 6px;padding:6px 8px;border-radius:7px;text-align:left;width:calc(100% - 12px)}
+.app-sidebar__item:hover{background:var(--hov)}
+.app-sidebar__item--active,.app-sidebar__item--active:hover{background:var(--chip)}
+.app-sidebar__item--child{padding-left:26px;position:relative}
+.app-sidebar__item--child::before{content:"";position:absolute;left:17px;top:0;bottom:0;border-left:1px solid var(--line)}
+.app-sidebar__item-name{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1}
+.app-sidebar__badge{font-size:12px;font-weight:600;padding:0 6px;border-radius:9px;background:var(--warn);color:#fff}
+@media(max-width:760px){.app-sidebar{display:none}}
+
+/* shared pieces */
+.face{width:22px;height:22px;border-radius:7px;display:grid;place-items:center;flex:none;font-size:13px;font-weight:600;color:#fff}
+.face--lg{width:44px;height:44px;border-radius:12px;font-size:22px}
+.dot{width:8px;height:8px;border-radius:50%;flex:none;background:var(--line)}
+.dot--run{background:var(--run);animation:pulse 1.2s infinite}.dot--ok{background:var(--ok)}.dot--wait{background:var(--warn)}
+.pill{display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 9px;border-radius:8px;background:var(--chip);white-space:nowrap}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:32px;padding:0 12px;border-radius:8px;border:1px solid var(--line);white-space:nowrap}
+.btn:hover{background:var(--hov)}
+.btn--main{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+.btn--main:hover{background:var(--accent);opacity:.9}
+.btn--stop{color:var(--stop)}
+.muted{opacity:.75}
+.sub{opacity:.75;font-size:13px}
+.hidden{display:none!important}
+@keyframes pulse{0%,100%{opacity:.35}50%{opacity:1}}
+@media(prefers-reduced-motion:reduce){.dot--run{animation:none}}
+
+.agent-chat{flex:1;display:flex;flex-direction:column;position:relative}
+.agent-chat__toolbar{height:32px;flex:none;display:flex;align-items:center;gap:8px;padding:0 12px;border-bottom:.5px solid var(--line)}
+.agent-chat__toolbar-title{font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.agent-chat__toolbar-meta{margin-left:auto;display:flex;align-items:center;gap:6px;white-space:nowrap}
+.agent-chat__toolbar-btn{padding:2px 8px;border-radius:6px}
+.agent-chat__toolbar-btn:hover{background:var(--hov)}
+.agent-chat__scroll{flex:1;overflow-y:auto;padding:20px 16px}
+.agent-chat__column{max-width:760px;margin:0 auto;width:100%}
+.agent-chat__column--wide{max-width:980px}
+.agent-chat__dock{flex:none;padding:8px 16px 16px}
+
+/* agents list */
+.agents-list__head{display:flex;align-items:center;gap:12px;margin-bottom:14px}
+.agents-list__title{font-size:20px;font-weight:600;margin-right:auto}
+.agent-row{display:flex;align-items:center;gap:12px;width:100%;text-align:left;padding:12px;border:1px solid var(--line);border-radius:12px;margin-bottom:8px;background:var(--card)}
+.agent-row:hover{background:var(--hov)}
+.agent-row__text{flex:1;display:flex;flex-direction:column;align-items:flex-start;text-align:left;line-height:1.35}
+.agent-row__name{font-weight:600}
+.agent-row__chat{flex:none}
+.app-window--narrow .agent-row__where{display:none}
+
+/* edit agent */
+.agent-form__head{display:flex;align-items:center;gap:12px;margin-bottom:18px}
+.agent-form__name{flex:1;font-size:20px;font-weight:600;border:0;border-bottom:1px solid var(--line);background:transparent;padding:4px 0}
+.agent-form__label{display:block;font-weight:600;margin:16px 0 6px}
+.agent-form__input,.agent-form__text{width:100%;border:1px solid var(--line);border-radius:10px;background:var(--card);padding:8px 10px}
+.agent-form__text{min-height:132px;resize:vertical;line-height:1.5}
+.agent-form__chips{display:flex;flex-wrap:wrap;gap:6px}
+.agent-form__note{display:flex;gap:8px;align-items:flex-start;margin-top:8px}
+.agent-form__more{margin-top:16px;border-top:.5px solid var(--line)}
+.agent-form__more summary{cursor:pointer;padding:12px 0;font-weight:600}
+.agent-form__foot{display:flex;gap:8px;justify-content:flex-end;margin-top:20px}
+.face-pick{display:flex;gap:6px}
+.face-pick button{border-radius:9px;padding:2px}
+.face-pick button[aria-pressed=true]{outline:2px solid var(--ink);outline-offset:1px}
+
+/* chat */
+.chat-msg{margin:0 0 20px}
+.chat-msg--user{display:flex;justify-content:flex-end}
+.chat-msg__bubble{background:var(--chip);border-radius:14px;padding:9px 14px;max-width:80%}
+.chat-msg__who{display:flex;align-items:center;gap:7px;font-weight:600;margin-bottom:6px}
+.chat-msg__text p{margin:0 0 10px}
+.chat-fold{display:flex;align-items:center;gap:8px;width:100%;text-align:left;border:1px solid var(--line);border-radius:9px;padding:7px 11px;margin:0 0 12px}
+.chat-fold:hover{background:var(--hov)}
+.chat-fold__body{border:1px solid var(--line);border-top:0;border-radius:0 0 9px 9px;margin:-13px 0 12px;padding:10px 12px;white-space:pre-wrap}
+.chat-from{border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin:0 0 20px;background:var(--card)}
+.chat-from__head{display:flex;align-items:center;gap:7px;margin-bottom:4px}
+.composer{background:var(--card);border:1px solid var(--line);border-radius:16px;box-shadow:0 2px 10px rgba(0,0,0,.05);padding:12px 12px 8px}
+.composer__input{display:block;width:100%;border:0;outline:0;resize:none;background:transparent;font-size:16px;line-height:1.5;padding:2px 4px;min-height:44px}
+.composer__input::placeholder{color:var(--ink);opacity:.7}
+.composer__row{display:flex;align-items:center;gap:4px;margin-top:6px;flex-wrap:wrap}
+.composer__chip{display:flex;align-items:center;gap:6px;height:32px;padding:0 9px;border-radius:8px;white-space:nowrap}
+.composer__chip:hover{background:var(--hov)}
+.composer__spacer{flex:1}
+.composer__send{width:32px;height:32px;border-radius:50%;display:grid;place-items:center;background:var(--chip)}
+
+/* menu and dialog */
+.chip-menu{position:absolute;z-index:20;right:12px;top:34px;min-width:260px;background:var(--card);border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 32px rgba(0,0,0,.14);padding:6px}
+.chip-menu__item{display:flex;flex-direction:column;width:100%;padding:7px 10px;border-radius:8px;text-align:left;line-height:1.3}
+.chip-menu__item:hover{background:var(--hov)}
+.dialog-back{position:absolute;inset:0;background:rgba(0,0,0,.28);display:grid;place-items:center;z-index:30;padding:16px}
+.dialog{width:min(480px,100%);background:var(--card);border:1px solid var(--line);border-radius:14px;box-shadow:0 20px 50px rgba(0,0,0,.22);padding:18px}
+.dialog__title{font-size:17px;font-weight:600;margin-bottom:12px}
+.dialog__row{display:flex;align-items:center;gap:8px;padding:8px;border-radius:9px;width:100%;text-align:left}
+.dialog__row:hover{background:var(--hov)}
+.dialog__row[aria-pressed=true]{background:var(--chip)}
+.dialog__foot{display:flex;gap:8px;margin-top:14px}
+.dialog__foot .btn{flex:1}
+
+/* team run */
+.run-head{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-bottom:6px}
+.run-head__title{font-size:20px;font-weight:600;margin-right:auto}
+.budget{margin:10px 0 18px}
+.budget__bar{height:6px;border-radius:3px;background:var(--chip);overflow:hidden}
+.budget__fill{height:100%;background:var(--ink);border-radius:3px}
+.budget__row{display:flex;flex-wrap:wrap;gap:4px 16px;margin-top:6px}
+.needs{border:1px solid var(--warn);border-radius:12px;padding:12px;margin-bottom:18px}
+.needs__title{font-weight:600;margin-bottom:8px}
+.needs__item{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 0;border-top:.5px solid var(--line)}
+.needs__text{flex:1 1 220px}
+.members{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:10px}
+.member{display:flex;flex-direction:column;gap:6px;text-align:left;border:1px solid var(--line);border-radius:12px;padding:12px;background:var(--card)}
+.member:hover{background:var(--hov)}
+.member__head{display:flex;align-items:center;gap:8px}
+.member__name{font-weight:600;flex:1}
+.member__now{min-height:44px}
+.member__foot{display:flex;justify-content:space-between;gap:8px}
+.member--lead{grid-column:1/-1}
+.paused{border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:18px;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.paused span{flex:1 1 220px}
+
+/* review round */
+.round-q{border:1px solid var(--line);border-radius:12px;padding:12px 14px;background:var(--card);margin-bottom:12px}
+.round-steps{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:14px}
+.round-step{display:flex;align-items:center;gap:6px;height:28px;padding:0 10px;border-radius:14px;border:1px solid var(--line)}
+.round-step--now{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+.round-step--done{opacity:.75}
+.round-cols{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.app-window--narrow .round-cols{grid-template-columns:1fr}
+@media(max-width:900px){.round-cols{grid-template-columns:1fr}}
+.round-col{border:1px solid var(--line);border-radius:12px;padding:12px;background:var(--card)}
+.round-col__head{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:8px}
+.round-col__name{font-weight:600;flex:1 0 auto}
+.round-col__part{border-top:.5px solid var(--line);margin-top:10px;padding-top:10px}
+.round-col__part-title{font-size:13px;opacity:.75;margin-bottom:4px}
+.round-decision{border:1px solid var(--ok);border-radius:12px;padding:12px 14px;margin-top:12px}
+.round-decision__title{display:flex;align-items:center;gap:8px;font-weight:600;margin-bottom:6px}
+.round-foot{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;margin-top:14px}
+.round-foot__spacer{flex:1}
+</style>
+</head>
+<body>
+
+<div class="mock-bar">
+  <div class="mock-bar__title">Agent Chat: agents and teams (design mockup)</div>
+  <div class="mock-bar__tabs" role="tablist" id="tabs">
+    <button class="mock-bar__tab" data-screen="agents" role="tab">1. Agents</button>
+    <button class="mock-bar__tab" data-screen="edit" role="tab">2. Edit agent</button>
+    <button class="mock-bar__tab" data-screen="chat" role="tab">3. Chat and delegate</button>
+    <button class="mock-bar__tab" data-screen="run" role="tab">4. Team run</button>
+    <button class="mock-bar__tab" data-screen="round" role="tab">5. Review round</button>
+  </div>
+  <div class="mock-bar__tabs">
+    <button class="mock-bar__tab" id="narrowBtn" aria-pressed="false">Narrow pane</button>
+    <button class="mock-bar__tab" id="themeBtn">Dark</button>
+  </div>
+</div>
+<div class="mock-bar__note" id="note"></div>
+
+<div class="app-window" id="win">
+  <aside class="app-sidebar">
+    <div class="app-sidebar__head"><span>Agent Chat</span>
+      <button class="app-sidebar__new" data-go="chat" title="New chat"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>New</button>
+    </div>
+    <div class="app-sidebar__label">Agents <button data-go="agents" title="All agents">All</button></div>
+    <div id="sideAgents"></div>
+    <div class="app-sidebar__label">Chats</div>
+    <div id="sideChats"></div>
+  </aside>
+  <main class="agent-chat" id="main"></main>
+</div>
+
+<script>
+const AGENTS = [
+  { id: "mira", name: "Mira", face: "M", color: "#7c3aed", role: "Lead. Plans the work and checks the result.", provider: "Claude Code", model: "Opus 5.6", way: "system" },
+  { id: "kai", name: "Kai", face: "K", color: "#0d9488", role: "Builds. Small, tested changes.", provider: "Antigravity", model: "Gemini Helium", way: "system" },
+  { id: "noor", name: "Noor", face: "N", color: "#db2777", role: "Reviews. Looks for what breaks.", provider: "OpenCode", model: "DeepSeek V4 Pro", way: "first" },
+  { id: "sol", name: "Sol", face: "S", color: "#ea580c", role: "Researches. Reads before answering.", provider: "RightPlace Agent", model: "granite-4.0 (local)", way: "first" },
+];
+const agent = (id) => AGENTS.find((a) => a.id === id);
+const face = (a, lg) => `<span class="face${lg ? " face--lg" : ""}" style="background:${a.color}">${a.face}</span>`;
+const NOTES = {
+  agents: "The person's own agents. An agent is a saved profile: it stays the same whatever provider or model runs it. Click a row to edit, or Chat to start.",
+  edit: "Few fields. The line under Instructions tells how this provider receives them. Skills and notes are folded.",
+  chat: "The agent's name and picture lead; provider and model stay as chips. Open the menu (top right) to delegate or to continue with another provider.",
+  run: "One lead, children under it. Cost and limits are always visible. Requests from every member are answered in one place. Try Allow, and Stop all.",
+  round: "One question, independent answers, one cross-reading turn, one decision. Press Next step to walk through it.",
+};
+let screen = "agents", editing = "mira", menu = false, dialog = null, chatAgent = "mira", delegated = false, continued = false;
+let needs = [{ who: "kai", text: "Run <b>pnpm test</b> in worktree <b>kai/export-csv</b>" }, { who: "noor", text: "Read <b>~/Dev/shared/api-notes.md</b> (outside the project)" }];
+let runStopped = false, roundStep = 0;
+
+function sidebar() {
+  document.getElementById("sideAgents").innerHTML = AGENTS.map((a) =>
+    `<button class="app-sidebar__item" data-edit="${a.id}">${face(a)}<span class="app-sidebar__item-name">${a.name}</span></button>`).join("");
+  const kids = [["kai", "Build the CSV export", needs.some((n) => n.who === "kai") ? "wait" : runStopped ? "" : "run"], ["noor", "Review the export", needs.some((n) => n.who === "noor") ? "wait" : "ok"], ["sol", "Find how invoices are stored", "ok"]];
+  document.getElementById("sideChats").innerHTML =
+    `<button class="app-sidebar__item ${screen === "run" ? "app-sidebar__item--active" : ""}" data-go="run">${face(agent("mira"))}<span class="app-sidebar__item-name">Add CSV export</span>${needs.length ? `<span class="app-sidebar__badge" title="Waiting for you">${needs.length}</span>` : ""}</button>` +
+    kids.map(([id, title, st]) => `<button class="app-sidebar__item app-sidebar__item--child" data-go="run"><span class="dot ${st ? "dot--" + st : ""}"></span><span class="app-sidebar__item-name">${agent(id).name}: ${title}</span></button>`).join("") +
+    `<button class="app-sidebar__item ${screen === "round" ? "app-sidebar__item--active" : ""}" data-go="round"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h10M4 18h16"/></svg><span class="app-sidebar__item-name">Round: one file or a table?</span></button>` +
+    `<button class="app-sidebar__item ${screen === "chat" ? "app-sidebar__item--active" : ""}" data-go="chat">${face(agent(chatAgent))}<span class="app-sidebar__item-name">Tidy the README</span></button>` +
+    `<button class="app-sidebar__item" data-go="chat"><span class="face" style="background:var(--chip);color:var(--ink)">C</span><span class="app-sidebar__item-name">Fix the date parser</span></button>`;
+}
+
+function agentsScreen() {
+  return `<div class="agent-chat__toolbar"><span class="agent-chat__toolbar-title">Agents</span></div>
+  <div class="agent-chat__scroll"><div class="agent-chat__column">
+    <div class="agents-list__head"><span class="agents-list__title">Agents</span><button class="btn" data-act="import">Import file</button><button class="btn btn--main" data-edit="new">New agent</button></div>
+    ${AGENTS.map((a) => `<div class="agent-row" data-rp-id="${a.id}" data-rp-type="agent-chat.agent" data-rp-label="${a.name}">
+      ${face(a, true)}
+      <button class="agent-row__text" data-edit="${a.id}"><span class="agent-row__name">${a.name}</span><span class="muted">${a.role}</span><span class="sub agent-row__where">${a.provider} · ${a.model}</span></button>
+      <button class="btn agent-row__chat" data-chat="${a.id}">Chat</button></div>`).join("")}
+    <p class="sub">Agents are kept on this computer. Sign-ins stay with each provider.</p>
+  </div></div>`;
+}
+
+function editScreen() {
+  const a = editing === "new" ? { id: "new", name: "", face: "?", color: "#64748b", role: "", provider: "Claude Code", model: "Opus 5.6", way: "system" } : agent(editing);
+  const way = a.way === "system"
+    ? `${a.provider} takes these as its own instructions. A change applies the next time a chat starts.`
+    : `${a.provider} has no field for instructions, so they go in front of the first message. A change is sent to running chats as a message.`;
+  return `<div class="agent-chat__toolbar"><button class="agent-chat__toolbar-btn" data-go="agents">‹ Agents</button><span class="agent-chat__toolbar-title">${a.name || "New agent"}</span></div>
+  <div class="agent-chat__scroll"><div class="agent-chat__column">
+    <div class="agent-form__head">${face(a, true)}<input class="agent-form__name" value="${a.name}" placeholder="Name" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></div>
+    <div class="face-pick">${["#7c3aed", "#0d9488", "#db2777", "#ea580c", "#2563eb", "#64748b"].map((c) => `<button aria-pressed="${c === a.color}" title="Colour"><span class="face" style="background:${c}"></span></button>`).join("")}</div>
+    <label class="agent-form__label">Role</label>
+    <input class="agent-form__input" value="${a.role}" placeholder="One line: what this agent is for" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
+    <label class="agent-form__label">Instructions</label>
+    <textarea class="agent-form__text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="How this agent works and talks">${a.id === "mira" ? "You lead. Split work into parts that do not touch the same files. Give each part to one agent with a clear brief and what done means. Check every report against the code before you accept it. Be brief." : ""}</textarea>
+    <div class="agent-form__note sub"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" style="margin-top:2px"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg><span>${way}</span></div>
+    <label class="agent-form__label">Runs on</label>
+    <div class="agent-form__chips"><button class="pill">${a.provider} ▾</button><button class="pill">${a.model} ▾</button><button class="pill">Ask before edits ▾</button></div>
+    <details class="agent-form__more"><summary>Skills (2)</summary>
+      <div class="agent-form__chips" style="padding-bottom:12px"><span class="pill">code-review ✕</span><span class="pill">writing-plans ✕</span><button class="pill">+ Add skill</button></div>
+      <p class="sub">The agent is told each skill's name and where its file is, and reads it when the work needs it.</p></details>
+    <details class="agent-form__more"><summary>Notes (3)</summary>
+      <p class="sub">What ${a.name || "the agent"} has written down to remember. Loaded when a chat starts. You can edit or delete any of it.</p>
+      <textarea class="agent-form__text" style="min-height:84px" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">- This project's tests run with pnpm test, not npm.
+- Ryan wants short reports with a table.
+- Never edit files under release/.</textarea></details>
+    <details class="agent-form__more"><summary>If the provider is not available</summary>
+      <div class="agent-form__chips" style="padding-bottom:12px"><span class="sub">Offer to continue with</span><button class="pill">Antigravity ▾</button></div></details>
+    <div class="agent-form__foot"><button class="btn" data-act="export">Export file</button><button class="btn" data-go="agents">Cancel</button><button class="btn btn--main" data-go="agents">Save</button></div>
+  </div></div>`;
+}
+
+function chatScreen() {
+  const a = agent(chatAgent);
+  const where = continued ? "Antigravity" : a.provider, model = continued ? "Gemini Helium" : a.model;
+  return `<div class="agent-chat__toolbar">${face(a)}<span class="agent-chat__toolbar-title">${a.name} · Tidy the README</span>
+    <div class="agent-chat__toolbar-meta"><span class="sub">${where}</span><button class="agent-chat__toolbar-btn" data-act="menu" title="More" aria-expanded="${menu}">•••</button></div></div>
+  ${menu ? `<div class="chip-menu">
+    <button class="chip-menu__item" data-act="delegate"><span>Delegate…</span><span class="sub">Give part of this to another agent</span></button>
+    <button class="chip-menu__item" data-act="round"><span>Ask several agents…</span><span class="sub">One question, a decision at the end</span></button>
+    <button class="chip-menu__item" data-act="continue"><span>Continue with another provider…</span><span class="sub">Same agent, new chat, with a handover note</span></button>
+    <button class="chip-menu__item" data-edit="${a.id}"><span>Edit ${a.name}</span></button></div>` : ""}
+  <div class="agent-chat__scroll"><div class="agent-chat__column">
+    ${continued ? `<button class="chat-fold" data-act="fold"><span>↪</span><span>Continued from Claude Code, with a handover note</span><span class="sub" style="margin-left:auto">Show</span></button>` : ""}
+    <button class="chat-fold" data-act="fold"><span>▸</span><span>Instructions given to ${a.name}</span><span class="sub" style="margin-left:auto">Show</span></button>
+    <div class="chat-msg chat-msg--user"><div class="chat-msg__bubble">The README is out of date. Tidy it, and check the install steps still work.</div></div>
+    <div class="chat-msg"><div class="chat-msg__who">${face(a)}${a.name}</div><div class="chat-msg__text"><p>Two parts that do not touch the same files: the text, and checking the install steps. I will do the text. The check can go to Kai.</p></div></div>
+    ${delegated ? `<div class="chat-from"><div class="chat-from__head">${face(agent("kai"))}<b>Kai</b><span class="sub">report · Antigravity · 41k tokens</span></div>Install steps checked in a clean folder. Step 3 fails: the package was renamed. Fixed line 22 in my worktree, branch <b>kai/readme-install</b>.</div>` : ""}
+  </div></div>
+  <div class="agent-chat__dock"><div class="agent-chat__column"><div class="composer">
+    <textarea class="composer__input" rows="1" placeholder="Message ${a.name}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></textarea>
+    <div class="composer__row"><button class="composer__chip">${face(a)}${a.name}</button><button class="composer__chip"><span class="sub">${where} · ${model}</span></button><button class="composer__chip"><span class="sub">Ask before edits</span></button><span class="composer__spacer"></span><button class="composer__send" title="Send"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button></div>
+  </div></div></div>
+  ${dialog === "delegate" ? `<div class="dialog-back"><div class="dialog" role="dialog" aria-label="Delegate">
+    <div class="dialog__title">Delegate</div>
+    ${AGENTS.filter((x) => x.id !== chatAgent).map((x, i) => `<button class="dialog__row" aria-pressed="${i === 0}">${face(x)}<span style="flex:1"><b>${x.name}</b> <span class="sub">${x.provider}</span></span></button>`).join("")}
+    <label class="agent-form__label">Brief</label>
+    <textarea class="agent-form__text" style="min-height:70px" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">Check that the install steps in README.md still work in a clean folder. Report what fails.</textarea>
+    <div class="agent-form__chips" style="margin-top:10px"><button class="pill">May edit files: own worktree ▾</button></div>
+    <div class="dialog__foot"><button class="btn" data-act="close">Cancel</button><button class="btn btn--main" data-act="doDelegate">Start</button></div></div></div>` : ""}
+  ${dialog === "continue" ? `<div class="dialog-back"><div class="dialog" role="dialog" aria-label="Continue with another provider">
+    <div class="dialog__title">Continue ${a.name} with</div>
+    <button class="dialog__row" aria-pressed="true"><span style="flex:1"><b>Antigravity</b> <span class="sub">Gemini Helium</span></span></button>
+    <button class="dialog__row" aria-pressed="false"><span style="flex:1"><b>OpenCode</b> <span class="sub">DeepSeek V4 Pro</span></span></button>
+    <p class="sub">${a.name} keeps its instructions, skills and notes. This conversation is carried over as a short handover note, so some detail is lost. The old chat stays.</p>
+    <div class="dialog__foot"><button class="btn" data-act="close">Cancel</button><button class="btn btn--main" data-act="doContinue">Continue</button></div></div></div>` : ""}`;
+}
+
+function runScreen() {
+  const used = runStopped ? 612 : 612, cap = 2000;
+  const m = [
+    ["mira", "lead", runStopped ? "" : "wait", runStopped ? "Stopped" : "Waiting for Kai's report", "118k"],
+    ["kai", "builds · worktree kai/export-csv", needs.some((n) => n.who === "kai") ? "wait" : runStopped ? "" : "run", needs.some((n) => n.who === "kai") ? "Waiting for you" : runStopped ? "Stopped" : "Running the tests", "304k"],
+    ["noor", "reviews · reads only", needs.some((n) => n.who === "noor") ? "wait" : "ok", needs.some((n) => n.who === "noor") ? "Waiting for you" : "Reported: 2 problems", "126k"],
+    ["sol", "researched", "ok", "Reported: invoices are in invoices.db", "64k"],
+  ];
+  return `<div class="agent-chat__toolbar">${face(agent("mira"))}<span class="agent-chat__toolbar-title">Add CSV export</span>
+    <div class="agent-chat__toolbar-meta"><span class="sub">Team run</span></div></div>
+  <div class="agent-chat__scroll"><div class="agent-chat__column agent-chat__column--wide">
+    <div class="run-head"><span class="run-head__title">Add CSV export</span>${runStopped ? `<span class="pill">Stopped</span>` : `<button class="btn btn--stop" data-act="stopAll">Stop all</button>`}</div>
+    <div class="budget"><div class="budget__bar"><div class="budget__fill" style="width:${Math.round(used / cap * 100)}%"></div></div>
+      <div class="budget__row sub"><span><b>${used}k</b> of 2M tokens</span><span>4 agents</span><span>17 of 40 messages</span><span>Claude Code reports $1.84</span></div></div>
+    ${needs.length && !runStopped ? `<div class="needs"><div class="needs__title">Waiting for you (${needs.length})</div>
+      ${needs.map((n, i) => `<div class="needs__item">${face(agent(n.who))}<span class="needs__text"><b>${agent(n.who).name}</b> asks: ${n.text}</span><button class="btn" data-deny="${i}">Deny</button><button class="btn btn--main" data-allow="${i}">Allow</button></div>`).join("")}</div>` : ""}
+    <div class="members">${m.map(([id, role, st, now, tok], i) => `<button class="member ${i === 0 ? "member--lead" : ""}" data-chat="${id}" data-rp-id="run-${id}" data-rp-type="agent-chat.member" data-rp-label="${agent(id).name}">
+      <span class="member__head">${face(agent(id))}<span class="member__name">${agent(id).name}</span><span class="dot ${st ? "dot--" + st : ""}"></span></span>
+      <span class="sub">${role}</span><span class="member__now">${now}</span>
+      <span class="member__foot sub"><span>${agent(id).provider}</span><span>${tok} tokens</span></span></button>`).join("")}</div>
+  </div></div>`;
+}
+
+const ROUND = [
+  ["kai", "One file", "Write one CSV file per export. Nothing new to store, and the person can open it anywhere.", "Noor is right that large exports need paging. I would still start with the file and add a limit."],
+  ["noor", "A table", "Keep exports in a table with a status, so a long export can be resumed and listed.", "I had not counted the migration. For the first version the file is enough if it is capped at 50,000 rows."],
+  ["sol", "A file, with a record", "A file, plus one row that says who exported what and when.", "Nothing to change. Both others now accept a file; the record is the only open point."],
+];
+function roundScreen() {
+  const steps = ["Answers", "Cross-reading", "Decision"];
+  return `<div class="agent-chat__toolbar"><span class="agent-chat__toolbar-title">Round: one file or a table?</span><div class="agent-chat__toolbar-meta"><span class="sub">Review round</span></div></div>
+  <div class="agent-chat__scroll"><div class="agent-chat__column agent-chat__column--wide">
+    <div class="round-q"><div class="sub">Question</div>Should a CSV export be written as one file, or kept in a table?</div>
+    <div class="round-steps">${steps.map((s, i) => `<span class="round-step ${i === roundStep ? "round-step--now" : i < roundStep ? "round-step--done" : ""}">${i < roundStep ? "✓" : i + 1} ${s}</span>`).join("")}</div>
+    <div class="round-cols">${ROUND.map(([id, pos, first, second]) => `<div class="round-col">
+      <div class="round-col__head">${face(agent(id))}<span class="round-col__name">${agent(id).name}</span><span class="pill">${pos}</span></div>
+      <div>${first}</div><div class="sub" style="margin-top:6px">${agent(id).provider} · answered alone</div>
+      ${roundStep >= 1 ? `<div class="round-col__part"><div class="round-col__part-title">After reading the others</div>${second}</div>` : ""}</div>`).join("")}</div>
+    ${roundStep >= 2 ? `<div class="round-decision"><div class="round-decision__title">${face(agent("mira"))}Mira decided</div>One file, capped at 50,000 rows, plus one record of who exported what. Rejected: a table of exports (a migration for no gain in the first version).</div>` : ""}
+    <div class="round-foot"><span class="sub">${[3, 6, 7][roundStep]} of 7 turns</span><span class="sub">${[96, 188, 214][roundStep]}k of 500k tokens</span><span class="sub">Decider: Mira (did not argue)</span><span class="round-foot__spacer"></span>
+      ${roundStep < 2 ? `<button class="btn btn--stop" data-act="roundStop">Stop</button><button class="btn btn--main" data-act="roundNext">Next step</button>` : `<button class="btn" data-act="roundReset">Start over</button><button class="btn btn--main" data-go="chat">Send decision to chat</button>`}</div>
+  </div></div>`;
+}
+
+function render() {
+  for (const tab of document.querySelectorAll("#tabs .mock-bar__tab")) tab.classList.toggle("mock-bar__tab--active", tab.dataset.screen === screen);
+  document.getElementById("note").textContent = NOTES[screen];
+  document.getElementById("main").innerHTML = { agents: agentsScreen, edit: editScreen, chat: chatScreen, run: runScreen, round: roundScreen }[screen]();
+  sidebar();
+}
+function go(next) { screen = next; menu = false; dialog = null; render(); }
+
+document.addEventListener("click", (event) => {
+  const el = event.target.closest("[data-screen],[data-go],[data-edit],[data-chat],[data-act],[data-allow],[data-deny]");
+  if (!el) { if (menu) { menu = false; render(); } return; }
+  const d = el.dataset;
+  if (d.screen) return go(d.screen);
+  if (d.go) return go(d.go);
+  if (d.edit) { editing = d.edit; return go("edit"); }
+  if (d.chat) { chatAgent = d.chat; delegated = false; continued = false; return go("chat"); }
+  if (d.allow !== undefined || d.deny !== undefined) { needs.splice(Number(d.allow ?? d.deny), 1); return render(); }
+  switch (d.act) {
+    case "menu": menu = !menu; break;
+    case "delegate": menu = false; dialog = "delegate"; break;
+    case "continue": menu = false; dialog = "continue"; break;
+    case "round": return go("round");
+    case "close": dialog = null; break;
+    case "doDelegate": dialog = null; delegated = true; break;
+    case "doContinue": dialog = null; continued = true; break;
+    case "stopAll": runStopped = true; break;
+    case "roundNext": roundStep = Math.min(2, roundStep + 1); break;
+    case "roundStop": case "roundReset": roundStep = 0; break;
+    case "fold": el.querySelector(".sub").textContent = el.querySelector(".sub").textContent === "Show" ? "Hide" : "Show"; return;
+    default: return;
+  }
+  render();
+});
+document.getElementById("narrowBtn").addEventListener("click", (event) => {
+  const on = document.getElementById("win").classList.toggle("app-window--narrow");
+  event.currentTarget.setAttribute("aria-pressed", String(on));
+  event.currentTarget.classList.toggle("mock-bar__tab--active", on);
+});
+document.getElementById("themeBtn").addEventListener("click", (event) => {
+  const dark = document.documentElement.dataset.theme !== "dark";
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+  event.currentTarget.textContent = dark ? "Light" : "Dark";
+});
+render();
+</script>
+</body>
+</html>
