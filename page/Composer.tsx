@@ -46,6 +46,8 @@ export interface ComposerProps {
   onReview?: () => void;
   /** Set only while the chat has no message yet: chooses where it works (a worktree). */
   place?: ReactNode;
+  /** The provider starts only when the first message is sent. */
+  startsOnSend?: boolean;
   /** Stops the running turn (default: the session's own cancel). */
   onStop?: () => void;
   /** Why a message cannot wait for the running turn, or null (the queue is full). */
@@ -80,7 +82,7 @@ export interface ComposerProps {
  * and its model are chips in the box. While the provider starts, its steps
  * show at the top of the box and typing stays open; a turn turns send into stop.
  */
-export function Composer({ agents, agentId, onPickProvider, state, session, text, onText, onTyping, onSend, onStop, waitProblem, git, onReview, place, attachRef, dropContext, nativeDrops, listEntries, onNewChat, onRename, autoFocus, focusKey, folder = "", onPickFolder, listFolders, pickOutside, rootName = "Project folder" }: ComposerProps) {
+export function Composer({ agents, agentId, onPickProvider, state, session, text, onText, onTyping, onSend, onStop, waitProblem, git, onReview, place, startsOnSend, attachRef, dropContext, nativeDrops, listEntries, onNewChat, onRename, autoFocus, focusKey, folder = "", onPickFolder, listFolders, pickOutside, rootName = "Project folder" }: ComposerProps) {
   const [choosingFolder, setChoosingFolder] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const mdRef = useRef<MarkdownInputRef>(null);
@@ -483,7 +485,7 @@ export function Composer({ agents, agentId, onPickProvider, state, session, text
           value={folder} onPick={onPickFolder} listFolders={listFolders} rootName={rootName} pickOutside={pickOutside} />
       )}
       <ModelPicker open={picking} onClose={() => { setPicking(false); focusInput(); }}
-        agents={agents} agentId={agentId} onPickProvider={onPickProvider} state={state} session={session} />
+        agents={agents} agentId={agentId} onPickProvider={onPickProvider} state={state} session={session} startsOnSend={startsOnSend} />
     </div>
   );
 }

@@ -336,7 +336,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
 
   // The project folder, learned from any started provider: its folder minus
   // the part chosen inside the project.
-  const projectRoot = useMemo(() => {
+  const knownRoot = useMemo(() => {
     for (const [key, state] of Object.entries(states)) {
       if (!state.cwd) continue;
       const relative = draft?.key === key ? draft.cwd : chats.find((c) => c.id === key)?.cwd ?? "";
@@ -345,6 +345,10 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
     }
     return null;
   }, [states, draft, chats]);
+  // It does not move while the page is open, so it stays known when no provider runs.
+  const lastRoot = useRef<string | null>(null);
+  if (knownRoot) lastRoot.current = knownRoot;
+  const projectRoot = lastRoot.current;
   const projectFolderName = projectRoot?.split(/[\\/]/).filter(Boolean).pop() ?? "Project folder";
 
   /** The system's folder dialog, for a folder outside the project (scope `fs:local:read`, checked by the host). */
@@ -853,7 +857,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
                 rootName={projectFolderName}
                 onSend={(t, mentions, attachments, typed) => void sendFromDraft(t, mentions, attachments, typed)}
                 listEntries={isOutside(draftCwd) ? undefined : (dir) => listEntriesIn(draftCwd, dir)}
-                git={git.state} onReview={review} place={placeMenu}
+                git={git.state} onReview={review} place={placeMenu} startsOnSend={freshWorktree}
                 onNewChat={newChat}
                 attachRef={draftAttachRef}
                 dropContext={dropContext} nativeDrops={nativeDrops}
@@ -871,7 +875,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
         kind="agent-chat.delete-chat"
         variant="danger"
         title="Delete this chat?"
-        description={deleting ? `"${chatTitle(deleting)}" is removed from Agent Chat on this device. ${agentName(deleting.agentId)} keeps its own history of the conversation.${chatWorktree?.chatId === deleting.id && chatWorktree.worktree.changedFiles + chatWorktree.worktree.untrackedFiles > 0 ? ` Its worktree ${chatWorktree.worktree.name} has ${chatWorktree.worktree.changedFiles + chatWorktree.worktree.untrackedFiles} files that are not committed; that folder is kept.` : ""}` : ""}
+        description={deleting ? `"${chatTitle(deleting)}" is removed from Agent Chat on this device. ${agentName(deleting.agentId)} keeps its own history of the conversation.${chatWorktree?.chatId === deleting.id && chatWorktree.worktree.changedFiles + chatWorktree.worktree.untrackedFiles > 0 ? ` Its worktree ${chatWorktree.worktree.name} has ${chatWorktree.worktree.changedFiles + chatWorktree.worktree.untrackedFiles === 1 ? "1 file that is" : `${chatWorktree.worktree.changedFiles + chatWorktree.worktree.untrackedFiles} files that are`} not committed; that folder is kept.` : ""}` : ""}
         confirmLabel="Delete"
         onConfirm={() => void confirmDelete()}
         onCancel={() => setDeleting(null)}

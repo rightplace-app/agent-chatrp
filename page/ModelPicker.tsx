@@ -29,6 +29,8 @@ export function splitModelName(name: string): { group: string | null; short: str
 }
 
 export interface ModelPickerProps {
+  /** The provider starts only when the first message is sent (a chat that gets a new worktree). */
+  startsOnSend?: boolean;
   open: boolean;
   onClose: () => void;
   agents: AgentInfo[];
@@ -45,7 +47,7 @@ export interface ModelPickerProps {
  * its other session options (such as reasoning) on the right. The models
  * come from the provider itself, so they show once it has started.
  */
-export function ModelPicker({ open, onClose, agents, agentId, onPickProvider, state, session }: ModelPickerProps) {
+export function ModelPicker({ open, onClose, agents, agentId, onPickProvider, state, session, startsOnSend }: ModelPickerProps) {
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
   const listRef = useRef<HTMLDivElement>(null);
@@ -94,6 +96,7 @@ export function ModelPicker({ open, onClose, agents, agentId, onPickProvider, st
   const phase = state?.phase;
   let empty: string | null = null;
   if (harness) empty = models.length ? null : "No model matches.";
+  else if (!state && startsOnSend && agent) empty = `${agent.name} starts with your first message, in the new worktree. Choose its model after that.`;
   else if (!state) empty = agent ? `Starting ${agent.name}. Its models show in a moment.` : "Choose a provider.";
   else if (phase === "starting") empty = `Starting ${agent?.name ?? "the provider"}. Its models show in a moment.`;
   else if (phase === "failed") empty = `${agent?.name ?? "The provider"} could not start.${state?.error ? ` ${state.error}` : ""}`;
