@@ -33,5 +33,7 @@ export class AgentSession {
   get snapshot() { return this.state; }
   get embeddedContext() { return true; }
   get promptCapabilities() { return { image: true, embeddedContext: true, known: true }; }
-  async start() {} async stop() {} async discard() {} leave() {} async cancel() {} async setMode() {} async chooseMode() {} async setOption() {}
+  queueFacts() { return { phase: this.state.phase, known: false, permissions: 0, startSeq: 0, startedAt: 0, lastAt: 0, turnEnd: null, sent: () => false }; }
+  reserveId() { return 1; }
+  async start() { this.onState(this.state); } async restart() {} async stop() {} async discard() {} leave() {} async cancel() {} async setMode() {} async chooseMode() {} async setOption() {}
 }

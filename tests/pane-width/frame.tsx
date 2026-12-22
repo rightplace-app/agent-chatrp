@@ -8,7 +8,18 @@ const A = "@rightplace/agent-chat.";
 const agents = [{ id: "claude", name: "Claude Code Agent", icon: "claude", version: "2.1.18-beta" }];
 // size=160, width=full, font=Georgia: the saved appearance; settings=1: the Appearance section instead of the chat.
 const look = JSON.stringify({ textSize: Number(q.get("size") ?? 120), width: q.get("width") ?? "medium", font: q.get("font") ?? "", codeFont: "" });
-const ctx: any = { tabPath: q.get("settings") ? "appearance" : undefined, resourceId: "r1", methods: { [A + "listAgents"]: async () => ({ agents: q.get("none") ? [] : agents }), [A + "listChats"]: async () => ({ chats }), [A + "listFolders"]: async () => ({ folders: ["a-folder-with-a-rather-long-name-inside-the-project"] }) },
+// queue=1: messages wait, paused with the longest reason; git=1: the folder is in a repository with worktrees.
+const queued = (n: number, text: string, state = "queued", files = 0) => ({ id: "q" + n, state, createdAt: Date.now(), claimedAt: Date.now(), requestId: 1, startSeq: 1, message: { text, typed: text, attachments: Array.from({ length: files }, (_, i) => ({ id: "a" + i, name: "a.png" })) } });
+const queue = { paused: "turn:max_turn_requests", rows: [queued(1, "Sending this one", "sending"), queued(2, "Then run every test in the repository and fix what fails, one by one", "queued", 3), queued(3, "https://example.com/" + "a-long-address-without-a-break".repeat(6))] };
+const extra: Record<string, () => Promise<unknown>> = {
+  [A + "listQueue"]: async () => (q.get("queue") ? queue : { rows: [], paused: null }),
+  [A + "gitState"]: async () => ({ repository: null }),
+  ...(q.get("git") ? {
+    [A + "gitState"]: async () => ({ repository: "/work/repo", branch: "feature/a-branch-with-a-rather-long-name", detached: false, changed: 128, ahead: 2, behind: 1 }),
+    [A + "listWorktrees"]: async () => ({ worktrees: [{ name: "fix-the-login-of-the-second-kind-k3f9", path: "/h/w", branch: "chat/fix-the-login-of-the-second-kind-k3f9", valid: true, locked: true, lockReason: "RightPlace Agent Chat: Fix the login of the second kind", changedFiles: 3, untrackedFiles: 1 }] }),
+  } : {}),
+};
+const ctx: any = { tabPath: q.get("settings") ? "appearance" : undefined, resourceId: "r1", methods: { [A + "listAgents"]: async () => ({ agents: q.get("none") ? [] : agents }), [A + "listChats"]: async () => ({ chats }), [A + "listFolders"]: async () => ({ folders: ["a-folder-with-a-rather-long-name-inside-the-project"] }), ...extra }, projectId: "p1",
   sdk: { appletState: { get: async () => look, set: async () => {} }, events: { listen: async () => () => {}, emit: async () => {} },
     viewState: { get: async (k: string) => (chat && k === "lastChatId" ? "c1" : null), set: async () => {}, delete: async () => {} },
     workspaces: { updateTab: async () => {}, ...(q.get("list") === "1" ? {} : { setSidebar: async () => true, onSidebarAction: () => () => {} }) } } };

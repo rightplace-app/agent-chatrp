@@ -81,8 +81,8 @@ export function QueueList({ view, turn, onResume, onSendNow, onRemove, onMove, o
       <div className="comp-agent-chat-queue__head flex min-h-8 flex-wrap items-center gap-x-2 px-3 py-1">
         <span className="comp-agent-chat-queue__count opacity-70">Waiting ({rows.length})</span>
         {paused !== null && (
-          <span className="comp-agent-chat-queue__paused ml-auto flex min-w-0 items-center gap-2" role="status">
-            <span className="min-w-0 wrap-anywhere opacity-70">Paused: {pauseText(paused)}</span>
+          <span className="comp-agent-chat-queue__paused ml-auto flex min-w-0 flex-wrap items-center justify-end gap-x-2" role="status">
+            <span className="min-w-0 basis-32 grow wrap-anywhere opacity-70">Paused: {pauseText(paused)}</span>
             <Button size="sm" variant="outline" className="comp-agent-chat-queue__resume h-6" onClick={onResume}>Resume</Button>
           </span>
         )}

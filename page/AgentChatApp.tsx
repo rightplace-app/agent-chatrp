@@ -64,7 +64,8 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
   const resourceId = ctx.resourceId ?? undefined;
   const methods = methodsOf(ctx);
   const call = useCallback(
-    (verb: string, params: Record<string, unknown> = {}) => methods[`${A}.${verb}`]({ resourceId, ...params }),
+    // Async, so a method this RightPlace does not have is a failed call, not an exception in the page.
+    async (verb: string, params: Record<string, unknown> = {}) => methods[`${A}.${verb}`]({ resourceId, ...params }),
     [methods, resourceId],
   );
 
