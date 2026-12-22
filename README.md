@@ -1,7 +1,7 @@
 # Agent Chat (`@rightplace/agent-chat`)
 
 A Core Applet that chats with the coding agents the person turned on in RightPlace's
-**Settings > AI tools > Chat in RightPlace** (Gemini CLI, Claude Code, OpenCode, Hermes or an
+**Settings > Providers** (Claude Code, Codex, Antigravity, OpenCode, Hermes, Grok Build, Devin, a local model or an
 added agent), over the [Agent Client Protocol](https://agentclientprotocol.com) v1.
 
 - The agents are Core's. This Applet sets up none; it lists them (`agents.list`) and starts one
