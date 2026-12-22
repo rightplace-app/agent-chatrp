@@ -210,6 +210,10 @@
                     "integer",
                     "null"
                   ]
+                },
+                "waiting": {
+                  "type": "integer",
+                  "minimum": 0
                 }
               },
               "required": [
@@ -363,6 +367,10 @@
                   "integer",
                   "null"
                 ]
+              },
+              "waiting": {
+                "type": "integer",
+                "minimum": 0
               }
             },
             "required": [
@@ -733,6 +741,10 @@
                   "integer",
                   "null"
                 ]
+              },
+              "waiting": {
+                "type": "integer",
+                "minimum": 0
               }
             },
             "required": [
@@ -749,6 +761,435 @@
           "chat"
         ],
         "additionalProperties": false
+      },
+      "tags": [
+        "kind:action",
+        "safety:write"
+      ]
+    },
+    {
+      "name": "@rightplace/agent-chat.listQueue",
+      "category": "chats",
+      "permission": "agentChat:read",
+      "defaultEnabled": true,
+      "description": "The messages waiting in a chat, in the order they go out, and why the queue is paused (null while it is not).",
+      "handler": "backend",
+      "paramsSchema": {
+        "type": "object",
+        "properties": {
+          "resourceId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "returnsSchema": {
+        "type": "object"
+      },
+      "tags": [
+        "kind:getter",
+        "safety:read-only"
+      ]
+    },
+    {
+      "name": "@rightplace/agent-chat.addQueued",
+      "category": "chats",
+      "permission": "agentChat:write",
+      "defaultEnabled": true,
+      "description": "Put a message last in a chat's queue. It goes out when the turns before it have ended. At most 20 messages wait in one chat.",
+      "handler": "backend",
+      "paramsSchema": {
+        "type": "object",
+        "properties": {
+          "resourceId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "queuedId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "message": {
+            "type": "object",
+            "properties": {
+              "text": {
+                "type": "string"
+              },
+              "typed": {
+                "type": "string"
+              },
+              "mentions": {
+                "type": "array",
+                "items": {
+                  "type": "object"
+                }
+              },
+              "attachments": {
+                "type": "array",
+                "items": {
+                  "type": "object"
+                }
+              }
+            },
+            "required": [
+              "text"
+            ],
+            "additionalProperties": false
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "queuedId",
+          "message"
+        ],
+        "additionalProperties": false
+      },
+      "returnsSchema": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ]
+      },
+      "tags": [
+        "kind:action",
+        "safety:write"
+      ]
+    },
+    {
+      "name": "@rightplace/agent-chat.editQueued",
+      "category": "chats",
+      "permission": "agentChat:write",
+      "defaultEnabled": true,
+      "description": "Change the text of a message that still waits.",
+      "handler": "backend",
+      "paramsSchema": {
+        "type": "object",
+        "properties": {
+          "resourceId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "queuedId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "message": {
+            "type": "object",
+            "properties": {
+              "text": {
+                "type": "string"
+              },
+              "typed": {
+                "type": "string"
+              },
+              "mentions": {
+                "type": "array",
+                "items": {
+                  "type": "object"
+                }
+              },
+              "attachments": {
+                "type": "array",
+                "items": {
+                  "type": "object"
+                }
+              }
+            },
+            "required": [],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "queuedId",
+          "message"
+        ],
+        "additionalProperties": false
+      },
+      "returnsSchema": {
+        "type": "object",
+        "properties": {
+          "edited": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "edited"
+        ]
+      },
+      "tags": [
+        "kind:action",
+        "safety:write"
+      ]
+    },
+    {
+      "name": "@rightplace/agent-chat.moveQueued",
+      "category": "chats",
+      "permission": "agentChat:write",
+      "defaultEnabled": true,
+      "description": "Put a waiting message before another one, or last.",
+      "handler": "backend",
+      "paramsSchema": {
+        "type": "object",
+        "properties": {
+          "resourceId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "queuedId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "before": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "id",
+          "queuedId"
+        ],
+        "additionalProperties": false
+      },
+      "returnsSchema": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ]
+      },
+      "tags": [
+        "kind:action",
+        "safety:write"
+      ]
+    },
+    {
+      "name": "@rightplace/agent-chat.removeQueued",
+      "category": "chats",
+      "permission": "agentChat:write",
+      "defaultEnabled": true,
+      "description": "Take a message out of the queue.",
+      "handler": "backend",
+      "paramsSchema": {
+        "type": "object",
+        "properties": {
+          "resourceId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "queuedId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "queuedId"
+        ],
+        "additionalProperties": false
+      },
+      "returnsSchema": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ]
+      },
+      "tags": [
+        "kind:action",
+        "safety:write"
+      ]
+    },
+    {
+      "name": "@rightplace/agent-chat.claimQueued",
+      "category": "chats",
+      "permission": "agentChat:write",
+      "defaultEnabled": true,
+      "description": "Take a waiting message to send it. One page wins; the message comes back with its attachments.",
+      "handler": "backend",
+      "paramsSchema": {
+        "type": "object",
+        "properties": {
+          "resourceId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "queuedId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "page": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "requestId": {
+            "type": "integer"
+          },
+          "startSeq": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "force": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "queuedId",
+          "page",
+          "requestId",
+          "startSeq"
+        ],
+        "additionalProperties": false
+      },
+      "returnsSchema": {
+        "type": "object",
+        "properties": {
+          "claimed": {
+            "type": "boolean"
+          },
+          "message": {
+            "type": "object"
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "claimed"
+        ]
+      },
+      "tags": [
+        "kind:action",
+        "safety:write"
+      ]
+    },
+    {
+      "name": "@rightplace/agent-chat.releaseQueued",
+      "category": "chats",
+      "permission": "agentChat:write",
+      "defaultEnabled": true,
+      "description": "Put a message that was taken but not sent back in the queue.",
+      "handler": "backend",
+      "paramsSchema": {
+        "type": "object",
+        "properties": {
+          "resourceId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "queuedId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "queuedId"
+        ],
+        "additionalProperties": false
+      },
+      "returnsSchema": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ]
+      },
+      "tags": [
+        "kind:action",
+        "safety:write"
+      ]
+    },
+    {
+      "name": "@rightplace/agent-chat.pauseQueue",
+      "category": "chats",
+      "permission": "agentChat:write",
+      "defaultEnabled": true,
+      "description": "Hold a chat's queue for a reason, or let it go out again (no reason).",
+      "handler": "backend",
+      "paramsSchema": {
+        "type": "object",
+        "properties": {
+          "resourceId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "returnsSchema": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ]
       },
       "tags": [
         "kind:action",
@@ -966,12 +1407,14 @@
       "@rightplace/agent-chat.output",
       "@rightplace/agent-chat.status",
       "@rightplace/agent-chat.written",
+      "@rightplace/agent-chat.queue",
       "@rightplace/agent-chat.sharedSettingChanged"
     ],
     "subscribes": [
       "@rightplace/agent-chat.output",
       "@rightplace/agent-chat.status",
       "@rightplace/agent-chat.written",
+      "@rightplace/agent-chat.queue",
       "@rightplace/agent-chat.sharedSettingChanged"
     ]
   },

@@ -11,6 +11,7 @@ import { AcpRpc, AcpRpcError } from "./rpc.js";
 import { ChatLog, type LogEntry } from "./chatLog.js";
 import { addNotice, emptyTranscript, type Attachment, type Transcript } from "./transcript.js";
 import type { ContentBlock } from "./prompt.js";
+import type { QueueFacts } from "./queue.js";
 
 export const PROTOCOL_VERSION = 1;
 /** The config option id the picker uses for a provider's ACP session models (session/set_model). */
@@ -77,6 +78,8 @@ export class AgentSession {
   private sending: number | null = null;
   private reading: Promise<void> | null = null;
   private unread = false;
+  /** The journal has been read to its end once. */
+  private caughtUp = false;
   private waiters: (() => void)[] = [];
   readonly stderr: string[] = [];
 
@@ -261,6 +264,7 @@ export class AgentSession {
           failures = 0;
           this.fold(page?.entries ?? []);
           if (page?.more) { this.unread = true; continue; }
+          this.caughtUp = true;
         } catch (error) {
           failures += 1;
           if (failures >= 5) throw error;
@@ -316,10 +320,30 @@ export class AgentSession {
     this.publish();
   }
 
-  /** Sends one turn: `text`, or the given content blocks (text first, then mentions; see prompt.ts). */
-  async prompt(text: string, blocks?: ContentBlock[], attachments?: Attachment[]): Promise<void> {
+  /** What the chat's queue goes by (queue.ts). */
+  queueFacts(): QueueFacts {
+    const { log } = this;
+    return {
+      phase: this.phase(), known: this.caughtUp, permissions: log.permissions.length,
+      startSeq: log.startSeq, startedAt: log.startedAt, lastAt: log.lastAt, turnEnd: log.turnEnd,
+      sent: (startSeq, id) => log.promptSent(startSeq, id),
+    };
+  }
+
+  /** The id a prompt will carry, before it is written. */
+  reserveId(): number {
+    return this.rpc.reserveId();
+  }
+
+  /**
+   * Sends one turn: `text`, or the given content blocks (text first, then
+   * mentions; see prompt.ts). Resolves when the turn ended; false when the
+   * prompt was not written.
+   */
+  async prompt(text: string, blocks?: ContentBlock[], attachments?: Attachment[], requestId?: number): Promise<boolean> {
     const sessionId = this.log.sessionId;
-    if (!sessionId || this.phase() === "turn") return;
+    if (!sessionId || this.phase() === "turn") return false;
+    let written = true;
     const prompt = blocks?.length ? blocks : [{ type: "text", text }];
     let mine: number | null = null;
     try {
@@ -328,14 +352,16 @@ export class AgentSession {
         this.sending = id;
         this.log.remember(id, text, attachments);
         this.publish();
-      });
+      }, requestId);
     } catch (error) {
+      written = error instanceof AcpRpcError;
       // The journal already shows an error the agent answered with, and an agent that stopped.
       if (!(error instanceof AcpRpcError)) this.log.local((t) => addNotice(t, error instanceof Error ? error.message : String(error), "error"));
     } finally {
       if (this.sending === mine) this.sending = null;
       this.publish();
     }
+    return written;
   }
 
   /** Stop: cancel the turn and answer every pending permission request `cancelled`. */

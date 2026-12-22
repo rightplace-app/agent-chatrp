@@ -26,6 +26,15 @@ export interface Settled { id: number | string; result?: unknown; error?: RpcErr
 export class ChatLog {
   /** The last entry folded. */
   seq = 0;
+  /** When it was written (ms). */
+  lastAt = 0;
+  /** The entry and the time of the latest process start. */
+  startSeq = 0;
+  startedAt = 0;
+  /** How the last turn ended: the provider's stop reason, or `failed`. */
+  turnEnd: { seq: number; outcome: string } | null = null;
+  /** The entry of every prompt written, by request id. */
+  private readonly prompts = new Map<string, number>();
   /** A process has started and has not ended. */
   running = false;
   exited = false;
@@ -61,6 +70,11 @@ export class ChatLog {
     return false;
   }
 
+  /** Whether prompt `id` was written to the process that started at entry `startSeq`. */
+  promptSent(startSeq: number, id: number): boolean {
+    return (this.prompts.get(String(id)) ?? 0) > startSeq;
+  }
+
   /** Changes what is shown on this page only (a notice). */
   local(fn: (t: Transcript) => Transcript): void {
     this.shown = fn(this.shown);
@@ -80,6 +94,7 @@ export class ChatLog {
   apply(entry: LogEntry): Settled[] {
     if (entry.seq <= this.seq) return [];
     this.seq = entry.seq;
+    this.lastAt = entry.at;
     if (entry.dir === "start") { this.processStarted(); return []; }
     if (entry.dir === "exit") { this.processEnded(entry.text); return []; }
     if (entry.cut) return [];
@@ -102,6 +117,8 @@ export class ChatLog {
   }
 
   private processStarted(): void {
+    this.startSeq = this.seq;
+    this.startedAt = this.lastAt;
     this.running = true;
     this.exited = false;
     this.opening = "none";
@@ -122,6 +139,7 @@ export class ChatLog {
     this.requests.clear();
     this.permissions = [];
     this.unknownRequests = [];
+    if (midTurn) this.turnEnd = { seq: this.seq, outcome: "failed" };
     if (midTurn) this.update((t) => addNotice(t, "The agent stopped before it finished.", "error"));
     else if (status === "failed" && this.opening === "opened") this.update((t) => addNotice(t, "The agent stopped.", "error"));
   }
@@ -153,6 +171,7 @@ export class ChatLog {
       }
     }
     if (method === "session/prompt") {
+      this.prompts.set(String(id), this.seq);
       this.authNeeded = false;
       const own = this.typed.get(String(id));
       this.typed.delete(String(id));
@@ -178,6 +197,10 @@ export class ChatLog {
     const request = this.requests.get(String(id));
     this.requests.delete(String(id));
     const error = message.error ? (message.error as RpcError) : undefined;
+    if (request?.method === "session/prompt") {
+      const reason = (message.result as Json | null | undefined)?.stopReason;
+      this.turnEnd = { seq, outcome: error ? "failed" : typeof reason === "string" ? reason : "end_turn" };
+    }
     if (request) this.answered(request, message.result as Json | null | undefined, error);
     return { id, result: message.result, error };
   }

@@ -24,9 +24,14 @@ export class AcpRpc {
     this.nextId = base;
   }
 
+  /** An id for a request that is written later, so that it can be noted down first. */
+  reserveId(): number {
+    return this.nextId++;
+  }
+
   /** `onId` runs before the frame is written, so the caller can recognise it in the journal. */
-  request<T = unknown>(method: string, params: unknown, onId?: (id: number) => void): Promise<T> {
-    const id = this.nextId++;
+  request<T = unknown>(method: string, params: unknown, onId?: (id: number) => void, reserved?: number): Promise<T> {
+    const id = reserved ?? this.reserveId();
     onId?.(id);
     return new Promise<T>((resolve, reject) => {
       this.pending.set(id, { resolve: resolve as (value: unknown) => void, reject });

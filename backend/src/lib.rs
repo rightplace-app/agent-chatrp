@@ -36,6 +36,32 @@ const CWD_COLUMN: &str = "ALTER TABLE chats ADD COLUMN cwd TEXT";
 /// is later shows as unread. Existing chats count as seen.
 const SEEN_COLUMN: &str = "ALTER TABLE chats ADD COLUMN seen_at INTEGER";
 const SEEN_BACKFILL: &str = "UPDATE chats SET seen_at = last_used_at WHERE seen_at IS NULL";
+/// Messages that wait for a chat's turn to end, in the order they go out. A
+/// page that shows the chat sends them: it claims a row (`sending`) with the
+/// JSON-RPC id its prompt will carry, and removes it once Core's journal shows
+/// that prompt. `payload` is the message without its attachments' bytes, which
+/// are in `data` (a JSON array of base64, in the attachments' order), so that
+/// listing the queue stays small.
+const QUEUE_TABLE: &str = "CREATE TABLE queue (
+  id TEXT PRIMARY KEY,
+  chat_id TEXT NOT NULL,
+  position INTEGER NOT NULL,
+  payload TEXT NOT NULL,
+  data TEXT NOT NULL,
+  state TEXT NOT NULL DEFAULT 'queued',
+  claimed_by TEXT,
+  claimed_at INTEGER,
+  request_id INTEGER,
+  start_seq INTEGER,
+  created_at INTEGER NOT NULL
+);";
+const QUEUE_INDEX: &str = "CREATE INDEX queue_chat ON queue (chat_id, position)";
+/// Why the chat's queue does not go out by itself; NULL while it does.
+const PAUSED_COLUMN: &str = "ALTER TABLE chats ADD COLUMN queue_paused TEXT";
+const CHAT_BY_ID: &str = "SELECT chats.*, (SELECT COUNT(*) FROM queue WHERE queue.chat_id = chats.id) AS waiting FROM chats WHERE id = ?1";
+const MAX_QUEUED: i64 = 20;
+/// A provider takes at most 1 MiB in one message (Core's `agents.write`).
+const MAX_QUEUED_BYTES: usize = 1 << 20;
 /// Folders not offered in the folder list: hidden ones and package caches.
 const SKIPPED_FOLDERS: [&str; 3] = ["node_modules", "target", "dist"];
 /// The largest file `readFile` returns (a mention sent as embedded context).
@@ -58,6 +84,14 @@ rp_applet_guest::methods! {
     readFile => read_file,
     readDrop => read_drop,
     archiveChat => archive_chat,
+    listQueue => list_queue,
+    addQueued => add_queued,
+    editQueued => edit_queued,
+    moveQueued => move_queued,
+    removeQueued => remove_queued,
+    claimQueued => claim_queued,
+    releaseQueued => release_queued,
+    pauseQueue => pause_queue,
     startAgent => start_agent,
     sendToAgent => send_to_agent,
     stopAgent => stop_agent,
@@ -82,7 +116,7 @@ fn now() -> i64 {
 }
 
 fn migrate(ctx: &Ctx) -> Result<(), MethodError> {
-    ctx.op("resourceDb.migrate", json!({ "database": DB, "migrations": [{ "id": "001", "sql": SCHEMA }, { "id": "002", "sql": TITLE_BY_COLUMN }, { "id": "003", "sql": ARCHIVED_COLUMN }, { "id": "004", "sql": CWD_COLUMN }, { "id": "005", "sql": SEEN_COLUMN }, { "id": "006", "sql": SEEN_BACKFILL }] }))?;
+    ctx.op("resourceDb.migrate", json!({ "database": DB, "migrations": [{ "id": "001", "sql": SCHEMA }, { "id": "002", "sql": TITLE_BY_COLUMN }, { "id": "003", "sql": ARCHIVED_COLUMN }, { "id": "004", "sql": CWD_COLUMN }, { "id": "005", "sql": SEEN_COLUMN }, { "id": "006", "sql": SEEN_BACKFILL }, { "id": "007", "sql": QUEUE_TABLE }, { "id": "008", "sql": QUEUE_INDEX }, { "id": "009", "sql": PAUSED_COLUMN }] }))?;
     Ok(())
 }
 
@@ -94,6 +128,7 @@ fn chat_json(row: &Value) -> Value {
         "archivedAt": row.get("archived_at").cloned().unwrap_or(Value::Null),
         "cwd": row.get("cwd").cloned().unwrap_or(Value::Null),
         "seenAt": row.get("seen_at").cloned().unwrap_or(Value::Null),
+        "waiting": row.get("waiting").and_then(Value::as_i64).unwrap_or(0),
     })
 }
 
@@ -110,7 +145,7 @@ fn list_chats(ctx: &Ctx, _params: Value) -> R {
     migrate(ctx)?;
     let rows = ctx.op(
         "resourceDb.query",
-        json!({ "database": DB, "sql": "SELECT * FROM chats ORDER BY last_used_at DESC, created_at DESC", "params": [] }),
+        json!({ "database": DB, "sql": "SELECT chats.*, (SELECT COUNT(*) FROM queue WHERE queue.chat_id = chats.id) AS waiting FROM chats ORDER BY last_used_at DESC, created_at DESC", "params": [] }),
     )?;
     let chats: Vec<Value> = rows.as_array().map(|rows| rows.iter().map(chat_json).collect()).unwrap_or_default();
     Ok(json!({ "chats": chats }))
@@ -149,7 +184,7 @@ fn save_chat(ctx: &Ctx, params: Value) -> R {
             "params": [id, agent_id, opt_text(chat, "agentSessionId"), opt_text(chat, "title"), opt_text(chat, "folderId"), at, title_by, cwd, i64::from(touch), i64::from(seen)],
         }),
     )?;
-    let rows = ctx.op("resourceDb.query", json!({ "database": DB, "sql": "SELECT * FROM chats WHERE id = ?1", "params": [id] }))?;
+    let rows = ctx.op("resourceDb.query", json!({ "database": DB, "sql": CHAT_BY_ID, "params": [id] }))?;
     let row = rows.as_array().and_then(|rows| rows.first()).cloned().ok_or_else(|| MethodError::coded("not_found", "chat not saved"))?;
     Ok(json!({ "chat": chat_json(&row) }))
 }
@@ -157,9 +192,159 @@ fn save_chat(ctx: &Ctx, params: Value) -> R {
 fn delete_chat(ctx: &Ctx, params: Value) -> R {
     let id = text(&params, "id")?;
     migrate(ctx)?;
+    ctx.op("resourceDb.execute", json!({ "database": DB, "sql": "DELETE FROM queue WHERE chat_id = ?1", "params": [id] }))?;
     let result = ctx.op("resourceDb.execute", json!({ "database": DB, "sql": "DELETE FROM chats WHERE id = ?1", "params": [id] }))?;
     let changed = result.get("changes").and_then(Value::as_u64).unwrap_or(0);
     Ok(json!({ "deleted": changed > 0 }))
+}
+
+/// An archived chat sends nothing: messages that wait are paused with it.
+const ARCHIVE: &str = "UPDATE chats SET archived_at = ?2,
+  queue_paused = CASE WHEN ?2 IS NOT NULL AND EXISTS (SELECT 1 FROM queue WHERE queue.chat_id = chats.id) THEN 'archived' ELSE queue_paused END
+  WHERE id = ?1";
+
+fn execute(ctx: &Ctx, sql: &str, params: Value) -> Result<u64, MethodError> {
+    let result = ctx.op("resourceDb.execute", json!({ "database": DB, "sql": sql, "params": params }))?;
+    Ok(result.get("changes").and_then(Value::as_u64).unwrap_or(0))
+}
+
+fn query(ctx: &Ctx, sql: &str, params: Value) -> Result<Vec<Value>, MethodError> {
+    let rows = ctx.op("resourceDb.query", json!({ "database": DB, "sql": sql, "params": params }))?;
+    Ok(rows.as_array().cloned().unwrap_or_default())
+}
+
+fn stored(row: &Value, column: &str) -> Value {
+    row[column].as_str().and_then(|text| serde_json::from_str(text).ok()).unwrap_or(Value::Null)
+}
+
+/// The messages waiting in a chat, in order, without their attachments' bytes.
+fn list_queue(ctx: &Ctx, params: Value) -> R {
+    let id = text(&params, "id")?;
+    migrate(ctx)?;
+    let rows = query(ctx, "SELECT id, payload, state, claimed_at, request_id, start_seq, created_at FROM queue WHERE chat_id = ?1 ORDER BY position", json!([id]))?;
+    let rows: Vec<Value> = rows
+        .iter()
+        .map(|row| {
+            json!({
+                "id": row["id"], "state": row["state"], "message": stored(row, "payload"), "claimedAt": row["claimed_at"],
+                "requestId": row["request_id"], "startSeq": row["start_seq"], "createdAt": row["created_at"],
+            })
+        })
+        .collect();
+    let chat = query(ctx, "SELECT queue_paused FROM chats WHERE id = ?1", json!([id]))?;
+    Ok(json!({ "rows": rows, "paused": chat.first().map(|chat| chat["queue_paused"].clone()).unwrap_or(Value::Null) }))
+}
+
+/// Puts a message last in a chat's queue.
+fn add_queued(ctx: &Ctx, params: Value) -> R {
+    let id = text(&params, "id")?;
+    let queued_id = text(&params, "queuedId")?;
+    let message = params.get("message").filter(|message| message.is_object()).ok_or_else(|| bad("message is required"))?.to_string();
+    let data = params.get("data").filter(|data| data.is_array()).cloned().unwrap_or_else(|| json!([])).to_string();
+    if message.len() + data.len() > MAX_QUEUED_BYTES {
+        return Err(MethodError::coded("too_large", "This message is too large to wait. Send it when the turn ends, or with fewer attachments."));
+    }
+    migrate(ctx)?;
+    let added = execute(
+        ctx,
+        "INSERT INTO queue (id, chat_id, position, payload, data, created_at)
+         SELECT ?1, ?2, COALESCE((SELECT MAX(position) FROM queue WHERE chat_id = ?2), 0) + 1, ?3, ?4, ?5
+         WHERE (SELECT COUNT(*) FROM queue WHERE chat_id = ?2) < ?6",
+        json!([queued_id, id, message, data, now(), MAX_QUEUED]),
+    )?;
+    if added == 0 {
+        return Err(MethodError::coded("queue_full", format!("At most {MAX_QUEUED} messages can wait in one chat.")));
+    }
+    Ok(json!({ "ok": true }))
+}
+
+/// Changes the text of a message that still waits; `edited: false` when it no longer does.
+fn edit_queued(ctx: &Ctx, params: Value) -> R {
+    let queued_id = text(&params, "queuedId")?;
+    let changes = params.get("message").and_then(Value::as_object).ok_or_else(|| bad("message is required"))?;
+    migrate(ctx)?;
+    let rows = query(ctx, "SELECT payload, length(data) AS data_length FROM queue WHERE id = ?1 AND state = 'queued'", json!([queued_id]))?;
+    let Some(row) = rows.first() else { return Ok(json!({ "edited": false })) };
+    let mut message = stored(row, "payload");
+    for key in ["text", "typed", "mentions"] {
+        if let Some(value) = changes.get(key) {
+            message[key] = value.clone();
+        }
+    }
+    let message = message.to_string();
+    if message.len() + row["data_length"].as_u64().unwrap_or(0) as usize > MAX_QUEUED_BYTES {
+        return Err(MethodError::coded("too_large", "This message is too large to wait."));
+    }
+    let edited = execute(ctx, "UPDATE queue SET payload = ?2 WHERE id = ?1 AND state = 'queued'", json!([queued_id, message]))?;
+    Ok(json!({ "edited": edited > 0 }))
+}
+
+/// Puts a waiting message before the message `before`, or last without it.
+fn move_queued(ctx: &Ctx, params: Value) -> R {
+    let id = text(&params, "id")?;
+    let queued_id = text(&params, "queuedId")?;
+    let before = opt_text(&params, "before");
+    migrate(ctx)?;
+    let rows = query(ctx, "SELECT id FROM queue WHERE chat_id = ?1 ORDER BY position", json!([id]))?;
+    let mut order: Vec<String> = rows.iter().filter_map(|row| row["id"].as_str()).map(str::to_owned).collect();
+    let Some(from) = order.iter().position(|row| row == queued_id) else { return Ok(json!({ "ok": true })) };
+    let moved = order.remove(from);
+    let to = before.and_then(|before| order.iter().position(|row| *row == before)).unwrap_or(order.len());
+    order.insert(to, moved);
+    // One statement, so no page can claim a message while the order is half written.
+    let cases: String = (0..order.len()).map(|n| format!(" WHEN ?{} THEN {}", n + 2, n + 1)).collect();
+    let mut values = vec![json!(id)];
+    values.extend(order.iter().map(|row| json!(row)));
+    execute(ctx, &format!("UPDATE queue SET position = CASE id{cases} ELSE position END WHERE chat_id = ?1"), Value::Array(values))?;
+    Ok(json!({ "ok": true }))
+}
+
+fn remove_queued(ctx: &Ctx, params: Value) -> R {
+    let queued_id = text(&params, "queuedId")?;
+    migrate(ctx)?;
+    execute(ctx, "DELETE FROM queue WHERE id = ?1", json!([queued_id]))?;
+    Ok(json!({ "ok": true }))
+}
+
+/// One page takes a message to send it. Only one message of a chat is taken at
+/// a time. Without `force` it must be the first and the queue not paused; with
+/// it (the person sent this message now) neither matters.
+const CLAIM: &str = "UPDATE queue SET state = 'sending', claimed_by = ?2, claimed_at = ?3, request_id = ?4, start_seq = ?5
+  WHERE id = ?1 AND state = 'queued'
+    AND NOT EXISTS (SELECT 1 FROM queue s WHERE s.chat_id = queue.chat_id AND s.state = 'sending')
+    AND (?6 = 1 OR (
+      position = (SELECT MIN(position) FROM queue f WHERE f.chat_id = queue.chat_id)
+      AND (SELECT queue_paused FROM chats WHERE chats.id = queue.chat_id) IS NULL))";
+
+fn claim_queued(ctx: &Ctx, params: Value) -> R {
+    let queued_id = text(&params, "queuedId")?;
+    let page = text(&params, "page")?;
+    let request_id = params.get("requestId").and_then(Value::as_i64).ok_or_else(|| bad("requestId is required"))?;
+    let start_seq = params.get("startSeq").and_then(Value::as_i64).ok_or_else(|| bad("startSeq is required"))?;
+    let force = params.get("force").and_then(Value::as_bool).unwrap_or(false);
+    migrate(ctx)?;
+    if execute(ctx, CLAIM, json!([queued_id, page, now(), request_id, start_seq, i64::from(force)]))? == 0 {
+        return Ok(json!({ "claimed": false }));
+    }
+    let rows = query(ctx, "SELECT payload, data FROM queue WHERE id = ?1", json!([queued_id]))?;
+    let row = rows.first().ok_or_else(|| MethodError::coded("not_found", "the message is gone"))?;
+    Ok(json!({ "claimed": true, "message": stored(row, "payload"), "data": stored(row, "data") }))
+}
+
+/// Puts a taken message back; it was not sent.
+fn release_queued(ctx: &Ctx, params: Value) -> R {
+    let queued_id = text(&params, "queuedId")?;
+    migrate(ctx)?;
+    execute(ctx, "UPDATE queue SET state = 'queued', claimed_by = NULL, claimed_at = NULL, request_id = NULL, start_seq = NULL WHERE id = ?1 AND state = 'sending'", json!([queued_id]))?;
+    Ok(json!({ "ok": true }))
+}
+
+/// Holds a chat's queue for `reason`, or lets it go out again without one.
+fn pause_queue(ctx: &Ctx, params: Value) -> R {
+    let id = text(&params, "id")?;
+    migrate(ctx)?;
+    execute(ctx, "UPDATE chats SET queue_paused = ?2 WHERE id = ?1", json!([id, opt_text(&params, "reason").filter(|reason| !reason.is_empty())]))?;
+    Ok(json!({ "ok": true }))
 }
 
 /// Archives a chat (`archived: true`) or puts it back in the list. Its record,
@@ -169,8 +354,8 @@ fn archive_chat(ctx: &Ctx, params: Value) -> R {
     let archived = params.get("archived").and_then(Value::as_bool).ok_or_else(|| bad("archived is required"))?;
     migrate(ctx)?;
     let at: Value = if archived { json!(now()) } else { Value::Null };
-    ctx.op("resourceDb.execute", json!({ "database": DB, "sql": "UPDATE chats SET archived_at = ?2 WHERE id = ?1", "params": [id, at] }))?;
-    let rows = ctx.op("resourceDb.query", json!({ "database": DB, "sql": "SELECT * FROM chats WHERE id = ?1", "params": [id] }))?;
+    ctx.op("resourceDb.execute", json!({ "database": DB, "sql": ARCHIVE, "params": [id, at] }))?;
+    let rows = ctx.op("resourceDb.query", json!({ "database": DB, "sql": CHAT_BY_ID, "params": [id] }))?;
     let row = rows.as_array().and_then(|rows| rows.first()).cloned().ok_or_else(|| MethodError::coded("not_found", "no such chat"))?;
     Ok(json!({ "chat": chat_json(&row) }))
 }
@@ -517,6 +702,69 @@ mod tests {
             _ => json!("hello"),
         }));
         assert_eq!(read_file(&ctx(), json!({ "path": "a.md" })).unwrap()["text"], "hello");
+    }
+
+    #[test]
+    fn a_queued_message_keeps_its_bytes_apart_and_large_or_extra_ones_are_refused() {
+        let writes: Rc<RefCell<Vec<Value>>> = Rc::default();
+        let log = writes.clone();
+        set_op_handler(move |name, params| {
+            Ok(match name {
+                "resourceDb.execute" => {
+                    log.borrow_mut().push(params["params"].clone());
+                    json!({ "changes": if log.borrow().len() == 1 { 1 } else { 0 } })
+                }
+                _ => json!({}),
+            })
+        });
+        let message = json!({ "text": "hi", "attachments": [{ "name": "a.png" }] });
+        add_queued(&ctx(), json!({ "id": "c1", "queuedId": "q1", "message": message, "data": ["AAAA"] })).unwrap();
+        assert!(add_queued(&ctx(), json!({ "id": "c1", "queuedId": "q2", "message": message })).is_err(), "full");
+        assert!(add_queued(&ctx(), json!({ "id": "c1", "queuedId": "q3", "message": message, "data": ["x".repeat(MAX_QUEUED_BYTES)] })).is_err(), "large");
+        let writes = writes.borrow();
+        assert_eq!(writes.len(), 2, "a message that is too large is refused before any write");
+        assert_eq!(writes[0][3], json!("[\"AAAA\"]"));
+        assert!(!writes[0][2].as_str().unwrap().contains("AAAA"));
+    }
+
+    #[test]
+    fn claiming_says_whether_this_page_won_and_brings_the_message() {
+        let changes = Rc::new(std::cell::Cell::new(1));
+        let won = changes.clone();
+        set_op_handler(move |name, params| {
+            Ok(match name {
+                "resourceDb.execute" => {
+                    assert_eq!(params["sql"], CLAIM);
+                    assert_eq!(params["params"][5], 0);
+                    json!({ "changes": won.get() })
+                }
+                "resourceDb.query" => json!([{ "payload": "{\"text\":\"hi\"}", "data": "[\"AAAA\"]" }]),
+                _ => json!({}),
+            })
+        });
+        let claim = json!({ "queuedId": "q1", "page": "p", "requestId": 7, "startSeq": 1 });
+        assert_eq!(claim_queued(&ctx(), claim.clone()).unwrap(), json!({ "claimed": true, "message": { "text": "hi" }, "data": ["AAAA"] }));
+        changes.set(0);
+        assert_eq!(claim_queued(&ctx(), claim).unwrap(), json!({ "claimed": false }));
+    }
+
+    #[test]
+    fn moving_writes_the_whole_order_in_one_statement() {
+        let writes: Rc<RefCell<Vec<Value>>> = Rc::default();
+        let log = writes.clone();
+        set_op_handler(move |name, params| {
+            Ok(match name {
+                "resourceDb.execute" => { log.borrow_mut().push(params.clone()); json!({ "changes": 3 }) }
+                "resourceDb.query" => json!([{ "id": "a" }, { "id": "b" }, { "id": "c" }]),
+                _ => json!({}),
+            })
+        });
+        move_queued(&ctx(), json!({ "id": "c1", "queuedId": "c", "before": "a" })).unwrap();
+        move_queued(&ctx(), json!({ "id": "c1", "queuedId": "a" })).unwrap();
+        let writes = writes.borrow();
+        assert_eq!(writes[0]["params"], json!(["c1", "c", "a", "b"]));
+        assert!(writes[0]["sql"].as_str().unwrap().contains("CASE id WHEN ?2 THEN 1 WHEN ?3 THEN 2 WHEN ?4 THEN 3 ELSE"));
+        assert_eq!(writes[1]["params"], json!(["c1", "b", "c", "a"]));
     }
 
     #[test]

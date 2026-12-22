@@ -40,6 +40,10 @@ export interface ComposerProps {
   /** `typed` is what the person wrote, without the context lines put before it (for a title). */
   onSend: (text: string, mentions: Mention[], attachments: PendingAttachment[], typed?: string) => void;
   /** Set by the composer: attaches files dropped elsewhere on the page (the chat area). */
+  /** Stops the running turn (default: the session's own cancel). */
+  onStop?: () => void;
+  /** Why a message cannot wait for the running turn, or null (the queue is full). */
+  waitProblem?: string | null;
   attachRef?: { current: ((files: File[]) => void) | null };
   /** Makes the box a drop target for contexts dragged inside RightPlace (absent on older Core UI). */
   dropContext?: ContextDropTarget;
@@ -70,7 +74,7 @@ export interface ComposerProps {
  * and its model are chips in the box. While the provider starts, its steps
  * show at the top of the box and typing stays open; a turn turns send into stop.
  */
-export function Composer({ agents, agentId, onPickProvider, state, session, text, onText, onTyping, onSend, attachRef, dropContext, nativeDrops, listEntries, onNewChat, onRename, autoFocus, focusKey, folder = "", onPickFolder, listFolders, pickOutside, rootName = "Project folder" }: ComposerProps) {
+export function Composer({ agents, agentId, onPickProvider, state, session, text, onText, onTyping, onSend, onStop, waitProblem, attachRef, dropContext, nativeDrops, listEntries, onNewChat, onRename, autoFocus, focusKey, folder = "", onPickFolder, listFolders, pickOutside, rootName = "Project folder" }: ComposerProps) {
   const [choosingFolder, setChoosingFolder] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const mdRef = useRef<MarkdownInputRef>(null);
@@ -141,11 +145,12 @@ export function Composer({ agents, agentId, onPickProvider, state, session, text
   const providerName = (agents.find((a) => a.id === agentId) ?? session?.agent)?.name ?? "This provider";
   const refusals = attachments.map((a) => refusal(a, caps, providerName));
   const refused = refusals.find((r) => r !== null);
-  const blocked = refused ? `${refused}. Remove it to send.` : messageProblem(attachments);
-  // An ended or failed provider starts again for the message; after a sign-in
-  // in the provider's own program, sending again is how the chat goes on.
-  const canSendNow = () => phase !== "turn";
-  const canSend = (text.trim().length > 0 || attachments.length > 0 || contexts.length > 0) && !blocked && canSendNow();
+  const hasMessage = text.trim().length > 0 || attachments.length > 0 || contexts.length > 0;
+  const blocked = refused ? `${refused}. Remove it to send.` : messageProblem(attachments) ?? (turn && hasMessage ? waitProblem : null);
+  // During a turn the message waits for its end. An ended or failed provider
+  // starts again for the message; after a sign-in in the provider's own
+  // program, sending again is how the chat goes on.
+  const canSend = hasMessage && !blocked;
 
   useEffect(() => { if (autoFocus) focusInput(); }, [autoFocus, agentId, focusKey]);
   useEffect(() => {
@@ -221,7 +226,7 @@ export function Composer({ agents, agentId, onPickProvider, state, session, text
         replaceAtCaret(0, `/${item.name} `);
         setHint({ name: item.name, hint: item.hint });
       } else {
-        if (!canSendNow()) { replaceAtCaret(0, `/${item.name}`); return; }
+        if (turn && waitProblem) { replaceAtCaret(0, `/${item.name}`); return; }
         onText("");
         onSend(commandPrompt(item.name), [], []);
       }
@@ -426,15 +431,16 @@ export function Composer({ agents, agentId, onPickProvider, state, session, text
             {sideValue && <span className="comp-agent-chat-composer__provider-sub hidden opacity-70 @xl:inline">{sideValue}</span>}
             <ChevronDown size={14} className="shrink-0 opacity-70" />
           </button>
-          {turn ? (
+          {turn && (
             <button type="button" className="comp-agent-chat-composer__stop ml-1 flex size-8 shrink-0 items-center justify-center rounded-full bg-destructive text-destructive-foreground"
-              aria-label="Stop" title="Stop" onClick={() => void session?.cancel()}>
+              aria-label="Stop" title="Stop" onClick={() => (onStop ? onStop() : void session?.cancel())}>
               <Square size={11} fill="currentColor" />
             </button>
-          ) : (
+          )}
+          {(!turn || hasMessage) && (
             <button type="button"
               className={`comp-agent-chat-composer__send ml-1 flex size-8 shrink-0 items-center justify-center rounded-full ${canSend ? "bg-primary text-primary-foreground" : "bg-foreground/10"}`}
-              aria-label="Send" title={phase === "starting" ? "Send when ready" : "Send"} disabled={!canSend} onClick={send}>
+              aria-label="Send" title={phase === "starting" ? "Send when ready" : turn ? "Send after this turn" : "Send"} disabled={!canSend} onClick={send}>
               <ArrowUp size={16} strokeWidth={2.4} />
             </button>
           )}

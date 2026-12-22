@@ -14,8 +14,10 @@ import { nativeDrops as hearDrops, type NativeDrops } from "./nativeDrop.js";
 import { chatFolder, isOutside, projectRootFrom } from "./folders.js";
 import { openWebLink } from "./openLink.js";
 import type { ResolveImage } from "./remoteImages.js";
-import { buildPrompt, type ContentBlock, type Mention } from "./acp/prompt.js";
+import { buildPrompt, mentionsInText, type ContentBlock, type Mention } from "./acp/prompt.js";
 import { attachmentBlocks, recorded, type PendingAttachment } from "./acp/attachments.js";
+import { ChatQueue, MAX_QUEUED, QUEUE_EVENT, type QueuedMessage, type QueueView, type SendOutcome } from "./acp/queue.js";
+import { QueueList } from "./Queue.js";
 import type { EntryList } from "./commands.js";
 import type { ContextDropTarget } from "./acp/contextChips.js";
 
@@ -29,7 +31,7 @@ const ARCHIVED_OPEN_KEY = "archivedOpen";
 /** The mode last chosen for a provider (Manual, Plan, …), per Resource; new chats start in it. */
 const modeKey = (agentId: string) => `mode:${agentId}`;
 
-interface ChatRecord { id: string; agentId: string; agentSessionId: string | null; title: string; titleBy?: string; createdAt: number; lastUsedAt: number; archivedAt?: number | null; cwd?: string | null; seenAt?: number | null }
+interface ChatRecord { id: string; agentId: string; agentSessionId: string | null; title: string; titleBy?: string; createdAt: number; lastUsedAt: number; archivedAt?: number | null; cwd?: string | null; seenAt?: number | null; waiting?: number }
 
 type Methods = Record<string, (params: Record<string, unknown>) => Promise<unknown>>;
 
@@ -76,7 +78,11 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
   const sessions = useRef(new Map<string, AgentSession>());
   const savedIds = useRef(new Set<string>());
   const draftSessionIds = useRef(new Map<string, string>());
-  const queued = useRef(new Map<string, { text: string; mentions: Mention[]; attachments: PendingAttachment[] }>());
+  /** The queue of each chat this page runs; what waits is in the Applet's database (acp/queue.ts). */
+  const queues = useRef(new Map<string, ChatQueue>());
+  const [queueViews, setQueueViews] = useState<Record<string, QueueView>>({});
+  /** Messages being written to the queue; the page is held for them. */
+  const writing = useRef(0);
   /** Each chat's folder relative to the project folder, for reading the files mentioned in it. */
   const relFolders = useRef(new Map<string, string>());
   const chatsRef = useRef<ChatRecord[]>([]);
@@ -147,11 +153,13 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
 
   const agentOf = useCallback((id: string | undefined) => agents?.find((a) => a.id === id), [agents]);
 
+  const promptRef = useRef<(key: string, message: { text: string; mentions: Mention[]; attachments: PendingAttachment[] }, requestId?: number) => Promise<SendOutcome>>(async () => "unsent");
+
   /** Starts a session for `key`; the chat record is written only once the chat is saved. */
   const startSession = useCallback((key: string, agent: AgentInfo, previousSessionId: string | null, cwd: string | null = null) => {
     const session = new AgentSession(
       host, key, agent,
-      (state) => setStates((prev) => ({ ...prev, [key]: state })),
+      (state) => { setStates((prev) => ({ ...prev, [key]: state })); queues.current.get(key)?.look(); },
       (sessionId) => {
         if (savedIds.current.has(key)) {
           void call("saveChat", { chat: { id: key, agentId: agent.id, agentSessionId: sessionId } }).then(() => refresh());
@@ -165,6 +173,16 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
       },
     );
     sessions.current.set(key, session);
+    queues.current.get(key)?.close();
+    queues.current.set(key, new ChatQueue(
+      { call, emit: host.emit }, key, session,
+      (message, data, requestId) => promptRef.current(key, {
+        text: message.text, mentions: message.mentions ?? [],
+        attachments: (message.attachments ?? []).map((a, i) => ({ ...a, data: data[i] ?? "" })),
+      }, requestId),
+      (view) => setQueueViews((prev) => ({ ...prev, [key]: view })),
+      (cause) => setError(messageOf(cause)),
+    ));
     setStates((prev) => ({ ...prev, [key]: session.snapshot }));
     void session.start(previousSessionId, cwd);
   }, [host, call, refresh, ctx]);
@@ -173,7 +191,6 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
   useEffect(() => {
     let live = true;
     let timer: number | undefined;
-    let off: (() => void) | undefined;
     const reload = () => {
       void call("listChats").then((result) => {
         if (!live) return;
@@ -182,21 +199,30 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
         setChats(list);
       }).catch(() => {});
     };
-    void ctx.sdk.events.listen(WRITTEN_EVENT, (payload) => {
-      const key = (payload as { key?: string } | null)?.key;
-      if (!key || sessions.current.has(key)) return;
-      window.clearTimeout(timer);
-      timer = window.setTimeout(reload, CHATS_RELOAD_MS);
-    }).then((stop) => { if (live) off = stop; else stop(); }).catch(() => {});
-    return () => { live = false; window.clearTimeout(timer); off?.(); };
+    const offs: (() => void)[] = [];
+    const listen = (event: string, mine: (key: string) => void) => {
+      void ctx.sdk.events.listen(event, (payload) => {
+        const key = (payload as { key?: string } | null)?.key;
+        if (!key) return;
+        if (sessions.current.has(key)) { mine(key); return; }
+        window.clearTimeout(timer);
+        timer = window.setTimeout(reload, CHATS_RELOAD_MS);
+      }).then((stop) => { if (live) offs.push(stop); else stop(); }).catch(() => {});
+    };
+    listen(WRITTEN_EVENT, () => {});
+    // Another window changed what waits in a chat.
+    listen(QUEUE_EVENT, (key) => { void queues.current.get(key)?.changed().catch(() => {}); });
+    return () => { live = false; window.clearTimeout(timer); for (const off of offs) off(); };
   }, [call, ctx]);
 
   /** Ends a chat's provider. A new chat nobody sent goes away with its journal. */
   const stopSession = useCallback(async (key: string) => {
     const session = sessions.current.get(key);
     sessions.current.delete(key);
-    queued.current.delete(key);
+    queues.current.get(key)?.close();
+    queues.current.delete(key);
     setStates((prev) => { const next = { ...prev }; delete next[key]; return next; });
+    setQueueViews((prev) => { const next = { ...prev }; delete next[key]; return next; });
     if (savedIds.current.has(key)) await session?.stop();
     else await session?.discard();
   }, []);
@@ -317,28 +343,29 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
   }, [call]);
 
   /** Sends a turn with its mentions as ACP content blocks (resource_link, or the file whole when the provider takes it). */
-  const promptWith = useCallback((key: string, text: string, mentions: Mention[], attachments: PendingAttachment[] = []) => {
+  const promptWith = useCallback(async (key: string, { text, mentions, attachments }: { text: string; mentions: Mention[]; attachments: PendingAttachment[] }, requestId?: number): Promise<SendOutcome> => {
     const session = sessions.current.get(key);
-    if (!session) return;
+    if (!session) return "unsent";
     const cwd = session.snapshot.cwd;
     // Attachments the provider cannot take are left out, and the chat says so.
     const { blocks: attached, refused } = attachmentBlocks(attachments, session.promptCapabilities, session.agent.name);
     for (const r of refused) session.notice(`${r.name} was not sent: ${r.reason}.`, "error");
     const sent = attachments.filter((a) => !refused.some((r) => r.name === a.name));
-    const finish = (blocks: ContentBlock[]) => {
+    const finish = async (blocks: ContentBlock[]): Promise<SendOutcome> => {
       const all = [...blocks.filter((b) => b.type !== "text" || b.text), ...attached];
-      if (!all.length) return;
-      void session.prompt(text, all, recorded(sent));
+      if (!all.length) return "nothing";
+      return (await session.prompt(text, all, recorded(sent), requestId)) ? "sent" : "unsent";
     };
-    if (!mentions.length || !cwd) { finish([{ type: "text", text }]); return; }
+    if (!mentions.length || !cwd) return finish([{ type: "text", text }]);
     const base = relFolders.current.get(key) ?? chatsRef.current.find((c) => c.id === key)?.cwd ?? "";
     const read = async (path: string) => {
       const full = [base, path].filter(Boolean).join("/");
       const result = (await call("readFile", { path: full })) as { text?: string } | null;
       return typeof result?.text === "string" ? result.text : null;
     };
-    void buildPrompt(text, mentions, { cwd, embeddedContext: session.embeddedContext, read }).then(finish);
+    return finish(await buildPrompt(text, mentions, { cwd, embeddedContext: session.embeddedContext, read }));
   }, [call]);
+  promptRef.current = promptWith;
 
   const listFolders = useCallback(async (path: string) => {
     const result = (await call("listFolders", { path })) as { folders?: string[] };
@@ -355,13 +382,30 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
     setNewChatTick((tick) => tick + 1);
   }, []);
 
-  /** Sends a message; a message sent while the provider is starting goes out once it is ready. */
-  const deliver = useCallback((key: string, text: string, mentions: Mention[] = [], attachments: PendingAttachment[] = []) => {
+  /**
+   * Sends a message. With no turn running it goes at once, also past a paused
+   * queue; while the provider starts, or a turn runs, it waits in the queue.
+   */
+  const deliver = useCallback(async (key: string, text: string, mentions: Mention[] = [], attachments: PendingAttachment[] = [], typed?: string) => {
     const session = sessions.current.get(key);
-    if (session && (session.snapshot.phase === "ready" || session.snapshot.phase === "auth")) { promptWith(key, text, mentions, attachments); return; }
-    queued.current.set(key, { text, mentions, attachments });
-    // A provider that ended (idle limit, a crash) starts again for the message.
-    if (session && (session.snapshot.phase === "ended" || session.snapshot.phase === "failed")) void session.restart();
+    const queue = queues.current.get(key);
+    if (!session || !queue) return;
+    const { phase } = session.snapshot;
+    const { rows, paused } = queue.view;
+    const first = !rows.some((row) => row.state === "sending") && (!rows.length || paused !== null);
+    if (phase === "auth" || (phase === "ready" && first)) { void promptWith(key, { text, mentions, attachments }); return; }
+    const message: QueuedMessage = { text, typed: typed ?? text, mentions, attachments: attachments.map(({ data: _data, ...info }) => info) };
+    writing.current += 1;
+    try {
+      await queue.add(message, attachments.map((a) => a.data), phase !== "turn" && phase !== "ready");
+      // A provider that ended (idle limit, a crash) starts again for the message.
+      if (phase === "ended" || phase === "failed") void session.restart();
+    } catch (cause) {
+      setTexts((prev) => ({ ...prev, [key]: prev[key] || (typed ?? text) }));
+      setError(messageOf(cause));
+    } finally {
+      writing.current -= 1;
+    }
   }, [promptWith]);
 
   const sendFromDraft = useCallback(async (text: string, mentions: Mention[] = [], attachments: PendingAttachment[] = [], typed?: string) => {
@@ -381,7 +425,6 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
     const agentSessionId = draftSessionIds.current.get(key) ?? null;
     draftSessionIds.current.delete(key);
     relFolders.current.set(key, cwd);
-    deliver(key, text, mentions, attachments);
     setSelected(key);
     try {
       const saved = (await call("saveChat", { chat: { id: key, agentId, title: titleFrom((typed ?? text) || attachments.map((a) => a.name).join(", ") || text), titleBy: "first", agentSessionId, cwd: cwd || null } })) as { chat: ChatRecord };
@@ -389,21 +432,9 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
     } catch (cause) {
       setError(String(cause));
     }
+    // After the chat is saved: its queue belongs to it.
+    void deliver(key, text, mentions, attachments, typed);
   }, [draftAgentId, agentOf, startSession, stopSession, deliver, call]);
-
-  // A queued message goes out when its session becomes ready; if the start fails it returns to the box.
-  useEffect(() => {
-    for (const [key, { text, mentions, attachments }] of queued.current) {
-      const phase = states[key]?.phase;
-      if (phase === "ready") {
-        queued.current.delete(key);
-        promptWith(key, text, mentions, attachments);
-      } else if (phase === "failed" || phase === "ended") {
-        queued.current.delete(key);
-        setTexts((prev) => ({ ...prev, [key]: prev[key] || text }));
-      }
-    }
-  }, [states, promptWith]);
 
   /** Moves a chat to the top of the list when a message is sent in it. */
   // A chat's time moves only on activity: the person sends a message, or a
@@ -450,14 +481,17 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
 
   // A chat runs on when its page goes away (another window may show it, and
   // any page can open it again); only a new chat nobody sent is ended. The
-  // page is held while a message waits for its provider.
+  // page is held only while a message is being written to the queue.
   useEffect(() => {
     const guard = ctx.viewActivity?.registerExitGuard(async () => {
-      return queued.current.size ? { safe: false, reason: "pending-write" as const } : { safe: true };
+      return writing.current ? { safe: false, reason: "pending-write" as const } : { safe: true };
     });
     const live = sessions.current;
+    const waiting = queues.current;
     return () => {
       guard?.();
+      for (const queue of waiting.values()) queue.close();
+      waiting.clear();
       for (const [key, session] of live) {
         if (savedIds.current.has(key)) session.leave();
         else void session.discard();
@@ -535,8 +569,9 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
   }, [viewState]);
   const activeChats = chats.filter((c) => !c.archivedAt);
   const archivedChats = chats.filter((c) => c.archivedAt);
+  const waitingIn = (c: ChatRecord) => queueViews[c.id]?.rows.length ?? c.waiting ?? 0;
   const row = (c: ChatRecord) => ({
-    id: c.id, label: chatTitle(c), trailing: ago(c.lastUsedAt), icon: "MessageSquare", agentIcon: agentOf(c.agentId)?.icon ?? c.agentId,
+    id: c.id, label: chatTitle(c), trailing: waitingIn(c) ? `${waitingIn(c)} waiting` : ago(c.lastUsedAt), icon: "MessageSquare", agentIcon: agentOf(c.agentId)?.icon ?? c.agentId,
     working: states[c.id]?.phase === "turn" || undefined,
     unread: (c.id !== selected && isUnread(c)) || undefined,
   });
@@ -557,7 +592,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
       }] : []),
     ],
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }), [agents, chats, listReady, selected, states, archivedOpen]);
+  }), [agents, chats, listReady, selected, states, archivedOpen, queueViews]);
 
   const onAction = useCallback((action: SidebarAction, host: SidebarHostMenuPresenter) => {
     if (action.type === "sectionAction" && action.id === "new-chat") newChat();
@@ -670,7 +705,8 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
             agents={agents ?? []}
             openLink={openLink}
             resolveImage={resolveImage}
-            onSend={(t, mentions, attachments) => { setTexts((prev) => ({ ...prev, [session.key]: "" })); deliver(session.key, t, mentions, attachments); touch(session.key, true); }}
+            onSend={(t, mentions, attachments, typed) => { setTexts((prev) => ({ ...prev, [session.key]: "" })); void deliver(session.key, t, mentions, attachments, typed); touch(session.key, true); }}
+            queue={queues.current.get(session.key)} queueView={queueViews[session.key]} onError={(cause) => setError(messageOf(cause))}
             listEntries={isOutside(chat?.cwd ?? relFolders.current.get(session.key)) ? undefined : (dir) => listEntriesIn(chat?.cwd ?? relFolders.current.get(session.key) ?? "", dir)}
             onNewChat={newChat}
             onRename={chat ? () => { setRenameText(chatTitle(chat)); setRenaming(chat); } : undefined}
@@ -761,15 +797,19 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
   );
 }
 
-function ChatView({ session, state, dropContext, nativeDrops, text, onText, onSend, agents, openLink, resolveImage, listEntries, onNewChat, onRename }: {
+function ChatView({ session, state, queue, queueView, onError, dropContext, nativeDrops, text, onText, onSend, agents, openLink, resolveImage, listEntries, onNewChat, onRename }: {
+  queue?: ChatQueue; queueView?: QueueView; onError: (cause: unknown) => void;
   dropContext?: ContextDropTarget; nativeDrops?: NativeDrops;
-  session: AgentSession; state: SessionState; text: string; onText: (t: string) => void; onSend: (t: string, mentions: Mention[], attachments: PendingAttachment[]) => void; agents: AgentInfo[];
+  session: AgentSession; state: SessionState; text: string; onText: (t: string) => void; onSend: (t: string, mentions: Mention[], attachments: PendingAttachment[], typed?: string) => void; agents: AgentInfo[];
   openLink: (href: string) => void; resolveImage: ResolveImage | null; listEntries?: (dir: string) => Promise<EntryList>; onNewChat: () => void; onRename?: () => void;
 }) {
   const items = state.transcript.items;
   const attachRef = useRef<((files: File[]) => void) | null>(null);
   // An opened chat loads its conversation first: message skeletons, no input.
-  const loading = state.phase === "starting" && items.length === 0;
+  // A new chat whose first message waits for the provider shows that message instead.
+  const waiting = queueView?.rows.length ?? 0;
+  const loading = state.phase === "starting" && items.length === 0 && waiting === 0;
+  const onEditing = useCallback((id: string | null) => queue?.hold(id), [queue]);
   if (loading) {
     return (
       <div className="comp-agent-chat-view comp-agent-chat-view--loading flex min-h-0 flex-1 flex-col" aria-busy="true" aria-label="Loading the conversation">
@@ -814,8 +854,25 @@ function ChatView({ session, state, dropContext, nativeDrops, text, onText, onSe
         followKey={`${state.phase}:${state.permissions.length}`} footer={footer} openLink={openLink} resolveImage={resolveImage} />
       <div className="comp-agent-chat-view__dock shrink-0 px-4 pt-2 pb-4">
         <div className="mx-auto w-full max-w-(--agent-chat-width)">
+          {queue && queueView && (
+            <QueueList view={queueView} turn={state.phase === "turn"}
+              onResume={() => void queue.resume().catch(onError)}
+              onSendNow={(id) => void queue.sendNow(id).catch(onError)}
+              onRemove={(id) => void queue.remove(id).catch(onError)}
+              onMove={(id, before) => void queue.move(id, before).catch(onError)}
+              onEditing={onEditing}
+              onEdit={(row, next) => {
+                // The context lines before the text stay as they were.
+                const { text: sent, typed = sent, mentions = [] } = row.message;
+                const lead = sent.endsWith(typed) ? sent.slice(0, sent.length - typed.length) : "";
+                void queue.edit(row.id, { text: lead && !typed ? `${lead}\n\n${next}` : lead + next, typed: next, mentions: mentionsInText(next, mentions) })
+                  .then((edited) => { if (!edited) onError("That message was already sent, so your change was not used."); }).catch(onError);
+              }} />
+          )}
           <Composer
             agents={agents} agentId={session.agent.id} state={state} session={session}
+            onStop={queue ? () => void queue.stop().catch(onError) : undefined}
+            waitProblem={waiting >= MAX_QUEUED ? `${MAX_QUEUED} messages are waiting already. Send or remove one first.` : null}
             text={text} onText={onText} onSend={onSend} autoFocus
             listEntries={listEntries} onNewChat={onNewChat} onRename={onRename} attachRef={attachRef} dropContext={dropContext} nativeDrops={nativeDrops}
           />
