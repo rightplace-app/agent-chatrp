@@ -12,6 +12,7 @@ import { ChatLog, type LogEntry } from "./chatLog.js";
 import { addNotice, emptyTranscript, type Attachment, type Transcript } from "./transcript.js";
 import type { ContentBlock } from "./prompt.js";
 import type { QueueFacts } from "./queue.js";
+import { identityBlock, systemPromptParams, textHash } from "./identity.js";
 
 export const PROTOCOL_VERSION = 1;
 /** The config option id the picker uses for a provider's ACP session models (session/set_model). */
@@ -24,6 +25,8 @@ export const WRITTEN_EVENT = "@rightplace/agent-chat.written";
 const READ_PAUSE_MS = 40;
 /** How long an attached page waits for the page that started the agent to open the conversation before it does so itself. */
 const TAKEOVER_MS = 5000;
+/** How long a call waits for its agent's model and mode to be chosen, less than a claimed message is held (queue.ts). */
+const CHOOSE_WAIT_MS = 8000;
 /** How long a chat that is thrown away waits for its provider to delete the conversation. */
 const DELETE_WAIT_MS = 3000;
 
@@ -64,6 +67,18 @@ export interface SessionHost {
   emit(event: string, payload: unknown): Promise<unknown>;
 }
 
+/** Who the chat's agent is, when it was called by name (identity.ts). */
+export interface CalledAs {
+  text: string;
+  /** Hash of the text its provider was given last; null for a chat that has none yet. */
+  given: string | null;
+  /** The agent's own model and mode, when it has them. */
+  model: string | null;
+  mode: string | null;
+  /** The provider has the text with this hash now. */
+  onGiven(hash: string): void;
+}
+
 export class AgentSession {
   private state: SessionState = { phase: "starting", transcript: emptyTranscript(), sessionId: null, modes: [], permissions: [], authMethods: [], error: null, startStep: "process", cwd: null, since: Date.now() };
   private readonly log: ChatLog;
@@ -72,6 +87,8 @@ export class AgentSession {
   private listening: Promise<void> | null = null;
   private left = false;
   private lastChange = 0;
+  /** The next message is a call: it goes out with the agent's model and mode, whatever the chat had. */
+  private calling = false;
   private folder: string | null = null;
   private previousSessionId: string | null = null;
   /** The provider's conversation this chat begins as a copy of (`session/fork`). */
@@ -105,6 +122,7 @@ export class AgentSession {
     private readonly onSessionId: (sessionId: string) => void,
     /** The mode the person last chose for this provider, and where a new choice is kept. */
     private readonly modes: { last(): Promise<string | null>; chosen(modeId: string): void } = { last: async () => null, chosen: () => {} },
+    private as: CalledAs | null = null,
   ) {
     this.log = new ChatLog(agent.name);
     this.rpc = new AcpRpc((line) => this.host.call("sendToAgent", { key: this.key, text: line }).then(() => {
@@ -253,13 +271,52 @@ export class AgentSession {
     if (previous && !load && !this.log.transcript.items.some((item) => item.kind === "user")) {
       this.log.local((t) => addNotice(t, "This agent cannot reopen an earlier conversation, so this is a new one."));
     }
-    await this.rpc.request(load ? "session/load" : "session/new", { ...(load ? { sessionId: previous } : {}), cwd, mcpServers: [] });
+    const system = this.as && systemPromptParams(this.log.capabilities, this.as.text);
+    // A new conversation has not been told who it is, whatever an earlier one was.
+    if (this.as && !load) this.as.given = null;
+    await this.rpc.request(load ? "session/load" : "session/new", { ...(load ? { sessionId: previous } : {}), cwd, mcpServers: [], ...system });
     if (this.log.sessionId) this.onSessionId(this.log.sessionId);
+    if (system) this.toldWho();
     // A chat keeps its mode when its provider starts again. A new one starts in
-    // the mode the person last chose for the provider, else in the asking mode
-    // Core names for it (D10).
-    const wanted = this.chosenMode ?? before ?? (await this.modes.last().catch(() => null)) ?? this.agent.initialModeId;
+    // its agent's own mode, else in the one the person last chose for the
+    // provider, else in the asking mode Core names for it (D10).
+    const wanted = this.chosenMode ?? before ?? this.as?.mode ?? (await this.modes.last().catch(() => null)) ?? this.agent.initialModeId;
     if (wanted) await this.useMode(wanted).catch(() => {});
+  }
+
+  /** The next message calls the agent, as it is now. */
+  callAs(as: CalledAs): void {
+    this.as = as;
+    this.calling = true;
+  }
+
+  /** Before a call goes out: the agent's own model and mode. */
+  private async chooseForCall(as: CalledAs): Promise<void> {
+    this.calling = false;
+    const chosen = (async () => {
+      await this.useModel(as.model);
+      if (as.mode) { this.chosenMode = as.mode; await this.useMode(as.mode).catch(() => {}); }
+    })();
+    await Promise.race([chosen, new Promise((resolve) => setTimeout(resolve, CHOOSE_WAIT_MS))]);
+  }
+
+  private toldWho(): void {
+    const hash = textHash(this.as!.text);
+    if (this.as!.given === hash) return;
+    this.as!.given = hash;
+    this.as!.onGiven(hash);
+  }
+
+  /** The called agent's own model, when the provider lists it. */
+  private async useModel(model: string | null): Promise<void> {
+    if (!model) return;
+    type Select = { id: string; category?: string | null; currentValue?: string; options?: { value: string }[] };
+    const { configOptions, models } = this.log.transcript;
+    const option = ((configOptions ?? []) as Select[]).find((o) => o.category === "model" && Array.isArray(o.options));
+    const listed = option ? option.options!.some((o) => o.value === model) : models?.availableModels.some((m) => m.modelId === model);
+    if (!listed) { this.notice(`${this.agent.name} does not offer the model ${model} now, so its own model is used.`); return; }
+    if ((option?.currentValue ?? models?.currentModelId) === model) return;
+    await this.setOption(option?.id ?? ACP_MODEL_OPTION, model).catch((error) => this.notice(`The model ${model} could not be chosen: ${error instanceof Error ? error.message : String(error)}`, "error"));
   }
 
   private listen(): Promise<void> {
@@ -380,6 +437,12 @@ export class AgentSession {
     };
   }
 
+  /** How the turn of the last prompt ended; null when it did not (it runs, or its process is gone). */
+  get lastTurn(): string | null {
+    const { turnEnd, lastPromptSeq } = this.log;
+    return turnEnd && turnEnd.seq > lastPromptSeq ? turnEnd.outcome : null;
+  }
+
   /** The id a prompt will carry, before it is written. */
   reserveId(): number {
     return this.rpc.reserveId();
@@ -393,17 +456,27 @@ export class AgentSession {
   async prompt(text: string, blocks?: ContentBlock[], attachments?: Attachment[], requestId?: number): Promise<boolean> {
     const sessionId = this.log.sessionId;
     if (!sessionId || this.phase() === "turn") return false;
+    if (this.as && this.calling) {
+      await this.chooseForCall(this.as);
+      if (this.left || this.phase() === "turn") return false;
+    }
     let written = true;
-    const prompt = blocks?.length ? blocks : [{ type: "text", text }];
+    const prompt: ContentBlock[] = blocks?.length ? [...blocks] : [{ type: "text", text }];
+    // A provider without a system prompt of ours, or one that runs on with an
+    // older text, is told in front of the message.
+    const tell = this.as !== null && this.as.given !== textHash(this.as.text);
+    const who = tell ? identityBlock(this.as!.text, this.as!.given !== null) : "";
+    if (tell) prompt.unshift({ type: "text", text: who });
     let mine: number | null = null;
     this.turnStderr = [];
     try {
       await this.rpc.request("session/prompt", { sessionId, prompt }, (id) => {
         mine = id;
         this.sending = id;
-        this.log.remember(id, text, attachments);
+        this.log.remember(id, who + text, attachments);
         this.publish();
       }, requestId);
+      if (tell) this.toldWho();
     } catch (error) {
       written = error instanceof AcpRpcError;
       // The journal already shows an error the agent answered with, and an agent that stopped.

@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { useSidebarHost, type AppletCtx, type SidebarAction, type SidebarHostMenuPresenter, type SidebarModel } from "@rightplace/applet-sdk/v2";
-import { Archive, ArchiveRestore, PanelLeft, Pencil, Trash2 } from "lucide-react";
+import { Archive, ArchiveRestore, ChevronLeft, PanelLeft, Pencil, Trash2 } from "lucide-react";
 import { Button, ConfirmDialog, Input, Modal } from "@rightplace/ui";
-import { AgentSession, forgetChat, WRITTEN_EVENT, type AgentInfo, type SessionHost, type SessionState } from "./acp/session.js";
+import { AgentSession, forgetChat, WRITTEN_EVENT, type AgentInfo, type CalledAs, type SessionHost, type SessionState } from "./acp/session.js";
 import { APP_TEXT_SIZE, AppearanceContext, chatStyle, useAppearance } from "./appearance.js";
 import { Composer, Elapsed } from "./Composer.js";
 import { ProviderMark } from "./providerMarks.js";
@@ -22,10 +22,16 @@ import { ChatQueue, MAX_QUEUED, QUEUE_EVENT, type QueuedMessage, type QueueView,
 import { ago } from "./ago.js";
 import { QueueList } from "./Queue.js";
 import { PlaceMenu } from "./PlaceMenu.js";
+import { selectOptions } from "./ModelPicker.js";
 import { insideWorktree, listWorktrees, lockReason, madeByAgentChat, placeOf, worktreeAt, worktreeName, type Worktree } from "./worktrees.js";
 import { openGit, useGitState, type GitState } from "./git.js";
 import type { EntryList } from "./commands.js";
 import type { ContextDropTarget } from "./acp/contextChips.js";
+import { AgentFace, AgentStrip, CallsContext, PendingCalls, type CallsView, type ChatAgent } from "./AgentCallCards.js";
+import { calledAs, profileOf, useAgentCalls, type CallChat, type Prepared, type SavedAgentRow } from "./useAgentCalls.js";
+import { groupsOf, type AgentProfile } from "./acp/calls.js";
+import type { SavedAgent } from "./acp/identity.js";
+import { agentIcon } from "./agentIcon.js";
 
 const A = "@rightplace/agent-chat";
 const CHATS_RELOAD_MS = 1500;
@@ -34,10 +40,13 @@ const AGENT_RELOAD_MS = 5000;
 const LAST_CHAT_KEY = "lastChatId";
 /** View state key: whether the Archived section is open (per Resource). */
 const ARCHIVED_OPEN_KEY = "archivedOpen";
+/** View state key: the chats whose agents are folded away in the list (per Resource). */
+const FOLDED_KEY = "foldedChats";
+const AGENTS_APPLET = "@rightplace/agent";
 /** The mode last chosen for a provider (Manual, Plan, …), per Resource; new chats start in it. */
 const modeKey = (agentId: string) => `mode:${agentId}`;
 
-interface ChatRecord { id: string; agentId: string; agentSessionId: string | null; title: string; titleBy?: string; createdAt: number; lastUsedAt: number; archivedAt?: number | null; cwd?: string | null; seenAt?: number | null; waiting?: number }
+interface ChatRecord { id: string; agentId: string; agentSessionId: string | null; title: string; titleBy?: string; createdAt: number; lastUsedAt: number; archivedAt?: number | null; cwd?: string | null; seenAt?: number | null; waiting?: number; parentChatId?: string | null; profile?: AgentProfile | null; identity?: string | null }
 
 type Methods = Record<string, (params: Record<string, unknown>) => Promise<unknown>>;
 
@@ -80,6 +89,9 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
     async (verb: string, params: Record<string, unknown> = {}) => methods[`${A}.${verb}`]({ resourceId, ...params }),
     [methods, resourceId],
   );
+
+  /** For a method that reaches the project: it names no Resource of its own. */
+  const wide = useCallback(async (verb: string, params: Record<string, unknown> = {}) => methods[`${A}.${verb}`](params), [methods]);
 
   const [agents, setAgents] = useState<AgentInfo[] | null>(null);
   /** Why the providers could not be listed, while no list has come yet (a paired browser is refused them). */
@@ -172,7 +184,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
   const promptRef = useRef<(key: string, message: { text: string; mentions: Mention[]; attachments: PendingAttachment[] }, requestId?: number) => Promise<SendOutcome>>(async () => "unsent");
 
   /** Starts a session for `key`; the chat record is written only once the chat is saved. */
-  const startSession = useCallback((key: string, agent: AgentInfo, previousSessionId: string | null, cwd: string | null = null, fork?: { of: string; modeId: string | null; at?: string }): Promise<void> => {
+  const startSession = useCallback((key: string, agent: AgentInfo, previousSessionId: string | null, cwd: string | null = null, fork?: { of: string; modeId: string | null; at?: string }, as: CalledAs | null = null): Promise<void> => {
     const session = new AgentSession(
       host, key, agent,
       (state) => { setStates((prev) => ({ ...prev, [key]: state })); queues.current.get(key)?.look(); },
@@ -187,6 +199,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
         last: async () => (await ctx.sdk.viewState?.get<string>(modeKey(agent.id))) ?? null,
         chosen: (modeId) => { void ctx.sdk.viewState?.set(modeKey(agent.id), modeId).catch(() => {}); },
       },
+      as,
     );
     sessions.current.set(key, session);
     queues.current.get(key)?.close();
@@ -243,6 +256,24 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
     else await session?.discard();
   }, []);
 
+  /** Runs a saved chat's session on this page. The chat of a called agent is first told who it is now. */
+  const identityRef = useRef<(chat: CallChat) => Promise<CalledAs | null>>(async () => null);
+  const opening = useRef(new Map<string, Promise<void>>());
+  const runChat = useCallback((chat: CallChat): Promise<void> => {
+    if (sessions.current.has(chat.id)) return Promise.resolve();
+    const running = opening.current.get(chat.id);
+    if (running) return running;
+    const agent = agentOf(chat.agentId);
+    if (!agent) return Promise.reject(new Error(`${chat.agentId} is not turned on.`));
+    const agentSessionId = chatsRef.current.find((c) => c.id === chat.id)?.agentSessionId ?? null;
+    if (!chat.profile) { void startSession(chat.id, agent, agentSessionId, chat.cwd ?? null); return Promise.resolve(); }
+    const started = identityRef.current(chat).then((as) => {
+      if (!sessions.current.has(chat.id)) void startSession(chat.id, agent, agentSessionId, chat.cwd ?? null, undefined, as);
+    }).finally(() => opening.current.delete(chat.id));
+    opening.current.set(chat.id, started);
+    return started;
+  }, [agentOf, startSession]);
+
   const open = useCallback((chat: ChatRecord) => {
     setSelected(chat.id);
     if (sessions.current.has(chat.id)) return;
@@ -253,8 +284,8 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
       return;
     }
     setError(null);
-    void startSession(chat.id, agent, chat.agentSessionId, chat.cwd ?? null);
-  }, [agentOf, startSession]);
+    void runChat(chat).catch((cause) => setError(messageOf(cause)));
+  }, [agentOf, runChat]);
 
   // The chat that was open last time, per Resource (ctx.sdk.viewState, kept in
   // Core's appcache.db). It is read at once and reopened when the chats and
@@ -271,12 +302,19 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
   if (lastChat.current === null) {
     lastChat.current = viewState ? viewState.get<string>(LAST_CHAT_KEY).catch(() => null) : Promise.resolve(null);
   }
+  /** The chat another page asked to open here (an agent's page lists its chats). */
+  const seedChat = useRef<Promise<string | null> | null>(null);
+  if (seedChat.current === null) {
+    const takeSeed = ctx.sdk.workspaces?.takeSeed;
+    seedChat.current = takeSeed ? takeSeed().then((seed) => { const id = (seed as { chatId?: unknown } | null)?.chatId; return typeof id === "string" ? id : null; }).catch(() => null) : Promise.resolve(null);
+  }
   const [restored, setRestored] = useState(false);
   const touchedRef = useRef(false);
   useEffect(() => {
     if (restored || !chatsLoaded || agents === null) return;
     let live = true;
-    void lastChat.current!.then((id) => {
+    void Promise.all([lastChat.current!, seedChat.current!]).then(([last, asked]) => {
+      const id = asked ?? last;
       if (!live) return;
       setRestored(true);
       if (touchedRef.current || !id) return;
@@ -377,10 +415,12 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
     return { folders: result?.folders ?? [], files: result?.files ?? [] };
   }, [call]);
 
+  const beforeSendingRef = useRef<(key: string, text: string) => Promise<void>>(async () => {});
   /** Sends a turn with its mentions as ACP content blocks (resource_link, or the file whole when the provider takes it). */
   const promptWith = useCallback(async (key: string, { text, mentions, attachments }: { text: string; mentions: Mention[]; attachments: PendingAttachment[] }, requestId?: number): Promise<SendOutcome> => {
     const session = sessions.current.get(key);
     if (!session) return "unsent";
+    await beforeSendingRef.current(key, text);
     const cwd = session.snapshot.cwd;
     // Attachments the provider cannot take are left out, and the chat says so.
     const { blocks: attached, refused } = attachmentBlocks(attachments, session.promptCapabilities, session.agent.name);
@@ -444,11 +484,63 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
   }, [promptWith]);
 
   const makeWorktreeRef = useRef<(name: string, title: string) => Promise<string>>(async () => { throw new Error("no repository"); });
+  const inRepositoryRef = useRef(false);
+
+  // Agents called by name: each works in a chat of its own under this one.
+  const createChat = useCallback(async (parentChatId: string, agent: SavedAgent, provider: AgentInfo, request: string): Promise<string> => {
+    const key = newId();
+    const title = titleFrom(request);
+    const parentCwd = relFolders.current.get(parentChatId) ?? chatsRef.current.find((c) => c.id === parentChatId)?.cwd ?? "";
+    const cwd = agent.worktree && inRepositoryRef.current ? await makeWorktreeRef.current(worktreeName(agent.name), `${agent.name}: ${title}`) : parentCwd;
+    relFolders.current.set(key, cwd);
+    const profile = profileOf(agent);
+    const saved = (await call("saveChat", { chat: { id: key, agentId: provider.id, title, titleBy: "first", cwd: cwd || null } })) as { chat: ChatRecord };
+    await call("setCalled", { id: key, parentChatId, profile });
+    savedIds.current.add(key);
+    setChats((prev) => [{ ...saved.chat, parentChatId, profile }, ...prev.filter((c) => c.id !== key)]);
+    void startSession(key, provider, null, cwd || null, undefined, calledAs(call, key, agent, null));
+    return key;
+  }, [call, startSession]);
+  const listenCalls = useCallback((event: string, handler: () => void) => ctx.sdk.events.listen(event, handler), [ctx]);
+  const agentCalls = useAgentCalls({
+    call, wide, emit: host.emit, listen: listenCalls, projectId: ctx.projectId ?? null,
+    providers: agents, providersUnknown: agentsError !== null, chats, chatsLoaded, states, queueViews,
+    session: (id) => sessions.current.get(id), queue: (id) => queues.current.get(id),
+    run: runChat, createChat, onError: (cause) => setError(messageOf(cause)),
+  });
+  identityRef.current = agentCalls.identityOf;
+  beforeSendingRef.current = agentCalls.beforeSending;
+  const { prepare: prepareCalls, send: sendCalls, reload: reloadCalls } = agentCalls;
+  /** Gives a message to the agents it calls; false when it calls none, so it goes to this chat's own provider. */
+  const callAgents = useCallback(async (key: string, text: string, mentions: Mention[], attachments: PendingAttachment[], typed?: string): Promise<boolean> => {
+    const chat = chatsRef.current.find((c) => c.id === key);
+    if (!chat || chat.parentChatId) return false;
+    const prepared = await prepareCalls(typed ?? text, key);
+    if (!prepared) return false;
+    await sendCalls(key, chat.title, { text, mentions, attachments: attachments.map(({ data: _data, ...info }) => info) }, attachments.map((a) => a.data), prepared);
+    return true;
+  }, [prepareCalls, sendCalls]);
+  /** Sends what the person wrote in an open chat, to the agents it calls or to the chat's provider. */
+  const sendInChat = useCallback((key: string, text: string, mentions: Mention[], attachments: PendingAttachment[], typed?: string) => {
+    setTexts((prev) => ({ ...prev, [key]: "" }));
+    void callAgents(key, text, mentions, attachments, typed)
+      .then((called) => { setError(null); if (!called) return deliver(key, text, mentions, attachments, typed); })
+      .catch((cause) => { setTexts((prev) => ({ ...prev, [key]: prev[key] || (typed ?? text) })); setError(messageOf(cause)); });
+  }, [callAgents, deliver]);
   const sendFromDraft = useCallback(async (text: string, mentions: Mention[] = [], attachments: PendingAttachment[] = [], typed?: string) => {
     const agentId = draftAgentId;
     if (!agentId || !agentOf(agentId)) return;
     const draft = draftRef.current;
     let cwd = draftCwdRef.current;
+    // Agents the first message calls are looked up before anything is made.
+    let calledFirst: Prepared | null;
+    try {
+      calledFirst = await prepareCalls(typed ?? text, null);
+    } catch (cause) {
+      setTexts((prev) => ({ ...prev, new: prev.new || (typed ?? text) }));
+      setError(messageOf(cause));
+      return;
+    }
     const title = titleFrom((typed ?? text) || attachments.map((a) => a.name).join(", ") || text);
     if (freshRef.current) {
       const name = worktreeName(typed ?? text);
@@ -482,8 +574,13 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
       setError(String(cause));
     }
     // After the chat is saved: its queue belongs to it.
+    if (calledFirst) {
+      await sendCalls(key, title, { text, mentions, attachments: attachments.map(({ data: _data, ...info }) => info) }, attachments.map((a) => a.data), calledFirst)
+        .catch((cause) => { setTexts((prev) => ({ ...prev, [key]: prev[key] || (typed ?? text) })); setError(messageOf(cause)); });
+      return;
+    }
     void deliver(key, text, mentions, attachments, typed);
-  }, [draftAgentId, agentOf, startSession, stopSession, deliver, call]);
+  }, [draftAgentId, agentOf, startSession, stopSession, deliver, call, prepareCalls, sendCalls]);
 
   /** Moves a chat to the top of the list when a message is sent in it. */
   // A chat's time moves only on activity: the person sends a message, or a
@@ -609,7 +706,8 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
       void call("stopAgent", { key: chat.id }).catch(() => {}).then(() => forgetChat(host, chat.id));
       savedIds.current.delete(chat.id);
       forgetChapters(viewState, chat.id);
-      setChats((prev) => prev.filter((c) => c.id !== chat.id));
+      setChats((prev) => prev.filter((c) => c.id !== chat.id).map((c) => (c.parentChatId === chat.id ? { ...c, parentChatId: null } : c)));
+      void reloadCalls();
       if (left) {
         // No chat works there any more. A folder with uncommitted work stays, and Git lists it.
         await call("lockWorktree", { folder: left.folder, name: left.worktree.name });
@@ -618,7 +716,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
     } catch (cause) {
       setError(String(cause));
     }
-  }, [deleting, chatWorktree, leaveChat, call, host]);
+  }, [deleting, chatWorktree, leaveChat, call, host, reloadCalls]);
 
   // A copy of a chat, made by its provider: a chat of its own (fork), or one
   // beside it for a question (side chat), which goes away when it is closed.
@@ -712,23 +810,80 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
     setArchivedOpen(open);
     void viewState?.set(ARCHIVED_OPEN_KEY, open).catch(() => {});
   }, [viewState]);
-  const activeChats = chats.filter((c) => !c.archivedAt);
+  // The models and modes a provider lists, for choosing an agent's (Agents Applet).
+  const knownOptions = useRef(new Map<string, string>());
+  useEffect(() => {
+    for (const [key, state] of Object.entries(states)) {
+      const provider = sessions.current.get(key)?.agent.id;
+      if (!provider || state.phase === "starting") continue;
+      const selects = selectOptions(state);
+      const choices = (category: string) => (selects.find((o) => o.category === category)?.options ?? []).map((o) => ({ id: o.value, name: o.name }));
+      const options = { models: choices("model"), modes: state.modes.length ? state.modes.map((m) => ({ id: m.id, name: m.name })) : choices("mode") };
+      const text = JSON.stringify(options);
+      if ((!options.models.length && !options.modes.length) || knownOptions.current.get(provider) === text) continue;
+      knownOptions.current.set(provider, text);
+      void call("saveOptions", { agentId: provider, ...options }).catch(() => {});
+    }
+  }, [states, call]);
+
+  // An agent's chat is listed under the chat that called it, while that one is there.
+  const [folded, setFolded] = useState<ReadonlySet<string>>(new Set());
+  useEffect(() => {
+    void viewState?.get<string[]>(FOLDED_KEY).then((ids) => { if (Array.isArray(ids)) setFolded(new Set(ids)); }).catch(() => {});
+  }, [viewState]);
+  const fold = useCallback((id: string, open: boolean) => {
+    setFolded((prev) => {
+      const next = new Set(prev);
+      if (open) next.delete(id); else next.add(id);
+      void viewState?.set(FOLDED_KEY, [...next]).catch(() => {});
+      return next;
+    });
+  }, [viewState]);
+  const childrenOf = useMemo(() => {
+    const byParent = new Map<string, ChatRecord[]>();
+    const ids = new Set(chats.map((c) => c.id));
+    for (const c of [...chats].sort((a, b) => a.createdAt - b.createdAt)) {
+      if (c.parentChatId && ids.has(c.parentChatId) && !c.archivedAt) byParent.set(c.parentChatId, [...(byParent.get(c.parentChatId) ?? []), c]);
+    }
+    return byParent;
+  }, [chats]);
+  const isChild = (c: ChatRecord) => !!c.parentChatId && (childrenOf.get(c.parentChatId)?.includes(c) ?? false);
+  const activeChats = chats.filter((c) => !c.archivedAt && !isChild(c));
   const archivedChats = chats.filter((c) => c.archivedAt);
   const waitingIn = (c: ChatRecord) => queueViews[c.id]?.rows.length ?? c.waiting ?? 0;
+  const askingIn = (c: ChatRecord): number => (states[c.id]?.permissions.length ?? 0) + (childrenOf.get(c.id) ?? []).reduce((sum, child) => sum + askingIn(child), 0);
   const row = (c: ChatRecord) => ({
-    id: c.id, label: chatTitle(c), trailing: waitingIn(c) ? `${waitingIn(c)} waiting` : ago(c.lastUsedAt), icon: "MessageSquare", agentIcon: agentOf(c.agentId)?.icon ?? c.agentId,
+    id: c.id, label: c.profile ? `${c.profile.name}: ${chatTitle(c)}` : chatTitle(c), trailing: waitingIn(c) ? `${waitingIn(c)} waiting` : ago(c.lastUsedAt), icon: "MessageSquare",
+    ...(c.profile ? agentIcon(c.profile) : { agentIcon: agentOf(c.agentId)?.icon ?? c.agentId }),
     working: states[c.id]?.phase === "turn" || undefined,
     unread: (c.id !== selected && isUnread(c)) || undefined,
+    count: askingIn(c) || undefined,
   });
+  /** A chat's row, and those of the agents called from it. */
+  const rows = (c: ChatRecord) => {
+    const children = childrenOf.get(c.id);
+    if (!children) return [row(c)];
+    const isOpen = !folded.has(c.id);
+    return [{ ...row(c), toggle: isOpen ? "open" as const : "closed" as const }, ...(isOpen ? children.map((child) => ({ ...row(child), indent: 1 })) : [])];
+  };
   const model: SidebarModel = useMemo(() => ({
     body: [
+      ...(agentCalls.available ? [{
+        type: "section" as const, id: "agents", label: "Agents",
+        actions: [{ type: "button" as const, id: "new-agent", icon: "Plus", label: "New agent" }],
+        emptyText: "Make an agent, then call it in a chat with @name.",
+        content: {
+          type: "list" as const, id: "agents-list",
+          items: agentCalls.saved.map((a) => ({ id: a.resourceId, label: a.name, icon: "Bot", ...agentIcon({ name: a.name, color: a.color ?? "#64748b" }) })),
+        },
+      }] : []),
       {
         type: "section", id: "chats", label: "Chats", count: listReady ? activeChats.length : undefined, loading: !listReady,
         actions: [{ type: "button", id: "new-chat", icon: "Plus", label: "New chat" }],
         emptyText: listReady ? "No chats yet." : "Loading chats…",
         content: {
           type: "list", id: "chats-list", selected: selected ? [selected] : [],
-          items: !listReady ? [] : activeChats.map(row),
+          items: !listReady ? [] : activeChats.flatMap(rows),
         },
       },
       ...(listReady && archivedChats.length > 0 ? [{
@@ -737,10 +892,24 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
       }] : []),
     ],
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }), [agents, chats, listReady, selected, states, archivedOpen, queueViews]);
+  }), [agents, chats, listReady, selected, states, archivedOpen, queueViews, folded, agentCalls.available, agentCalls.saved]);
+
+  /** An agent's own page: the Agents Applet's. */
+  const openAgent = useCallback((resourceId: string) => {
+    void (ctx.sdk.workspaces?.openResource?.({ resourceId, appletId: AGENTS_APPLET }) as Promise<unknown> | undefined)?.catch((cause) => setError(messageOf(cause)));
+  }, [ctx]);
+  const [namingAgent, setNamingAgent] = useState(false);
+  const [newAgentName, setNewAgentName] = useState("");
+  const makeAgent = useCallback(() => {
+    setNamingAgent(false);
+    void agentCalls.create(newAgentName.trim()).then((id) => { if (id) openAgent(id); }).catch((cause) => setError(messageOf(cause)));
+  }, [agentCalls, newAgentName, openAgent]);
 
   const onAction = useCallback((action: SidebarAction, host: SidebarHostMenuPresenter) => {
     if (action.type === "sectionAction" && action.id === "new-chat") newChat();
+    if (action.type === "sectionAction" && action.id === "new-agent") { setNewAgentName(""); setNamingAgent(true); }
+    if (action.type === "select" && action.blockId === "agents-list") openAgent(action.id);
+    if (action.type === "toggle" && action.blockId === "chats-list") fold(action.id, action.open);
     if (action.type === "sectionToggle" && action.id === "archived") toggleArchived(!action.collapsed);
     const chatList = action.type !== "sectionAction" && "blockId" in action && (action.blockId === "chats-list" || action.blockId === "archived-list");
     if (action.type === "contextMenu" && chatList && action.id) {
@@ -761,7 +930,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
       if (chat) { touchedRef.current = true; open(chat); }
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chats, open, newChat, states, archive, toggleArchived, askDelete]);
+  }, [chats, open, newChat, states, archive, toggleArchived, askDelete, openAgent, fold]);
   const { hostSidebar } = useSidebarHost({ ctx, model, onAction });
 
   // In a narrow pane the page's own chat list (hosts without a sidebar) opens over the chat instead of beside it.
@@ -799,6 +968,15 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
       return result.status === "ok" && result.mime.startsWith("image/") && result.localUrl ? result.localUrl : null;
     };
   }, [ctx, resourceId]);
+  const callsView = useMemo<CallsView>(() => ({
+    profile: (id) => chats.find((c) => c.id === id)?.profile ?? undefined,
+    open: (id) => { const target = chats.find((c) => c.id === id); return target ? () => { touchedRef.current = true; open(target); } : null; },
+  }), [chats, open]);
+  const chatAgents: ChatAgent[] = chat ? (childrenOf.get(chat.id) ?? []).filter((c) => c.profile).map((c) => ({
+    chatId: c.id, profile: c.profile!, state: states[c.id], call: agentCalls.calls.filter((x) => x.chatId === c.id && x.state === "running").pop(),
+  })) : [];
+  const pending = chat ? groupsOf(agentCalls.calls.filter((c) => c.parentChatId === chat.id)) : [];
+  const parentChat = chat?.parentChatId ? chats.find((c) => c.id === chat.parentChatId) : undefined;
   const chapters = useChapters(viewState, chat ? chat.id : null);
   const current = selected ? states[selected] : undefined;
   const session = selected ? sessions.current.get(selected) : undefined;
@@ -825,6 +1003,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
     void listWorktrees(call, repository ? { folder: repository } : { projectId }).then((list) => { if (live) setWorktrees(list); });
     return () => { live = false; };
   }, [call, repository, projectId, newChatTick]);
+  inRepositoryRef.current = !!git.state;
   makeWorktreeRef.current = async (name, title) => {
     if (!git.state) throw new Error("this folder is not in a repository");
     const made = (await call("createWorktree", {
@@ -858,11 +1037,11 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
         {listOpen && <div className="comp-agent-chat-app__shade absolute inset-0 z-30 bg-background/70 @2xl:hidden" aria-hidden onClick={() => setListOpen(false)} />}
         <aside id="comp-agent-chat-list" className={`comp-agent-chat-app__aside w-60 max-w-[85%] shrink-0 overflow-auto border-r border-border/40 bg-background p-2 @2xl:static @2xl:block ${listOpen ? "comp-agent-chat-app__aside--open absolute inset-y-0 left-0 z-40" : "hidden"}`}>
           <Button size="sm" className="comp-agent-chat-app__new w-full" onClick={() => { setListOpen(false); newChat(); }}>New chat</Button>
-          {chats.map((c) => (
-            <button key={c.id} type="button" className={`comp-agent-chat-app__chat flex w-full items-center gap-2 truncate rounded px-2 py-1 text-left hover:bg-foreground/5 ${c.id === selected ? "bg-foreground/5" : ""}`}
+          {[...activeChats.flatMap((c) => [c, ...(childrenOf.get(c.id) ?? [])]), ...archivedChats].map((c) => (
+            <button key={c.id} type="button" className={`comp-agent-chat-app__chat ${isChild(c) ? "ml-4 max-w-[calc(100%-1rem)]" : ""} flex w-full items-center gap-2 truncate rounded px-2 py-1 text-left hover:bg-foreground/5 ${c.id === selected ? "bg-foreground/5" : ""}`}
               data-rp-id={c.id} data-rp-type="agent-chat.chat" data-rp-label={chatTitle(c)} onClick={() => { setListOpen(false); open(c); }}>
-              <ProviderMark icon={agentOf(c.agentId)?.icon ?? c.agentId} size={14} />
-              <span className="truncate">{chatTitle(c)}</span>
+              {c.profile ? <AgentFace profile={c.profile} size={14} /> : <ProviderMark icon={agentOf(c.agentId)?.icon ?? c.agentId} size={14} />}
+              <span className="truncate">{c.profile ? `${c.profile.name}: ` : ""}{chatTitle(c)}</span>
             </button>
           ))}
         </aside>
@@ -876,7 +1055,14 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
               <PanelLeft size={15} className="opacity-70" />
             </button>
           )}
-          <span className="comp-agent-chat-app__title min-w-0 truncate font-medium">{chat ? chatTitle(chat) : "New chat"}</span>
+          {parentChat && (
+            <button type="button" className="comp-agent-chat-app__parent flex h-6 max-w-[40%] min-w-0 shrink items-center gap-1 rounded px-1 opacity-70 hover:bg-foreground/5 hover:opacity-100"
+              title={`Called from ${chatTitle(parentChat)}`} onClick={() => open(parentChat)}>
+              <ChevronLeft size={14} className="shrink-0" /><span className="truncate">{chatTitle(parentChat)}</span>
+            </button>
+          )}
+          {chat?.profile && <AgentFace profile={chat.profile} size={16} />}
+          <span className="comp-agent-chat-app__title min-w-0 truncate font-medium">{chat ? `${chat.profile ? `${chat.profile.name}: ` : ""}${chatTitle(chat)}` : "New chat"}</span>
           {session && (
             <span className="comp-agent-chat-app__provider ml-auto flex min-w-0 items-center gap-1.5 opacity-70 @max-xs:hidden">
               <ProviderMark icon={session.agent.icon} size={14} />
@@ -888,9 +1074,13 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
           )}
         </div>
         <AppearanceContext.Provider value={appearance}>
+        <CallsContext.Provider value={callsView}>
         <div className="comp-agent-chat-app__body relative flex min-h-0 flex-1" style={chatStyle(appearance)}>
         <div className="comp-agent-chat-app__content flex min-h-0 min-w-0 flex-1 flex-col">
         {error && <p className="comp-agent-chat-app__error px-4 py-2 wrap-anywhere text-destructive" role="alert">{error}</p>}
+        <AgentStrip agents={chatAgents}
+          onAnswer={(id, ask, optionId) => sessions.current.get(id)?.answerPermission(ask.id, optionId)}
+          onStop={(ids) => { for (const id of ids) void queues.current.get(id)?.stop().catch((cause) => setError(messageOf(cause))); }} />
         {selected && session && current ? (
           <ChatView
             session={session} state={current} dropContext={dropContext} nativeDrops={nativeDrops}
@@ -898,7 +1088,9 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
             agents={agents ?? []}
             openLink={openLink}
             resolveImage={resolveImage}
-            onSend={(t, mentions, attachments, typed) => { setTexts((prev) => ({ ...prev, [session.key]: "" })); void deliver(session.key, t, mentions, attachments, typed); touch(session.key, true); }}
+            onSend={(t, mentions, attachments, typed) => { sendInChat(session.key, t, mentions, attachments, typed); touch(session.key, true); }}
+            savedAgents={chat?.parentChatId ? undefined : agentCalls.saved}
+            pending={pending.length > 0 ? pending.map((group) => <PendingCalls key={group[0]!.groupId} group={group} states={states} onDismiss={() => agentCalls.dismiss(group[0]!.groupId)} />) : undefined}
             git={git.state} onReview={review}
             queue={queues.current.get(session.key)} queueView={queueViews[session.key]} onError={(cause) => setError(messageOf(cause))}
             listEntries={isOutside(chat?.cwd ?? relFolders.current.get(session.key)) ? undefined : (dir) => listEntriesIn(chat?.cwd ?? relFolders.current.get(session.key) ?? "", dir)}
@@ -955,6 +1147,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
                 rootName={projectFolderName}
                 onSend={(t, mentions, attachments, typed) => void sendFromDraft(t, mentions, attachments, typed)}
                 listEntries={isOutside(draftCwd) ? undefined : (dir) => listEntriesIn(draftCwd, dir)}
+                savedAgents={agentCalls.saved}
                 git={git.state} onReview={review} place={placeMenu} startsOnSend={freshWorktree}
                 onNewChat={newChat}
                 attachRef={draftAttachRef}
@@ -980,6 +1173,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
           </SideChat>
         )}
         </div>
+        </CallsContext.Provider>
         </AppearanceContext.Provider>
       </main>
       <ConfirmDialog
@@ -1017,6 +1211,16 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
         }}
         onCancel={() => setRemoving(null)}
       />
+      <Modal open={namingAgent} onClose={() => setNamingAgent(false)} aria-label="New agent" maxWidth={420} className="comp-agent-chat-new-agent p-4">
+        <form className="flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); if (newAgentName.trim()) makeAgent(); }}>
+          <span className="font-medium">New agent</span>
+          <Input value={newAgentName} maxLength={60} autoFocus placeholder="Name" aria-label="Name" onChange={(e) => setNewAgentName(e.target.value)} />
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="outline" size="sm" onClick={() => setNamingAgent(false)}>Cancel</Button>
+            <Button type="submit" size="sm" disabled={!newAgentName.trim()}>Create</Button>
+          </div>
+        </form>
+      </Modal>
       <Modal open={renaming !== null} onClose={() => setRenaming(null)} aria-label="Rename chat" maxWidth={420}
         className="comp-agent-chat-rename p-4">
         <form className="comp-agent-chat-rename__form flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); commitRename(); }}>
@@ -1033,7 +1237,8 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
   );
 }
 
-function ChatView({ session, state, git, onReview, queue, queueView, onError, dropContext, nativeDrops, text, onText, onSend, agents, openLink, resolveImage, listEntries, onNewChat, onRename, actions, chapters }: {
+function ChatView({ session, state, git, onReview, queue, queueView, onError, dropContext, nativeDrops, text, onText, onSend, agents, openLink, resolveImage, listEntries, onNewChat, onRename, actions, chapters, savedAgents, pending }: {
+  savedAgents?: SavedAgentRow[]; pending?: ReactNode;
   actions?: AnswerActions; chapters?: Chapters | null;
   git: GitState | null; onReview?: () => void;
   queue?: ChatQueue; queueView?: QueueView; onError: (cause: unknown) => void;
@@ -1046,7 +1251,7 @@ function ChatView({ session, state, git, onReview, queue, queueView, onError, dr
   // An opened chat loads its conversation first: message skeletons, no input.
   // A new chat whose first message waits for the provider shows that message instead.
   const waiting = queueView?.rows.length ?? 0;
-  const loading = state.phase === "starting" && items.length === 0 && waiting === 0;
+  const loading = state.phase === "starting" && items.length === 0 && waiting === 0 && !pending;
   const onEditing = useCallback((id: string | null) => queue?.hold(id), [queue]);
   if (loading) {
     return (
@@ -1066,8 +1271,9 @@ function ChatView({ session, state, git, onReview, queue, queueView, onError, dr
       </div>
     );
   }
-  const footer = (state.permissions.length > 0 || (state.authMethods.length > 0 && state.phase === "auth") || state.phase === "turn") ? (
+  const footer = (state.permissions.length > 0 || (state.authMethods.length > 0 && state.phase === "auth") || state.phase === "turn" || pending) ? (
     <>
+      {pending}
       {state.permissions.map((ask) => (
         <PermissionCard key={ask.id} title={ask.title} options={ask.options} onAnswer={(optionId) => session.answerPermission(ask.id, optionId)} />
       ))}
@@ -1089,7 +1295,7 @@ function ChatView({ session, state, git, onReview, queue, queueView, onError, dr
   return (
     <div className="comp-agent-chat-view flex min-h-0 flex-1 flex-col" {...fileDrop(attachRef, !!nativeDrops)}>
       <Thread key={session.key} items={items} agent={session.agent} live={state.phase === "turn"}
-        followKey={`${state.phase}:${state.permissions.length}`} footer={footer} openLink={openLink} resolveImage={resolveImage} actions={actions} chapters={chapters} cursors={state.transcript.cursors} />
+        followKey={`${state.phase}:${state.permissions.length}:${pending ? "called" : ""}`} footer={footer} openLink={openLink} resolveImage={resolveImage} actions={actions} chapters={chapters} cursors={state.transcript.cursors} />
       <div className="comp-agent-chat-view__dock shrink-0 px-4 pt-2 pb-4">
         <div className="mx-auto w-full max-w-(--agent-chat-width)">
           {queue && queueView && (
@@ -1112,7 +1318,7 @@ function ChatView({ session, state, git, onReview, queue, queueView, onError, dr
             git={git} onReview={onReview}
             onStop={queue ? () => void queue.stop().catch(onError) : undefined}
             waitProblem={waiting >= MAX_QUEUED ? `${MAX_QUEUED} messages are waiting already. Send or remove one first.` : null}
-            text={text} onText={onText} onSend={onSend} autoFocus
+            text={text} onText={onText} onSend={onSend} autoFocus savedAgents={savedAgents}
             listEntries={listEntries} onNewChat={onNewChat} onRename={onRename} attachRef={attachRef} dropContext={dropContext} nativeDrops={nativeDrops}
           />
         </div>

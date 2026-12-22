@@ -6,6 +6,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { splitContext } from "./acp/contextLines.js";
+import { plainPrompt } from "./acp/calls.js";
 import type { Section } from "./acp/sections.js";
 
 export interface Chapter { n: number; text: string }
@@ -14,7 +15,7 @@ const TEXT_CHARS = 120;
 
 /** What a prompt is called: the first line the person typed, else its contexts or files. */
 export function promptTitle(prompt: NonNullable<Section["prompt"]>): string {
-  const { rest, contexts } = splitContext(prompt.text);
+  const { rest, contexts } = splitContext(plainPrompt(prompt.text));
   return rest.trim().split("\n")[0]!.trim() || contexts.map((c) => c.title).join(", ") || prompt.attachments?.map((a) => a.name).join(", ") || "Message";
 }
 

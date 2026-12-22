@@ -33,6 +33,8 @@ export class ChatLog {
   startedAt = 0;
   /** How the last turn ended: the provider's stop reason, or `failed`. */
   turnEnd: { seq: number; outcome: string } | null = null;
+  /** The entry of the last prompt written. */
+  lastPromptSeq = 0;
   /** The entry of every prompt written, by request id. */
   private readonly prompts = new Map<string, number>();
   /** A process has started and has not ended. */
@@ -176,6 +178,7 @@ export class ChatLog {
     }
     if (method === "session/prompt") {
       this.prompts.set(String(id), this.seq);
+      this.lastPromptSeq = this.seq;
       this.authNeeded = false;
       const own = this.typed.get(String(id));
       this.typed.delete(String(id));

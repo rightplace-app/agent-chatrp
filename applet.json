@@ -44,7 +44,10 @@
     "native:capabilities",
     "places:write",
     "navigation:write",
-    "media:read"
+    "media:read",
+    "methods:invoke",
+    "agent:read",
+    "agent:write"
   ],
   "nativeCapabilities": {
     "isolatedMethods": [
@@ -216,6 +219,24 @@
                 "waiting": {
                   "type": "integer",
                   "minimum": 0
+                },
+                "parentChatId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "profile": {
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
+                "identity": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 }
               },
               "required": [
@@ -373,6 +394,24 @@
               "waiting": {
                 "type": "integer",
                 "minimum": 0
+              },
+              "parentChatId": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "profile": {
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "identity": {
+                "type": [
+                  "string",
+                  "null"
+                ]
               }
             },
             "required": [
@@ -1034,6 +1073,24 @@
               "waiting": {
                 "type": "integer",
                 "minimum": 0
+              },
+              "parentChatId": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "profile": {
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "identity": {
+                "type": [
+                  "string",
+                  "null"
+                ]
               }
             },
             "required": [
@@ -1667,6 +1724,642 @@
         "kind:action",
         "safety:destructive"
       ]
+    },
+    {
+      "name": "@rightplace/agent-chat.listSavedAgents",
+      "category": "agents",
+      "permission": "agentChat:read",
+      "defaultEnabled": true,
+      "description": "The agents the person made in this project (Agents Applet), to call from a chat.",
+      "handler": "backend",
+      "paramsSchema": {
+        "type": "object",
+        "properties": {
+          "resourceId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "projectId": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "projectId"
+        ],
+        "additionalProperties": false
+      },
+      "returnsSchema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": true
+      },
+      "tags": [
+        "kind:getter",
+        "safety:read-only"
+      ],
+      "scope": "global"
+    },
+    {
+      "name": "@rightplace/agent-chat.getSavedAgent",
+      "category": "agents",
+      "permission": "agentChat:read",
+      "defaultEnabled": true,
+      "description": "One agent as the Agents Applet has it now, read each time it is called.",
+      "handler": "backend",
+      "paramsSchema": {
+        "type": "object",
+        "properties": {
+          "resourceId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "agent": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "agent"
+        ],
+        "additionalProperties": false
+      },
+      "returnsSchema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": true
+      },
+      "tags": [
+        "kind:getter",
+        "safety:read-only"
+      ],
+      "scope": "global"
+    },
+    {
+      "name": "@rightplace/agent-chat.createSavedAgent",
+      "category": "agents",
+      "permission": "agentChat:write",
+      "defaultEnabled": true,
+      "description": "Make a new agent in the project. Only a person can.",
+      "handler": "backend",
+      "paramsSchema": {
+        "type": "object",
+        "properties": {
+          "resourceId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "projectId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "projectId",
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "returnsSchema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": true
+      },
+      "tags": [
+        "kind:action",
+        "safety:write"
+      ],
+      "scope": "global"
+    },
+    {
+      "name": "@rightplace/agent-chat.noteForAgent",
+      "category": "agents",
+      "permission": "agentChat:write",
+      "defaultEnabled": true,
+      "description": "Keep a note an agent wrote in its report, on this computer.",
+      "handler": "backend",
+      "paramsSchema": {
+        "type": "object",
+        "properties": {
+          "resourceId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "agent": {
+            "type": "string",
+            "minLength": 1
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1
+          },
+          "chatId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "chatTitle": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "agent",
+          "text"
+        ],
+        "additionalProperties": false
+      },
+      "returnsSchema": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "additionalProperties": false
+      },
+      "tags": [
+        "kind:action",
+        "safety:write"
+      ],
+      "scope": "global"
+    },
+    {
+      "name": "@rightplace/agent-chat.setCalled",
+      "category": "chats",
+      "permission": "agentChat:write",
+      "defaultEnabled": true,
+      "description": "Make a saved chat the chat of an agent called from another chat.",
+      "handler": "backend",
+      "paramsSchema": {
+        "type": "object",
+        "properties": {
+          "resourceId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "parentChatId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "profile": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "color": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "color"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "id",
+          "parentChatId",
+          "profile"
+        ],
+        "additionalProperties": false
+      },
+      "returnsSchema": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "additionalProperties": false
+      },
+      "tags": [
+        "kind:action",
+        "safety:write"
+      ]
+    },
+    {
+      "name": "@rightplace/agent-chat.setIdentity",
+      "category": "chats",
+      "permission": "agentChat:write",
+      "defaultEnabled": true,
+      "description": "Remember which instructions a called agent's provider has been given.",
+      "handler": "backend",
+      "paramsSchema": {
+        "type": "object",
+        "properties": {
+          "resourceId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "hash": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "id",
+          "hash"
+        ],
+        "additionalProperties": false
+      },
+      "returnsSchema": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "additionalProperties": false
+      },
+      "tags": [
+        "kind:action",
+        "safety:write"
+      ]
+    },
+    {
+      "name": "@rightplace/agent-chat.listCalls",
+      "category": "chats",
+      "permission": "agentChat:read",
+      "defaultEnabled": true,
+      "description": "The agents called from chats whose reports have not gone back yet.",
+      "handler": "backend",
+      "paramsSchema": {
+        "type": "object",
+        "properties": {
+          "resourceId": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "returnsSchema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": true
+      },
+      "tags": [
+        "kind:getter",
+        "safety:read-only"
+      ]
+    },
+    {
+      "name": "@rightplace/agent-chat.addCalls",
+      "category": "chats",
+      "permission": "agentChat:write",
+      "defaultEnabled": true,
+      "description": "Record the agents one message called.",
+      "handler": "backend",
+      "paramsSchema": {
+        "type": "object",
+        "properties": {
+          "resourceId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "groupId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "parentChatId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1
+          },
+          "calls": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "chatId": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "id",
+                "chatId"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "groupId",
+          "parentChatId",
+          "text",
+          "calls"
+        ],
+        "additionalProperties": false
+      },
+      "returnsSchema": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "additionalProperties": false
+      },
+      "tags": [
+        "kind:action",
+        "safety:write"
+      ]
+    },
+    {
+      "name": "@rightplace/agent-chat.settleCall",
+      "category": "chats",
+      "permission": "agentChat:write",
+      "defaultEnabled": true,
+      "description": "Record what a called agent reported, once.",
+      "handler": "backend",
+      "paramsSchema": {
+        "type": "object",
+        "properties": {
+          "resourceId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "reported",
+              "failed",
+              "stopped"
+            ]
+          },
+          "report": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "state"
+        ],
+        "additionalProperties": false
+      },
+      "returnsSchema": {
+        "type": "object",
+        "properties": {
+          "settled": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "settled"
+        ],
+        "additionalProperties": false
+      },
+      "tags": [
+        "kind:action",
+        "safety:write"
+      ]
+    },
+    {
+      "name": "@rightplace/agent-chat.sendReports",
+      "category": "chats",
+      "permission": "agentChat:write",
+      "defaultEnabled": true,
+      "description": "Send a message with its agents' reports on to the chat that called them, once, when every agent has answered.",
+      "handler": "backend",
+      "paramsSchema": {
+        "type": "object",
+        "properties": {
+          "resourceId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "groupId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "queuedId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "message": {
+            "type": "object",
+            "properties": {
+              "text": {
+                "type": "string"
+              },
+              "typed": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "text"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "groupId",
+          "queuedId",
+          "message"
+        ],
+        "additionalProperties": false
+      },
+      "returnsSchema": {
+        "type": "object",
+        "properties": {
+          "sent": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "sent"
+        ],
+        "additionalProperties": false
+      },
+      "tags": [
+        "kind:action",
+        "safety:write"
+      ]
+    },
+    {
+      "name": "@rightplace/agent-chat.dismissCalls",
+      "category": "chats",
+      "permission": "agentChat:write",
+      "defaultEnabled": true,
+      "description": "Take a message's calls away without sending anything, when no agent of it works.",
+      "handler": "backend",
+      "paramsSchema": {
+        "type": "object",
+        "properties": {
+          "resourceId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "groupId": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "groupId"
+        ],
+        "additionalProperties": false
+      },
+      "returnsSchema": {
+        "type": "object",
+        "properties": {
+          "dismissed": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "dismissed"
+        ],
+        "additionalProperties": false
+      },
+      "tags": [
+        "kind:action",
+        "safety:write"
+      ]
+    },
+    {
+      "name": "@rightplace/agent-chat.saveOptions",
+      "category": "agents",
+      "permission": "agentChat:write",
+      "defaultEnabled": true,
+      "description": "Remember the models and modes a provider listed.",
+      "handler": "backend",
+      "paramsSchema": {
+        "type": "object",
+        "properties": {
+          "resourceId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "agentId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "models": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {},
+              "required": [],
+              "additionalProperties": true
+            }
+          },
+          "modes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {},
+              "required": [],
+              "additionalProperties": true
+            }
+          }
+        },
+        "required": [
+          "agentId"
+        ],
+        "additionalProperties": false
+      },
+      "returnsSchema": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "additionalProperties": false
+      },
+      "tags": [
+        "kind:action",
+        "safety:write"
+      ]
+    },
+    {
+      "name": "@rightplace/agent-chat.listOptions",
+      "category": "agents",
+      "permission": "agentChat:read",
+      "defaultEnabled": true,
+      "description": "The models and modes each provider listed in a chat here.",
+      "handler": "backend",
+      "paramsSchema": {
+        "type": "object",
+        "properties": {
+          "resourceId": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "returnsSchema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": true
+      },
+      "tags": [
+        "kind:getter",
+        "safety:read-only"
+      ]
     }
   ],
   "tools": [
@@ -1697,14 +2390,16 @@
       "@rightplace/agent-chat.status",
       "@rightplace/agent-chat.written",
       "@rightplace/agent-chat.queue",
-      "@rightplace/agent-chat.sharedSettingChanged"
+      "@rightplace/agent-chat.sharedSettingChanged",
+      "@rightplace/agent-chat.calls"
     ],
     "subscribes": [
       "@rightplace/agent-chat.output",
       "@rightplace/agent-chat.status",
       "@rightplace/agent-chat.written",
       "@rightplace/agent-chat.queue",
-      "@rightplace/agent-chat.sharedSettingChanged"
+      "@rightplace/agent-chat.sharedSettingChanged",
+      "@rightplace/agent-chat.calls"
     ]
   },
   "sync": {
@@ -1737,5 +2432,16 @@
   "frontend": {
     "entry": "dist/index.js",
     "mount": "mount"
-  }
+  },
+  "uses": [
+    {
+      "applet": "@rightplace/agent",
+      "methods": [
+        "list",
+        "get",
+        "create",
+        "remember"
+      ]
+    }
+  ]
 }

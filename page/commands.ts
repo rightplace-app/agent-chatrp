@@ -96,3 +96,18 @@ export function entryList(dir: string, filter: string, entries: EntryList, limit
   for (const name of order(entries.files.map((f) => f.name))) rows.push({ key: `f:${dir}${name}`, path: `${dir}${name}`, name, kind: "file" });
   return rows.slice(0, limit);
 }
+
+/** An agent the person made, as a picker row; picking it writes its name. */
+export interface AgentItem { key: string; name: string; kind: "agent"; role: string; color: string }
+
+/** The agents for `filter`, before the files, and only where a name can be meant (not inside a folder). */
+export function agentList(dir: string, filter: string, agents: readonly { resourceId: string; name: string; role: string | null; color: string | null }[], limit = 8): AgentItem[] {
+  if (dir) return [];
+  const q = filter.toLowerCase();
+  return agents
+    .map((agent, index) => ({ agent, index, r: rank(agent.name, q) }))
+    .filter((e) => e.r >= 0)
+    .sort((a, b) => a.r - b.r || a.index - b.index)
+    .slice(0, limit)
+    .map(({ agent }) => ({ key: `a:${agent.resourceId}`, name: agent.name, kind: "agent", role: agent.role ?? "", color: agent.color ?? "#64748b" }));
+}

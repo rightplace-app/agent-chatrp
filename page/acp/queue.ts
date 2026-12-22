@@ -202,6 +202,14 @@ export class ChatQueue {
     }
   }
 
+  /** A message put in the list elsewhere for this chat to go on with now, also when the chat is only being opened. A paused queue stays paused. */
+  async expect(id: string): Promise<void> {
+    await this.load();
+    if (this.view.paused === null) this.now.add(id);
+    void this.host.emit(QUEUE_EVENT, { key: this.key }).catch(() => {});
+    this.look();
+  }
+
   /** False when the message had already gone out. */
   async edit(id: string, message: Pick<QueuedMessage, "text" | "typed" | "mentions">): Promise<boolean> {
     const result = (await this.change("editQueued", { queuedId: id, message })) as { edited?: boolean } | null;

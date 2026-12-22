@@ -16,7 +16,7 @@
 import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Button, CopyButton, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@rightplace/ui";
 import {
-  ArrowDown, ArrowRightLeft, Brain, ChevronRight, FilePen, FileText, Globe, Image as ImageIcon, Link2, ListChecks, MessagesSquare, Paperclip, Pin, PinOff, RotateCcw, Search, Split,
+  ArrowDown, ArrowRightLeft, Bot, Brain, ChevronRight, FilePen, FileText, Globe, Image as ImageIcon, Link2, ListChecks, MessagesSquare, Paperclip, Pin, PinOff, RotateCcw, Search, Split,
   SquareTerminal, Trash2, Wrench, type LucideIcon,
 } from "lucide-react";
 import type { AgentInfo } from "./acp/session.js";
@@ -30,6 +30,9 @@ import { ImageResolverContext, type ResolveImage } from "./remoteImages.js";
 import { chapterSections, promptTitle, toggleChapter, type Chapters } from "./chapters.js";
 import { ImageModal } from "./ImageModal.js";
 import { HtmlCard, KeptContext } from "./CodeCards.js";
+import { ReportCards } from "./AgentCallCards.js";
+import { plainPrompt, splitReports, splitRequest } from "./acp/calls.js";
+import { splitIdentity } from "./acp/identity.js";
 import { Markdown } from "./Markdown.js";
 
 /** A chat opens with its last sections, until they hold this many items. */
@@ -161,6 +164,8 @@ export function Thread({ items, agent, live, followKey, footer, openLink, resolv
     if (!content || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => { if (atBottom.current) toBottom(); });
     observer.observe(content);
+    // The space for the thread changes too: a request above it, a taller message box.
+    if (scrollRef.current) observer.observe(scrollRef.current);
     return () => observer.disconnect();
   }, [toBottom]);
 
@@ -270,7 +275,7 @@ export function Thread({ items, agent, live, followKey, footer, openLink, resolv
         <nav className="comp-agent-chat-thread__rail absolute top-1/2 left-2 flex max-h-[80%] -translate-y-1/2 flex-col items-start gap-1 overflow-hidden py-1" aria-label="Prompts">
           {prompts.map(({ section, index }) => {
             const active = section.id === (activeId ?? sections[lastIndex]?.id);
-            const prompt = splitContext(section.prompt!.text);
+            const prompt = splitContext(plainPrompt(section.prompt!.text));
             const label = (prompt.rest.trim() || prompt.contexts.map((c) => c.title).join(", ")).split("\n")[0].slice(0, 120);
             return (
               <button key={section.id} type="button" title={label} aria-label={label} aria-current={active ? "true" : undefined}
@@ -305,7 +310,7 @@ const SectionView = memo(function SectionView({ section, first, agent, live, las
   const answer = useMemo(() => section.items.filter((item): item is Answer => item.kind === "agent" && item.text.trim() !== "").pop(), [section.items]);
   return (
     <section className={`comp-agent-chat-section ${first ? "" : "mt-6"}`} data-section-id={section.id}>
-      {section.prompt && <PromptBubble item={section.prompt} />}
+      {section.prompt && <PromptBubble item={section.prompt} openLink={openLink} />}
       <div className="comp-agent-chat-section__answer group/message">
       {start > 0 && (
         <button type="button" className="comp-agent-chat-section__more mt-4 flex items-center gap-1.5 opacity-70 hover:opacity-100"
@@ -441,13 +446,21 @@ const RunView = memo(function RunView({ items, live, openLink }: { items: ChatIt
   );
 });
 
-function PromptBubble({ item }: { item: Extract<ChatItem, { kind: "user" }> }) {
+/** What the person or a calling chat wrote, apart from what was put around it: who the agent is, which chat asked, what agents reported. */
+function PromptBubble({ item, openLink }: { item: Extract<ChatItem, { kind: "user" }>; openLink: OpenLink }) {
+  const { identity, request, reported, text } = useMemo(() => {
+    const { identity, rest } = splitIdentity(item.text);
+    const request = splitRequest(rest);
+    const reported = request ? null : splitReports(rest);
+    return { identity, request, reported, text: request?.text ?? reported?.text ?? rest };
+  }, [item.text]);
   const images = item.attachments?.filter((a) => a.kind === "image" && a.dataUrl) ?? [];
   const files = item.attachments?.filter((a) => !(a.kind === "image" && a.dataUrl)) ?? [];
-  const { contexts, rest } = useMemo(() => splitContext(item.text), [item.text]);
-  return (
+  const { contexts, rest } = useMemo(() => splitContext(text), [text]);
+  const bubble = (
     <div className="comp-agent-chat-item comp-agent-chat-item--user group/message flex flex-col items-end gap-1.5"
-      data-rp-id={item.id} data-rp-type="agent-chat.message" data-rp-label={(rest || item.text).slice(0, 80)}>
+      data-rp-id={item.id} data-rp-type="agent-chat.message" data-rp-label={(rest || text).slice(0, 80)}>
+      {request && <span className="comp-agent-chat-item__asked max-w-[80%] truncate opacity-70">Asked from {request.from || "another chat"}</span>}
       {contexts.length > 0 && (
         <div className="comp-agent-chat-thread__contexts flex max-w-[80%] flex-wrap justify-end gap-1.5">
           {contexts.map((c) => (
@@ -476,7 +489,25 @@ function PromptBubble({ item }: { item: Extract<ChatItem, { kind: "user" }> }) {
         </div>
       )}
       {rest && <div className="comp-agent-chat-item__text max-w-[80%] whitespace-pre-wrap wrap-anywhere rounded-2xl bg-foreground/5 px-3.5 py-2">{rest}</div>}
-      <MessageActions text={rest || item.text} at={item.at} name="message" sectionId={item.id} />
+      <MessageActions text={rest || text} at={item.at} name="message" sectionId={item.id} />
+    </div>
+  );
+  if (!identity && !reported) return bubble;
+  return (
+    <>
+      {identity && <IdentityRow text={identity} />}
+      {bubble}
+      {reported && <ReportCards reports={reported.reports} text={(id, value) => <Markdown id={`${item.id}:${id}`} text={value} openLink={openLink} />} />}
+    </>
+  );
+}
+
+function IdentityRow({ text }: { text: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="comp-agent-chat-item comp-agent-chat-item--identity mb-3">
+      <Toggle open={open} onClick={() => setOpen((o) => !o)}><Bot size={14} className="shrink-0" /><span className="comp-agent-chat-item__label">Instructions given to this agent</span></Toggle>
+      {open && <div className="comp-agent-chat-item__body mt-1 max-h-80 overflow-y-auto whitespace-pre-wrap wrap-anywhere border-l-2 border-border pl-3 opacity-70">{text}</div>}
     </div>
   );
 }
@@ -542,7 +573,7 @@ const StepView = memo(function StepView({ item, live, openLink, bare = false }: 
 }) {
   switch (item.kind) {
     case "user":
-      return <PromptBubble item={item} />;
+      return <PromptBubble item={item} openLink={openLink} />;
     case "agent":
       return (
         <div className="comp-agent-chat-item comp-agent-chat-item--agent min-w-0"

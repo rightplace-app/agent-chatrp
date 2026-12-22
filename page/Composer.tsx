@@ -13,12 +13,13 @@ import { ImageModal, type ShownImage } from "./ImageModal.js";
 import { folderName, type FolderMemory } from "./folders.js";
 import { ModelPicker, selectOptions, splitModelName } from "./ModelPicker.js";
 import { mentionsInText, mentionToken, type Mention } from "./acp/prompt.js";
+import { AgentFace } from "./AgentCallCards.js";
 import type { NativeDrops } from "./nativeDrop.js";
 import { gitText, type GitState } from "./git.js";
 import { shrinkImage } from "./shrinkImage.js";
 import { kindOf, MAX_ATTACHMENTS, messageProblem, mimeOf, refusal, sizeProblem, type PendingAttachment } from "./acp/attachments.js";
 import { addChip, withContext, type ContextChip, type ContextDropTarget } from "./acp/contextChips.js";
-import { commandList, commandPrompt, entryList, triggerAt, type CommandItem, type EntryItem, type EntryList, type OwnCommandId } from "./commands.js";
+import { agentList, commandList, commandPrompt, entryList, triggerAt, type AgentItem, type CommandItem, type EntryItem, type EntryList, type OwnCommandId } from "./commands.js";
 
 interface Choice { value: string; name: string }
 
@@ -61,6 +62,8 @@ export interface ComposerProps {
   nativeDrops?: NativeDrops;
   /** The folders and files in a folder of the chat's folder (relative path, "" for the chat's folder), for "@". */
   listEntries?: (dir: string) => Promise<EntryList>;
+  /** The agents that can be called from here with "@". */
+  savedAgents?: { resourceId: string; name: string; role: string | null; color: string | null }[];
   /** "/new": a new chat. */
   onNewChat?: () => void;
   /** "/rename": rename the chat (a saved chat only). */
@@ -86,7 +89,7 @@ export interface ComposerProps {
  * and its model are chips in the box. While the provider starts, its steps
  * show at the top of the box and typing stays open; a turn turns send into stop.
  */
-export function Composer({ agents, agentId, onPickProvider, state, session, text, onText, onTyping, onSend, onStop, waitProblem, git, onReview, place, startsOnSend, attachRef, dropContext, nativeDrops, listEntries, onNewChat, onRename, autoFocus, focusKey, folder = "", onPickFolder, listFolders, pickOutside, folderMemory, rootName = "Project folder" }: ComposerProps) {
+export function Composer({ agents, agentId, onPickProvider, state, session, text, onText, onTyping, onSend, onStop, waitProblem, git, onReview, place, startsOnSend, attachRef, dropContext, nativeDrops, listEntries, savedAgents, onNewChat, onRename, autoFocus, focusKey, folder = "", onPickFolder, listFolders, pickOutside, folderMemory, rootName = "Project folder" }: ComposerProps) {
   const [choosingFolder, setChoosingFolder] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const mdRef = useRef<MarkdownInputRef>(null);
@@ -186,7 +189,7 @@ export function Composer({ agents, agentId, onPickProvider, state, session, text
   // The "/" menu or "@" picker at the caret, unless Esc closed it for this query.
   const trigger = triggerAt(text, caret);
   const triggerKey = trigger ? (trigger.kind === "command" ? `c:${trigger.query}` : `m:${trigger.start}:${trigger.dir}${trigger.filter}`) : null;
-  const shown = trigger && triggerKey !== dismissed && (trigger.kind === "command" || listEntries) ? trigger : null;
+  const shown = trigger && triggerKey !== dismissed && (trigger.kind === "command" || listEntries || savedAgents?.length) ? trigger : null;
   const mentionDir = shown?.kind === "mention" ? shown.dir : null;
   const listRef = useRef(listEntries);
   listRef.current = listEntries;
@@ -212,7 +215,10 @@ export function Composer({ agents, agentId, onPickProvider, state, session, text
   }, [onNewChat, onRename, onPickFolder, listFolders]);
   const providerCommands = state?.transcript.commands ?? [];
   const commandRows: CommandItem[] = shown?.kind === "command" ? commandList(shown.query, providerCommands, ownAvailable) : [];
-  const entryRows: EntryItem[] = shown?.kind === "mention" && entries[shown.dir] ? entryList(shown.dir, shown.filter, entries[shown.dir]) : [];
+  const entryRows: (AgentItem | EntryItem)[] = shown?.kind !== "mention" ? [] : [
+    ...agentList(shown.dir, shown.filter, savedAgents ?? []),
+    ...(entries[shown.dir] ? entryList(shown.dir, shown.filter, entries[shown.dir]) : []),
+  ];
   const rowCount = shown?.kind === "command" ? commandRows.length : entryRows.length;
   useEffect(() => { setActive(0); }, [triggerKey]);
 
@@ -253,8 +259,9 @@ export function Composer({ agents, agentId, onPickProvider, state, session, text
     else if (item.id === "folder") setChoosingFolder(true);
   };
 
-  const pickEntry = (item: EntryItem) => {
+  const pickEntry = (item: AgentItem | EntryItem) => {
     if (!shown || shown.kind !== "mention") return;
+    if (item.kind === "agent") { replaceAtCaret(shown.start, `${mentionToken(item.name)} `); return; }
     if (item.kind === "folder" && !item.self) {
       // Into the folder: keep the picker open there; its own first row mentions the folder.
       replaceAtCaret(shown.start, `@${item.path}`);
@@ -320,8 +327,8 @@ export function Composer({ agents, agentId, onPickProvider, state, session, text
           rows={shown.kind === "command" ? commandRows : entryRows}
           kind={shown.kind} active={Math.min(active, Math.max(0, rowCount - 1))}
           providerName={agent?.name ?? "Provider"}
-          loading={shown.kind === "mention" && !entries[shown.dir]}
-          emptyText={shown.kind === "command" ? "No command matches" : shown.filter ? "No file matches" : "This folder is empty"}
+          loading={shown.kind === "mention" && !!listEntries && !entries[shown.dir] && entryRows.length === 0}
+          emptyText={shown.kind === "command" ? "No command matches" : shown.filter ? "Nothing matches" : "This folder is empty"}
           onHover={setActive} onChoose={choose}
         />
       )}
@@ -390,7 +397,7 @@ export function Composer({ agents, agentId, onPickProvider, state, session, text
             ref={mdRef}
             className="comp-agent-chat-composer__input comp-agent-chat-composer__input--markdown block w-full px-1 py-0.5"
             value={text}
-            placeholder={agent ? `Ask ${agent.name} anything. @ files, / commands` : "Ask anything. @ files, / commands"}
+            placeholder={agent ? `Ask ${agent.name} anything. ${savedAgents?.length ? "@ agents and files" : "@ files"}, / commands` : "Ask anything. @ files, / commands"}
             maxHeight={240}
             autoFocus={autoFocus}
             ariaProps={{
@@ -411,7 +418,7 @@ export function Composer({ agents, agentId, onPickProvider, state, session, text
           className="comp-agent-chat-composer__input block max-h-60 min-h-12 w-full resize-none bg-transparent px-1 py-0.5 outline-none placeholder:text-foreground/70"
           rows={2}
           value={text}
-          placeholder={agent ? `Ask ${agent.name} anything. @ files, / commands` : "Ask anything. @ files, / commands"}
+          placeholder={agent ? `Ask ${agent.name} anything. ${savedAgents?.length ? "@ agents and files" : "@ files"}, / commands` : "Ask anything. @ files, / commands"}
           autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false}
           role="combobox" aria-expanded={!!shown && rowCount > 0} aria-controls="comp-agent-chat-composer-menu"
           aria-activedescendant={shown && rowCount > 0 ? `comp-agent-chat-composer-row-${Math.min(active, rowCount - 1)}` : undefined}
@@ -501,7 +508,7 @@ export function Composer({ agents, agentId, onPickProvider, state, session, text
 
 /** The "/" menu or "@" picker over the box: one look for every provider. */
 function ComposerMenu({ rows, kind, active, providerName, loading, emptyText, onHover, onChoose }: {
-  rows: (CommandItem | EntryItem)[]; kind: "command" | "mention"; active: number; providerName: string;
+  rows: (CommandItem | AgentItem | EntryItem)[]; kind: "command" | "mention"; active: number; providerName: string;
   loading: boolean; emptyText: string; onHover: (index: number) => void; onChoose: (index: number) => void;
 }) {
   const listRef = useRef<HTMLDivElement>(null);
@@ -511,7 +518,7 @@ function ComposerMenu({ rows, kind, active, providerName, loading, emptyText, on
   let lastSection: string | null = null;
   return (
     <div ref={listRef} id="comp-agent-chat-composer-menu" role="listbox"
-      aria-label={kind === "command" ? "Commands" : "Files and folders"}
+      aria-label={kind === "command" ? "Commands" : "Agents, files and folders"}
       className={`comp-agent-chat-composer__menu comp-agent-chat-composer__menu--${kind} absolute right-0 bottom-full left-0 z-20 mb-2 max-h-72 overflow-auto rounded-xl border border-border bg-popover p-1 text-popover-foreground shadow-lg`}
       onMouseDown={(e) => e.preventDefault()}>
       {loading ? (
@@ -519,7 +526,24 @@ function ComposerMenu({ rows, kind, active, providerName, loading, emptyText, on
       ) : rows.length === 0 ? (
         <div className="comp-agent-chat-composer__menu-empty px-2 py-1.5 opacity-70">{emptyText}</div>
       ) : rows.map((row, index) => {
-        const section = "source" in row ? (row.source === "own" ? "Chat" : providerName) : null;
+        if (!("source" in row) && row.kind === "agent") {
+          return (
+            <div key={row.key}>
+              {index === 0 && <div className="comp-agent-chat-composer__menu-section px-2 pt-1.5 pb-0.5 font-medium opacity-70">Agents</div>}
+              <div id={`comp-agent-chat-composer-row-${index}`} role="option" aria-selected={index === active}
+                className={`comp-agent-chat-composer__menu-row flex cursor-default items-center gap-2 rounded-lg px-2 py-1.5 ${index === active ? "comp-agent-chat-composer__menu-row--active bg-foreground/10" : ""}`}
+                data-rp-id={row.key} data-rp-type="agent" data-rp-label={row.name}
+                onMouseMove={() => { if (index !== active) onHover(index); }} onClick={() => onChoose(index)}>
+                <AgentFace profile={{ name: row.name, color: row.color }} size={18} />
+                <span className="comp-agent-chat-composer__menu-name max-w-full min-w-0 shrink-0 truncate font-medium">{row.name}</span>
+                <span className="comp-agent-chat-composer__menu-desc min-w-0 truncate opacity-70">{row.role}</span>
+              </div>
+            </div>
+          );
+        }
+        const before = rows[index - 1];
+        const afterAgents = !!before && !("source" in before) && before.kind === "agent";
+        const section = "source" in row ? (row.source === "own" ? "Chat" : providerName) : afterAgents ? "Files" : null;
         const heading = section && section !== lastSection ? section : null;
         lastSection = section;
         const label = "source" in row ? `/${row.name}` : row.self ? `${row.name} (this folder)` : row.name;

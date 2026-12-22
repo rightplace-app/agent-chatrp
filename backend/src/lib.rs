@@ -4,7 +4,9 @@
 use rp_applet_guest::{Ctx, MethodError};
 use serde_json::{json, Value};
 
-type R = Result<Value, MethodError>;
+mod calls;
+
+type R<T = Value> = Result<T, MethodError>;
 
 const APPLET_ID: &str = "@rightplace/agent-chat";
 /// The chat index: device-only (`deviceOnly`, no synced tables), decision D3.
@@ -58,6 +60,26 @@ const QUEUE_TABLE: &str = "CREATE TABLE queue (
 const QUEUE_INDEX: &str = "CREATE INDEX queue_chat ON queue (chat_id, position)";
 /// Why the chat's queue does not go out by itself; NULL while it does.
 const PAUSED_COLUMN: &str = "ALTER TABLE chats ADD COLUMN queue_paused TEXT";
+/// The chat an agent was called from, the agent as it is drawn (JSON `{id,name,color}`),
+/// and which identity text its provider has (a hash).
+const PARENT_COLUMN: &str = "ALTER TABLE chats ADD COLUMN parent_chat_id TEXT";
+const PROFILE_COLUMN: &str = "ALTER TABLE chats ADD COLUMN profile TEXT";
+const IDENTITY_COLUMN: &str = "ALTER TABLE chats ADD COLUMN identity TEXT";
+/// One row per agent a message called (`calls.rs`).
+const CALLS_TABLE: &str = "CREATE TABLE calls (
+  id TEXT PRIMARY KEY,
+  group_id TEXT NOT NULL,
+  parent_chat_id TEXT NOT NULL,
+  chat_id TEXT NOT NULL,
+  text TEXT NOT NULL,
+  state TEXT NOT NULL,
+  report TEXT,
+  created_at INTEGER NOT NULL,
+  settled_at INTEGER,
+  delivered_at INTEGER
+);";
+const CALLS_INDEX: &str = "CREATE INDEX calls_group ON calls (group_id)";
+const OPTIONS_TABLE: &str = "CREATE TABLE provider_options (agent_id TEXT PRIMARY KEY, models TEXT NOT NULL, modes TEXT NOT NULL);";
 const CHAT_BY_ID: &str = "SELECT chats.*, (SELECT COUNT(*) FROM queue WHERE queue.chat_id = chats.id) AS waiting FROM chats WHERE id = ?1";
 const MAX_QUEUED: i64 = 20;
 /// A provider takes at most 1 MiB in one message (Core's `agents.write`).
@@ -104,7 +126,22 @@ rp_applet_guest::methods! {
     stopAgent => stop_agent,
     readChat => read_chat,
     forgetChat => forget_chat,
+    listSavedAgents => list_saved_agents,
+    getSavedAgent => get_saved_agent,
+    createSavedAgent => create_saved_agent,
+    noteForAgent => note_for_agent,
+    setCalled => set_called,
+    setIdentity => set_identity,
+    listCalls => list_calls,
+    addCalls => add_calls,
+    settleCall => settle_call,
+    sendReports => send_reports,
+    dismissCalls => dismiss_calls,
+    saveOptions => save_options,
+    listOptions => list_options,
 }
+
+use calls::{add_calls, create_saved_agent, dismiss_calls, get_saved_agent, list_calls, list_options, list_saved_agents, note_for_agent, save_options, send_reports, set_called, set_identity, settle_call};
 
 fn bad(message: &str) -> MethodError {
     MethodError::coded("invalid_argument", message)
@@ -123,7 +160,7 @@ fn now() -> i64 {
 }
 
 fn migrate(ctx: &Ctx) -> Result<(), MethodError> {
-    ctx.op("resourceDb.migrate", json!({ "database": DB, "migrations": [{ "id": "001", "sql": SCHEMA }, { "id": "002", "sql": TITLE_BY_COLUMN }, { "id": "003", "sql": ARCHIVED_COLUMN }, { "id": "004", "sql": CWD_COLUMN }, { "id": "005", "sql": SEEN_COLUMN }, { "id": "006", "sql": SEEN_BACKFILL }, { "id": "007", "sql": QUEUE_TABLE }, { "id": "008", "sql": QUEUE_INDEX }, { "id": "009", "sql": PAUSED_COLUMN }] }))?;
+    ctx.op("resourceDb.migrate", json!({ "database": DB, "migrations": [{ "id": "001", "sql": SCHEMA }, { "id": "002", "sql": TITLE_BY_COLUMN }, { "id": "003", "sql": ARCHIVED_COLUMN }, { "id": "004", "sql": CWD_COLUMN }, { "id": "005", "sql": SEEN_COLUMN }, { "id": "006", "sql": SEEN_BACKFILL }, { "id": "007", "sql": QUEUE_TABLE }, { "id": "008", "sql": QUEUE_INDEX }, { "id": "009", "sql": PAUSED_COLUMN }, { "id": "010", "sql": PARENT_COLUMN }, { "id": "011", "sql": PROFILE_COLUMN }, { "id": "012", "sql": IDENTITY_COLUMN }, { "id": "013", "sql": CALLS_TABLE }, { "id": "014", "sql": CALLS_INDEX }, { "id": "015", "sql": OPTIONS_TABLE }] }))?;
     Ok(())
 }
 
@@ -136,6 +173,9 @@ fn chat_json(row: &Value) -> Value {
         "cwd": row.get("cwd").cloned().unwrap_or(Value::Null),
         "seenAt": row.get("seen_at").cloned().unwrap_or(Value::Null),
         "waiting": row.get("waiting").and_then(Value::as_i64).unwrap_or(0),
+        "parentChatId": row.get("parent_chat_id").cloned().unwrap_or(Value::Null),
+        "profile": stored(row, "profile"),
+        "identity": row.get("identity").cloned().unwrap_or(Value::Null),
     })
 }
 
@@ -200,6 +240,7 @@ fn delete_chat(ctx: &Ctx, params: Value) -> R {
     let id = text(&params, "id")?;
     migrate(ctx)?;
     execute(ctx, "DELETE FROM queue WHERE chat_id = ?1", json!([id]))?;
+    calls::forget(ctx, id)?;
     let changed = execute(ctx, "DELETE FROM chats WHERE id = ?1", json!([id]))?;
     Ok(json!({ "deleted": changed > 0 }))
 }
@@ -949,3 +990,6 @@ mod tests {
         assert_eq!(seen.borrow().first().map(String::as_str), Some("resourceDb.migrate"));
     }
 }
+
+#[cfg(test)]
+mod call_tests;
