@@ -28,6 +28,7 @@ import { Spinner } from "./Spinner.js";
 import { splitContext } from "./acp/contextLines.js";
 import { ImageResolverContext, type ResolveImage } from "./remoteImages.js";
 import { chapterSections, promptTitle, toggleChapter, type Chapters } from "./chapters.js";
+import { ImageModal } from "./ImageModal.js";
 import { HtmlCard, KeptContext } from "./CodeCards.js";
 import { Markdown } from "./Markdown.js";
 
@@ -480,14 +481,16 @@ function PromptBubble({ item }: { item: Extract<ChatItem, { kind: "user" }> }) {
   );
 }
 
-/** An image of the chat; a click shows it at full width, another click shrinks it back. */
+/** An image of the chat; a click shows it large in a dialog. */
 function ImageView({ src, alt, className }: { src: string; alt: string; className: string }) {
   const [big, setBig] = useState(false);
   return (
-    <button type="button" className="comp-agent-chat-image block" aria-label={big ? `Shrink ${alt}` : `Enlarge ${alt}`} onClick={() => setBig((b) => !b)}>
-      <img src={src} alt={alt} loading="lazy" decoding="async"
-        className={big ? "comp-agent-chat-image__img block h-auto max-h-[70vh] w-auto max-w-full rounded-lg border border-border" : className} />
-    </button>
+    <>
+      <button type="button" className="comp-agent-chat-image block" aria-label={`Enlarge ${alt}`} onClick={() => setBig(true)}>
+        <img src={src} alt={alt} loading="lazy" decoding="async" className={className} />
+      </button>
+      <ImageModal image={big ? { src, name: alt } : null} onClose={() => setBig(false)} />
+    </>
   );
 }
 

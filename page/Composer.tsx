@@ -9,6 +9,7 @@ import type { AgentInfo, AgentSession, SessionState } from "./acp/session.js";
 import { ProviderMark } from "./providerMarks.js";
 import { Spinner } from "./Spinner.js";
 import { FolderPicker } from "./FolderPicker.js";
+import { ImageModal, type ShownImage } from "./ImageModal.js";
 import { folderName, type FolderTrust } from "./folders.js";
 import { ModelPicker, selectOptions, splitModelName } from "./ModelPicker.js";
 import { mentionsInText, mentionToken, type Mention } from "./acp/prompt.js";
@@ -98,6 +99,7 @@ export function Composer({ agents, agentId, onPickProvider, state, session, text
   const [entries, setEntries] = useState<Record<string, EntryList>>({});
   const [hint, setHint] = useState<{ name: string; hint: string } | null>(null);
   const [attachments, setAttachments] = useState<PendingAttachment[]>([]);
+  const [shownImage, setShownImage] = useState<ShownImage | null>(null);
   const [attachError, setAttachError] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   const [contexts, setContexts] = useState<ContextChip[]>([]);
@@ -352,7 +354,10 @@ export function Composer({ agents, agentId, onPickProvider, state, session, text
               <span key={a.id} className={`comp-agent-chat-composer__attachment relative flex items-center gap-1.5 rounded-lg border ${refusals[i] ? "comp-agent-chat-composer__attachment--refused border-destructive" : "border-border"} ${a.kind === "image" ? "p-0.5" : "h-10 max-w-[min(14rem,100%)] min-w-0 pr-7 pl-2"}`}
                 data-rp-id={a.id} data-rp-type="agent-chat.attachment" data-rp-label={a.name} title={refusals[i] ?? a.name}>
                 {a.kind === "image" ? (
-                  <img className="comp-agent-chat-composer__thumb size-14 rounded-md object-cover" src={`data:${a.mimeType};base64,${a.data}`} alt={a.name} />
+                  <button type="button" className="comp-agent-chat-composer__thumb-button block rounded-md" aria-label={`Enlarge ${a.name}`}
+                    onClick={() => setShownImage({ src: `data:${a.mimeType};base64,${a.data}`, name: a.name })}>
+                    <img className="comp-agent-chat-composer__thumb size-14 rounded-md object-cover" src={`data:${a.mimeType};base64,${a.data}`} alt={a.name} />
+                  </button>
                 ) : (
                   <><File size={14} className="shrink-0 opacity-70" /><span className="truncate">{a.name}</span></>
                 )}
@@ -487,6 +492,7 @@ export function Composer({ agents, agentId, onPickProvider, state, session, text
         <FolderPicker open={choosingFolder} onClose={() => { setChoosingFolder(false); focusInput(); }}
           value={folder} onPick={onPickFolder} listFolders={listFolders} rootName={rootName} pickOutside={pickOutside} trust={folderTrust} />
       )}
+      <ImageModal image={shownImage} onClose={() => { setShownImage(null); focusInput(); }} />
       <ModelPicker open={picking} onClose={() => { setPicking(false); focusInput(); }}
         agents={agents} agentId={agentId} onPickProvider={onPickProvider} state={state} session={session} startsOnSend={startsOnSend} />
     </div>

@@ -42,6 +42,8 @@ const sleep = (n: number) => new Promise((r) => setTimeout(r, n));
   if (click) { document.querySelector<HTMLElement>({ list: ".comp-agent-chat-app__list-toggle", model: ".comp-agent-chat-composer__provider", folder: ".comp-agent-chat-composer__folder--pick" }[click] ?? "none")?.click(); await sleep(600); }
   // actions=1: the answer's actions and a chapter; actions=side: also the side chat.
   if (q.get("actions") === "side") { document.querySelector<HTMLElement>('[aria-label="Ask in a side chat"]')?.click(); await sleep(400); }
+  // image=1: the first image of the chat, enlarged.
+  if (q.get("image")) { document.querySelector<HTMLElement>(".comp-agent-chat-image")?.click(); await sleep(400); }
   // step=trust: a folder outside the project was opened, the question shows; step=outside: it was trusted.
   const step = q.get("step");
   if (step) { document.querySelector<HTMLElement>(".comp-agent-chat-folders__open")?.click(); await sleep(400); }
