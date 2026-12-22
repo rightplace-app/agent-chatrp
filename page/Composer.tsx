@@ -430,10 +430,10 @@ export function Composer({ agents, agentId, onPickProvider, state, session, text
           <div className="min-w-0 flex-1" />
           <button type="button"
             className="comp-agent-chat-composer__provider flex h-8 max-w-full min-w-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2 hover:bg-foreground/5"
-            aria-label="Provider and model" title={modelFull ? `${agent?.name ?? ""} · ${modelFull}` : agent?.name}
+            aria-label="Provider and model" title={modelFull || agent?.model ? `${agent?.name ?? ""} · ${modelFull ?? agent?.model}` : agent?.name}
             onClick={() => { onTyping?.(); setPicking(true); }}>
             <ProviderMark icon={agent?.icon} size={16} />
-            <span className="max-w-56 truncate">{modelShort ?? agent?.name ?? "Choose a provider"}</span>
+            <span className="max-w-56 truncate">{modelShort ?? agent?.model ?? agent?.name ?? "Choose a provider"}</span>
             {sideValue && <span className="comp-agent-chat-composer__provider-sub hidden opacity-70 @xl:inline">{sideValue}</span>}
             <ChevronDown size={14} className="shrink-0 opacity-70" />
           </button>
