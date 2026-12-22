@@ -37,6 +37,7 @@
     "events:listen",
     "applet:state",
     "resources:read",
+    "git:read",
     "fs:project",
     "fs:local:read",
     "native:capabilities",
@@ -432,6 +433,71 @@
           "folders"
         ],
         "additionalProperties": false
+      },
+      "tags": [
+        "kind:getter",
+        "safety:read-only"
+      ]
+    },
+    {
+      "name": "@rightplace/agent-chat.gitState",
+      "category": "chats",
+      "permission": "agentChat:read",
+      "defaultEnabled": true,
+      "description": "The branch and number of changes of the repository that holds a chat's folder, or repository: null.",
+      "handler": "backend",
+      "paramsSchema": {
+        "type": "object",
+        "properties": {
+          "resourceId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "folder": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          },
+          "projectId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "returnsSchema": {
+        "type": "object",
+        "properties": {
+          "repository": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "branch": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "detached": {
+            "type": "boolean"
+          },
+          "changed": {
+            "type": "integer"
+          },
+          "ahead": {
+            "type": "integer"
+          },
+          "behind": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "repository"
+        ]
       },
       "tags": [
         "kind:getter",

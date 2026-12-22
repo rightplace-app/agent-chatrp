@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ForwardRefExoticComponent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefAttributes } from "react";
-import { ArrowUp, Check, ChevronDown, File, Folder, Link2, Paperclip, Settings2, Square, X } from "lucide-react";
+import { ArrowUp, Check, ChevronDown, File, Folder, GitBranch, Link2, Paperclip, Settings2, Square, X } from "lucide-react";
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
 } from "@rightplace/ui";
@@ -12,6 +12,7 @@ import { FolderPicker } from "./FolderPicker.js";
 import { ModelPicker, selectOptions, splitModelName } from "./ModelPicker.js";
 import { mentionsInText, mentionToken, type Mention } from "./acp/prompt.js";
 import type { NativeDrops } from "./nativeDrop.js";
+import { gitText, type GitState } from "./git.js";
 import { shrinkImage } from "./shrinkImage.js";
 import { kindOf, MAX_ATTACHMENTS, messageProblem, mimeOf, refusal, sizeProblem, type PendingAttachment } from "./acp/attachments.js";
 import { addChip, withContext, type ContextChip, type ContextDropTarget } from "./acp/contextChips.js";
@@ -40,6 +41,9 @@ export interface ComposerProps {
   /** `typed` is what the person wrote, without the context lines put before it (for a title). */
   onSend: (text: string, mentions: Mention[], attachments: PendingAttachment[], typed?: string) => void;
   /** Set by the composer: attaches files dropped elsewhere on the page (the chat area). */
+  /** The repository the chat works in, and how to look at its changes. */
+  git?: GitState | null;
+  onReview?: () => void;
   /** Stops the running turn (default: the session's own cancel). */
   onStop?: () => void;
   /** Why a message cannot wait for the running turn, or null (the queue is full). */
@@ -74,7 +78,7 @@ export interface ComposerProps {
  * and its model are chips in the box. While the provider starts, its steps
  * show at the top of the box and typing stays open; a turn turns send into stop.
  */
-export function Composer({ agents, agentId, onPickProvider, state, session, text, onText, onTyping, onSend, onStop, waitProblem, attachRef, dropContext, nativeDrops, listEntries, onNewChat, onRename, autoFocus, focusKey, folder = "", onPickFolder, listFolders, pickOutside, rootName = "Project folder" }: ComposerProps) {
+export function Composer({ agents, agentId, onPickProvider, state, session, text, onText, onTyping, onSend, onStop, waitProblem, git, onReview, attachRef, dropContext, nativeDrops, listEntries, onNewChat, onRename, autoFocus, focusKey, folder = "", onPickFolder, listFolders, pickOutside, rootName = "Project folder" }: ComposerProps) {
   const [choosingFolder, setChoosingFolder] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const mdRef = useRef<MarkdownInputRef>(null);
@@ -457,6 +461,15 @@ export function Composer({ agents, agentId, onPickProvider, state, session, text
             <Folder size={14} className="shrink-0" /><span className="truncate">{folderName(state.cwd)}</span>
           </span>
         ) : null}
+        {git && (
+          <span className="comp-agent-chat-composer__git flex max-w-full min-w-0 items-center gap-1.5 whitespace-nowrap" title={`${gitText(git)}${git.ahead ? ` · ${git.ahead} to push` : ""}${git.behind ? ` · ${git.behind} to pull` : ""}`}>
+            <GitBranch size={14} className="shrink-0" /><span className="truncate">{gitText(git)}</span>
+            {onReview && (
+              <button type="button" className="comp-agent-chat-composer__review shrink-0 rounded-md px-1.5 underline-offset-2 hover:bg-foreground/5 hover:underline"
+                title="Look at the changes in Git" onClick={onReview}>Review</button>
+            )}
+          </span>
+        )}
         <span className="comp-agent-chat-composer__status ml-auto flex max-w-full min-w-0 items-center gap-1.5 wrap-anywhere">{statusText(state)}</span>
       </div>
       {onPickFolder && listFolders && (

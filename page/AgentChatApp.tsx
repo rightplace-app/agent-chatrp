@@ -18,6 +18,7 @@ import { buildPrompt, mentionsInText, type ContentBlock, type Mention } from "./
 import { attachmentBlocks, recorded, type PendingAttachment } from "./acp/attachments.js";
 import { ChatQueue, MAX_QUEUED, QUEUE_EVENT, type QueuedMessage, type QueueView, type SendOutcome } from "./acp/queue.js";
 import { QueueList } from "./Queue.js";
+import { openGit, useGitState, type GitState } from "./git.js";
 import type { EntryList } from "./commands.js";
 import type { ContextDropTarget } from "./acp/contextChips.js";
 
@@ -658,6 +659,14 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
   const session = selected ? sessions.current.get(selected) : undefined;
   const draftState = draft?.started ? states[draft.key] : undefined;
   const draftAgent = agentOf(draftAgentId ?? undefined);
+  // The repository of the chat on screen, read again when a turn ends (the provider may have changed files).
+  const projectId = ctx.projectId ?? null;
+  const draftFolder = isOutside(draftCwd) ? draftCwd : projectRoot ? [projectRoot, draftCwd].filter(Boolean).join("/") : null;
+  const shownFolder = selected ? current?.cwd ?? null : draftFolder;
+  const git = useGitState(call, { folder: shownFolder, projectId: selected || draftCwd ? null : projectId }, `${selected ?? "new"}:${current?.phase === "turn"}`);
+  const review = git.state ? () => {
+    void openGit(ctx, git.state!.repository, projectId).then(git.refresh, (cause) => setError(`Git could not be opened: ${messageOf(cause)}`));
+  } : undefined;
 
   return (
     <div className="comp-agent-chat-app @container relative flex h-full min-h-0 w-full min-w-0 overflow-hidden" style={APP_TEXT_SIZE}>
@@ -706,6 +715,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
             openLink={openLink}
             resolveImage={resolveImage}
             onSend={(t, mentions, attachments, typed) => { setTexts((prev) => ({ ...prev, [session.key]: "" })); void deliver(session.key, t, mentions, attachments, typed); touch(session.key, true); }}
+            git={git.state} onReview={review}
             queue={queues.current.get(session.key)} queueView={queueViews[session.key]} onError={(cause) => setError(messageOf(cause))}
             listEntries={isOutside(chat?.cwd ?? relFolders.current.get(session.key)) ? undefined : (dir) => listEntriesIn(chat?.cwd ?? relFolders.current.get(session.key) ?? "", dir)}
             onNewChat={newChat}
@@ -759,6 +769,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
                 rootName={projectFolderName}
                 onSend={(t, mentions, attachments, typed) => void sendFromDraft(t, mentions, attachments, typed)}
                 listEntries={isOutside(draftCwd) ? undefined : (dir) => listEntriesIn(draftCwd, dir)}
+                git={git.state} onReview={review}
                 onNewChat={newChat}
                 attachRef={draftAttachRef}
                 dropContext={dropContext} nativeDrops={nativeDrops}
@@ -797,7 +808,8 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
   );
 }
 
-function ChatView({ session, state, queue, queueView, onError, dropContext, nativeDrops, text, onText, onSend, agents, openLink, resolveImage, listEntries, onNewChat, onRename }: {
+function ChatView({ session, state, git, onReview, queue, queueView, onError, dropContext, nativeDrops, text, onText, onSend, agents, openLink, resolveImage, listEntries, onNewChat, onRename }: {
+  git: GitState | null; onReview?: () => void;
   queue?: ChatQueue; queueView?: QueueView; onError: (cause: unknown) => void;
   dropContext?: ContextDropTarget; nativeDrops?: NativeDrops;
   session: AgentSession; state: SessionState; text: string; onText: (t: string) => void; onSend: (t: string, mentions: Mention[], attachments: PendingAttachment[], typed?: string) => void; agents: AgentInfo[];
@@ -871,6 +883,7 @@ function ChatView({ session, state, queue, queueView, onError, dropContext, nati
           )}
           <Composer
             agents={agents} agentId={session.agent.id} state={state} session={session}
+            git={git} onReview={onReview}
             onStop={queue ? () => void queue.stop().catch(onError) : undefined}
             waitProblem={waiting >= MAX_QUEUED ? `${MAX_QUEUED} messages are waiting already. Send or remove one first.` : null}
             text={text} onText={onText} onSend={onSend} autoFocus

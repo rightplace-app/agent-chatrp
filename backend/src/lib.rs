@@ -66,6 +66,8 @@ const MAX_QUEUED_BYTES: usize = 1 << 20;
 const SKIPPED_FOLDERS: [&str; 3] = ["node_modules", "target", "dist"];
 /// The largest file `readFile` returns (a mention sent as embedded context).
 const MAX_READ_BYTES: u64 = 256 * 1024;
+/// How many folders up a chat's folder is looked for a repository.
+const MAX_REPOSITORY_DEPTH: usize = 16;
 /// A drop's files: how many, how large one may be, and how much all together
 /// (a method result is at most 16 MiB of base64).
 const MAX_DROP_FILES: usize = 10;
@@ -80,6 +82,7 @@ rp_applet_guest::methods! {
     saveChat => save_chat,
     deleteChat => delete_chat,
     listFolders => list_folders,
+    gitState => git_state,
     listEntries => list_entries,
     readFile => read_file,
     readDrop => read_drop,
@@ -429,6 +432,45 @@ fn forget_chat(ctx: &Ctx, params: Value) -> R {
     Ok(json!({ "ok": true }))
 }
 
+/// The branch and the number of changes of the repository that holds `folder`
+/// (absolute; the project folder without it). `repository` is null when no
+/// folder from there up is one. Everything else about it is the Git Applet's.
+fn git_state(ctx: &Ctx, params: Value) -> R {
+    let place = match (opt_text(&params, "folder"), opt_text(&params, "projectId")) {
+        (Some(folder), _) if is_absolute(&folder) => repository_of(ctx, &folder)?.map(|root| json!({ "folderPath": root })),
+        (Some(_), _) => return Err(bad("folder must be an absolute path")),
+        (None, Some(project)) => {
+            let place = json!({ "projectId": project });
+            (ctx.op("git.checkPath", place.clone())? == json!(true)).then_some(place)
+        }
+        (None, None) => return Err(bad("folder or projectId is required")),
+    };
+    let Some(place) = place else { return Ok(json!({ "repository": null })) };
+    let status = ctx.op("git.status", place.clone())?;
+    let count = |key: &str| status[key].as_u64().unwrap_or(0);
+    Ok(json!({
+        "repository": place.get("folderPath").cloned().unwrap_or_else(|| json!("")),
+        "branch": status["branch"], "detached": status["detached"] == true,
+        "changed": count("changedFiles") + count("untrackedFiles"),
+        "ahead": count("ahead"), "behind": count("behind"),
+    }))
+}
+
+/// The nearest folder at or above `folder` that is a repository's own folder.
+fn repository_of(ctx: &Ctx, folder: &str) -> Result<Option<String>, MethodError> {
+    let mut at = folder.trim_end_matches(['/', '\\']);
+    for _ in 0..MAX_REPOSITORY_DEPTH {
+        if at.is_empty() || at.ends_with(':') {
+            break;
+        }
+        if ctx.op("git.checkPath", json!({ "folderPath": at }))? == json!(true) {
+            return Ok(Some(at.to_owned()));
+        }
+        at = at.rfind(['/', '\\']).map_or("", |cut| &at[..cut]);
+    }
+    Ok(None)
+}
+
 /// The folders inside `path` (relative to the project folder, '' for the
 /// project folder), sorted by name; hidden folders and package caches skipped.
 fn list_folders(ctx: &Ctx, params: Value) -> R {
@@ -634,6 +676,26 @@ mod tests {
             Ok(json!([]))
         });
         list_folders(&ctx(), json!({ "path": "/work" })).unwrap();
+    }
+
+    #[test]
+    fn git_state_finds_the_repository_above_a_chat_folder() {
+        set_op_handler(|name, params| {
+            let folder = params["folderPath"].as_str().unwrap_or_default().to_owned();
+            Ok(match name {
+                "git.checkPath" => json!(folder == "/work/repo" || folder == "C:\\work\\repo"),
+                "git.status" => {
+                    assert!(folder.ends_with("repo"));
+                    json!({ "initialized": true, "branch": "main", "changedFiles": 2, "untrackedFiles": 1, "ahead": 1, "behind": 0, "detached": false })
+                }
+                other => panic!("{other}"),
+            })
+        });
+        let state = git_state(&ctx(), json!({ "folder": "/work/repo/apps/web" })).unwrap();
+        assert_eq!(state, json!({ "repository": "/work/repo", "branch": "main", "detached": false, "changed": 3, "ahead": 1, "behind": 0 }));
+        assert_eq!(git_state(&ctx(), json!({ "folder": "C:\\work\\repo\\web" })).unwrap()["repository"], "C:\\work\\repo");
+        assert_eq!(git_state(&ctx(), json!({ "folder": "/elsewhere/x" })).unwrap(), json!({ "repository": null }));
+        assert!(git_state(&ctx(), json!({ "folder": "apps/web" })).is_err());
     }
 
     #[test]
