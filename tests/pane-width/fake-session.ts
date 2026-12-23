@@ -14,6 +14,8 @@ export class AgentSession {
     t.configOptions = [
       { id: "model", name: "Model", category: "model", currentValue: "x", options: [{ value: "x", name: long ? "OpenCode API / DeepSeek V4.1 Terminus Extended Thinking" : "Opus" }] },
       { id: "effort", name: "Reasoning", category: "thought_level", currentValue: "h", options: [{ value: "h", name: "Extra high" }] }];
+    // usage=1: the context gauge has numbers, and Claude Code's answer to /context.
+    if (q.get("usage")) { t.usage = { used: 497900, size: 1000000 }; t.commands.push({ name: "compact", description: "" }, { name: "context", description: "" }); }
     if (q.get("chat") === "1") t.items = [
       { id: "u1", kind: "user", text: "Look at " + W + " please", attachments: [{ id: "f", name: W + ".txt", mimeType: "text/plain", size: 3, kind: "file" }, { id: "g", name: "a.png", mimeType: "image/png", size: 3, kind: "image", dataUrl: "data:image/png;base64," + png }] },
       { id: "th", kind: "thought", text: "Thinking about " + W },
@@ -24,6 +26,7 @@ export class AgentSession {
       { id: "u2", kind: "user", text: "second" },
       { id: "n1", kind: "notice", text: "Error: " + W, tone: "error" },
     ];
+    if (q.get("usage")) t.items.push({ id: "u9", kind: "user", text: "/context" }, { id: "a9", kind: "agent", at: Date.now() - 300000, text: "## Context Usage\n\n**Tokens:** 497.9k / 1m (50%)\n\n| Category | Tokens | Percentage |\n|---|---|---|\n| Messages | 440k | 44% |\n| MCP server instructions with a long name | 30k | 3% |\n| System tools | 27.9k | 2.8% |\n| Free space | 469.1k | 46.9% |\n| Autocompact buffer | 33k | 3.3% |\n" });
     if (q.get("actions")) t.items.push({ id: "a2", kind: "agent", text: "The last answer.", at: Date.now() - 300000 });
     this.state = { phase: p, transcript: t, sessionId: "s", modes: [{ id: "m1", name: long ? "Bypass all permission requests" : "Plan" }, { id: "m2", name: "Manual" }],
       permissions: q.get("perm") ? [{ id: 1, title: "Run " + W, toolKind: "execute", options: [{ optionId: "a", name: "Yes, and don't ask again for " + W, kind: "allow_always" }, { optionId: "b", name: "No", kind: "reject_once" }] }] : [],

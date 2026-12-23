@@ -15,6 +15,7 @@ import { ModelPicker, selectOptions, splitModelName } from "./ModelPicker.js";
 import { useMentionHighlight, type MentionedAgent } from "./AgentMentions.js";
 import { mentionsInText, mentionToken, type Mention } from "./acp/prompt.js";
 import { AgentFace } from "./AgentCallCards.js";
+import { ContextGauge } from "./ContextGauge.js";
 import type { AgentDrop } from "./agentDrop.js";
 import type { NativeDrops } from "./nativeDrop.js";
 import { gitText, type GitState } from "./git.js";
@@ -480,6 +481,8 @@ export function Composer({ agents, agentId, onPickProvider, state, session, text
             {sideValue && !modelLoading && <span className="comp-agent-chat-composer__provider-sub hidden opacity-70 @xl:inline">{sideValue}</span>}
             <ChevronDown size={14} className="shrink-0 opacity-70" />
           </button>
+          <ContextGauge key={session?.key} state={state} agentId={agent?.id} model={modelOption?.currentValue} waitProblem={waitProblem}
+            onCommand={(name) => onSend(commandPrompt(name), [], [])} />
           {turn && (
             <button type="button" className="comp-agent-chat-composer__stop ml-1 flex size-8 shrink-0 items-center justify-center rounded-full bg-destructive text-destructive-foreground"
               aria-label="Stop" title="Stop" onClick={() => (onStop ? onStop() : void session?.cancel())}>
