@@ -866,9 +866,8 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
 
   // An agent's chat is listed under the chat that called it, while that one is there.
   const [folded, setFolded] = useState<ReadonlySet<string>>(new Set());
-  const [foldsRead, setFoldsRead] = useState(false);
   useEffect(() => {
-    void viewState?.get<string[]>(FOLDED_KEY).then((ids) => { if (Array.isArray(ids)) setFolded(new Set(ids)); }).catch(() => {}).finally(() => setFoldsRead(true));
+    void viewState?.get<string[]>(FOLDED_KEY).then((ids) => { if (Array.isArray(ids)) setFolded(new Set(ids)); }).catch(() => {});
   }, [viewState]);
   const fold = useCallback((id: string, open: boolean) => {
     setFolded((prev) => {
@@ -878,13 +877,6 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
       return next;
     });
   }, [viewState]);
-  // An agent's chat that opens is seen in the list, also when its caller was folded.
-  const openParent = chats.find((c) => c.id === selected)?.parentChatId ?? null;
-  useEffect(() => {
-    if (openParent && folded.has(openParent)) fold(openParent, true);
-  // Only when another chat opens: the person may fold it again while it is open.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selected, openParent, foldsRead]);
   const childrenOf = useMemo(() => {
     const byParent = new Map<string, ChatRecord[]>();
     const ids = new Set(chats.map((c) => c.id));
@@ -911,12 +903,12 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
     unread: (c.id !== selected && isUnread(c)) || undefined,
     count: askingIn(c) || undefined,
   });
-  /** A chat's row, and those of the agents called from it. */
+  /** A chat's row, and those of the agents called from it: below it, or beside the list while the pointer is on a folded one. */
   const rows = (c: ChatRecord) => {
     const children = childrenOf.get(c.id);
     if (!children) return [row(c)];
-    const isOpen = !folded.has(c.id);
-    return [{ ...row(c), toggle: isOpen ? "open" as const : "closed" as const }, ...(isOpen ? children.map((child) => ({ ...row(child), indent: 1 })) : [])];
+    if (folded.has(c.id)) return [{ ...row(c), toggle: "closed" as const, flyout: children.map(row) }];
+    return [{ ...row(c), toggle: "open" as const }, ...children.map((child) => ({ ...row(child), indent: 1 }))];
   };
   const model: SidebarModel = useMemo(() => ({
     body: [
@@ -960,12 +952,10 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
       if (chat) {
         touchedRef.current = true;
         open(chat);
-        // The row is the large target, the arrow a small one: a folded chat shows its agents when it is opened.
-        if (action.blockId === "chats-list" && folded.has(chat.id)) fold(chat.id, true);
       }
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chats, open, newChat, states, archive, toggleArchived, askDelete, fold, folded]);
+  }, [chats, open, newChat, states, archive, toggleArchived, askDelete, fold]);
   const { hostSidebar } = useSidebarHost({ ctx, model, onAction });
 
   // In a narrow pane the page's own chat list (hosts without a sidebar) opens over the chat instead of beside it.

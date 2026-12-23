@@ -11,7 +11,7 @@ const chat = (id: string, more = {}) => ({ id, agentId: "claude", agentSessionId
 const list = async () => {
   const kept = new Map<string, unknown>([["foldedChats", ["parent"]]]);
   let send: (action: unknown) => void = () => {};
-  let rows: { id: string; toggle?: string }[] = [];
+  let rows: { id: string; toggle?: string; flyout?: { id: string; label: string }[] }[] = [];
   const ctx = {
     resourceId: "r1", projectId: "p1",
     methods: {
@@ -28,11 +28,12 @@ const list = async () => {
     },
   };
   render(<AgentChatApp ctx={ctx as never} />);
-  const shows = (expected: (string | undefined)[][]) => waitFor(() => expect(rows.map((r) => [r.id, r.toggle])).toEqual(expected));
+  const shows = (expected: (string | undefined)[][]) => waitFor(() => expect(rows.map((r) => [r.id, r.toggle, ...(r.flyout ?? []).map((f) => f.id)])).toEqual(expected));
   await shows(CLOSED);
   return { shows, kept, send: (action: object) => act(async () => send({ blockId: "chats-list", ...action })) };
 };
-const CLOSED = [["parent", "closed"]];
+/** A folded chat carries its agents' rows for the menu beside the list. */
+const CLOSED = [["parent", "closed", "child"]];
 const OPEN = [["parent", "open"], ["child", undefined]];
 
 test("the arrow of a chat that called agents opens and closes their rows", async () => {
@@ -44,14 +45,12 @@ test("the arrow of a chat that called agents opens and closes their rows", async
   await shows(CLOSED);
 });
 
-test("a folded chat unfolds when it is opened, or one of its agents' chats is, and can be folded again", async () => {
-  const { shows, send } = await list();
-  await send({ type: "select", id: "parent", ids: ["parent"] });
-  await shows(OPEN);
-  await send({ type: "toggle", id: "parent", open: false });
-  await shows(CLOSED);
-  await send({ type: "select", id: "child", ids: ["child"] });
-  await shows(OPEN);
-  await send({ type: "toggle", id: "parent", open: false });
-  await shows(CLOSED);
+test("a folded chat stays folded when it is opened, or one of its agents' chats is from the menu beside it", async () => {
+  const { shows, send, kept } = await list();
+  for (const id of ["parent", "child"]) {
+    await send({ type: "select", id, ids: [id] });
+    await waitFor(() => expect(kept.get("lastChatId")).toBe(id));
+    await shows(CLOSED);
+  }
+  expect(kept.get("foldedChats")).toEqual(["parent"]);
 });
