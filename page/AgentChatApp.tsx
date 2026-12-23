@@ -38,6 +38,8 @@ import { agentDrop, type AgentDrop } from "./agentDrop.js";
 const A = "@rightplace/agent-chat";
 const CHATS_RELOAD_MS = 1500;
 const AGENT_RELOAD_MS = 5000;
+/** How often a shown page asks whether another page wants one of its chats opened. */
+const SEED_MS = 1000;
 /** View state key of the chat that was open last (per Resource). */
 const LAST_CHAT_KEY = "lastChatId";
 /** View state key: whether the Archived section is open (per Resource). */
@@ -303,12 +305,14 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
   if (lastChat.current === null) {
     lastChat.current = viewState ? viewState.get<string>(LAST_CHAT_KEY).catch(() => null) : Promise.resolve(null);
   }
-  /** The chat another page asked to open here (an agent's page lists its chats). */
+  /** The chat another page asked to open here (an agent's page lists its chats); each request is answered once. */
+  const askedChat = useCallback(async (): Promise<string | null> => {
+    const seed = await ctx.sdk.workspaces?.takeSeed?.().catch(() => null);
+    const id = (seed as { chatId?: unknown } | null | undefined)?.chatId;
+    return typeof id === "string" ? id : null;
+  }, [ctx]);
   const seedChat = useRef<Promise<string | null> | null>(null);
-  if (seedChat.current === null) {
-    const takeSeed = ctx.sdk.workspaces?.takeSeed;
-    seedChat.current = takeSeed ? takeSeed().then((seed) => { const id = (seed as { chatId?: unknown } | null)?.chatId; return typeof id === "string" ? id : null; }).catch(() => null) : Promise.resolve(null);
-  }
+  if (seedChat.current === null) seedChat.current = askedChat();
   const [restored, setRestored] = useState(false);
   const touchedRef = useRef(false);
   useEffect(() => {
@@ -324,6 +328,23 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
     });
     return () => { live = false; };
   }, [restored, chatsLoaded, agents, chats, open]);
+  // RightPlace tells a page that is already open nothing of a new request, so it asks while it is shown.
+  useEffect(() => {
+    if (!restored || !ctx.sdk.workspaces?.takeSeed) return;
+    let live = true;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState !== "visible") return;
+      void askedChat().then(async (id) => {
+        if (!id || !live) return;
+        if (!chatsRef.current.some((c) => c.id === id)) await refresh();
+        const chat = chatsRef.current.find((c) => c.id === id);
+        if (live && chat) { touchedRef.current = true; openRef.current(chat); }
+      });
+    }, SEED_MS);
+    return () => { live = false; window.clearInterval(timer); };
+  }, [restored, ctx, askedChat, refresh]);
+  const openRef = useRef(open);
+  openRef.current = open;
   useEffect(() => {
     if (!restored || !viewState) return;
     const saved = selected && savedIds.current.has(selected) ? selected : null;

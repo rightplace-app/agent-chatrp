@@ -88,15 +88,17 @@ function core(answer: (agentId: string, text: string, message: Json, emit: (line
     if (words) emit({ jsonrpc: "2.0", method: "session/update", params: { sessionId: `s-${key}`, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: words } } } });
     emit({ jsonrpc: "2.0", id, result: { stopReason } });
   };
+  const seeds: Json[] = [];
   const ctx = (state: Json = {}) => ({
     resourceId: "ac", projectId: "p", signal: new AbortController().signal,
     methods: new Proxy({}, { get: (_, name: string) => async (p: Json) => structuredClone((db[name.replace(A, "")] ?? (() => ({})))(structuredClone(p ?? {})) ?? {}) }),
     sdk: {
+      workspaces: { takeSeed: async () => seeds.shift() ?? null },
       events: { listen: async (event: string, handler: (p: unknown) => void) => { const l = { event, handler }; listeners.add(l); return () => listeners.delete(l); }, emit: async (event: string, p: object) => tell(event, p) },
       viewState: { get: async (k: string) => state[k] ?? null, set: async (k: string, v: unknown) => { state[k] = v; }, delete: async (k: string) => { delete state[k]; } },
     },
   }) as unknown as AppletCtx;
-  return { ctx, chats, calls, queue, notes, prompts, opened, agents, finish, runs, chosen };
+  return { ctx, chats, calls, queue, notes, prompts, opened, agents, finish, runs, chosen, seeds };
 }
 
 const write = async (text: string, page: HTMLElement = document.body) => {
@@ -221,4 +223,15 @@ it.each([1, 2])("an agent changed between two calls is called as it is now, in t
   expect(c.prompts[2]!.text).toMatch(/^<agent-instructions>\nYour instructions changed\./);
   expect(c.prompts[2]!.text).toContain("Speak French.");
   expect(c.chats.filter((x) => x.profile)).toHaveLength(1);
+}, 20_000);
+
+it("an agent's page opens one of its chats here, also when this page is already open", async () => {
+  const c = core((agentId) => (agentId === "opencode" ? "Hello from Noor." : "ok"));
+  render(<AgentChatApp ctx={c.ctx()} />);
+  await ready();
+  await write("@Noor hello");
+  await waitFor(() => expect(c.prompts).toHaveLength(2), { timeout: 5000 });
+  expect(screen.queryByText("Instructions given to this agent")).toBeNull();
+  c.seeds.push({ chatId: c.chats.find((x) => x.profile)!.id });
+  await waitFor(() => expect(screen.getByText("Instructions given to this agent")).toBeTruthy(), { timeout: 4000 });
 }, 20_000);

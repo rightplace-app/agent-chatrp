@@ -116,6 +116,16 @@ Not built: sharing an agent, stopping by a token budget.
 
 ### After the owner's two decisions of 2026-12-22
 
-The Agents list left the sidebar (seen in the app); `@` lists the agents as before. The data type is known to Core with
-`@rightplace/agent` as its owner. The drag from an agent's page to a chat: built, tested apart (`tests/agentDrop.test.ts`),
-**not yet done in the app**; it waits for the person to allow "hand over items" and "receive items" for the two Applets.
+The Agents list left the sidebar (seen in the app); `@` lists the agents as before. The owner dragged an agent's picture
+onto the message box: "@Kai" is written there.
+
+Also seen in the app the same day:
+
+- Opening a chat from the agent's page. A page that was already open did not hear the request (it asked once, when
+  opened); it asks every second while shown now.
+- The window closed while an agent worked: the agent finished, and its report went on once. Another page of the same
+  Resource was alive and sent it, so the case where no page is left is still seen only in `tests/agentCalls.test.tsx`.
+- An agent driving the page (`rprp ui`) cannot change an agent: Core names it as the caller and `save` and `saveSkill`
+  refuse it. So editing and making an agent on the page is for a person to try; not done yet.
+
+Open: a full pass of the test suite, held back while a desktop build runs.
