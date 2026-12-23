@@ -126,6 +126,8 @@ Also seen in the app the same day:
 - The window closed while an agent worked: the agent finished, and its report went on once. Another page of the same
   Resource was alive and sent it, so the case where no page is left is still seen only in `tests/agentCalls.test.tsx`.
 - An agent driving the page (`rprp ui`) cannot change an agent: Core names it as the caller and `save` and `saveSkill`
-  refuse it. So editing and making an agent on the page is for a person to try; not done yet.
+  refuse it. So only a person can try editing an agent on the page; the owner did, and the change was kept.
 
-Open: a full pass of the test suite, held back while a desktop build runs.
+At 4e0f2ef the session that added portraits reports the page tests passing (159), and the backends (21 here, 6 in the
+Agents Applet). Open: the pane width check (`pnpm check:widths`), held back while a desktop build runs, and a portrait
+uploaded by a person.
