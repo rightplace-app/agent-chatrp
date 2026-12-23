@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { ContextGauge, compactCommand, fillOf, lastContextReport, percentText, readContextReport, tokens } from "../page/ContextGauge.js";
+import { ChatLog } from "../page/acp/chatLog.js";
 import { emptyTranscript, type ChatItem, type Usage } from "../page/acp/transcript.js";
 import type { SessionState } from "../page/acp/session.js";
 
@@ -94,4 +95,35 @@ test("Claude Code's report gives the parts in the context and the auto-compact p
   expect(text).toContain("3% used34.7K / 1M");
   expect(text).toContain("332.3K until auto-compact");
   expect(text).not.toContain("deferred");
+});
+
+const optionsOf = (currentValue: string) => [{ id: "model", name: "Model", category: "model", currentValue, options: [{ value: "a", name: "A" }, { value: "b", name: "B" }] }];
+
+/** A chat that reported its context, then was opened again by `method` with `model` in use. */
+function reopened(method: "session/load" | "session/new", model: string, told?: object) {
+  const log = new ChatLog("P");
+  const lines: ["in" | "out" | "start" | "exit", object][] = [
+    ["start", {}],
+    ["in", { id: 1, method: "initialize", params: {} }], ["out", { id: 1, result: {} }],
+    ["in", { id: 2, method: "session/new", params: {} }], ["out", { id: 2, result: { sessionId: "s", configOptions: optionsOf("a") } }],
+    ["in", { id: 3, method: "session/prompt", params: { sessionId: "s", prompt: [{ type: "text", text: "hi" }] } }],
+    ["out", { method: "session/update", params: { sessionId: "s", update: { sessionUpdate: "usage_update", used: 55240, size: 1000000 } } }],
+    ["out", { id: 3, result: { stopReason: "end_turn" } }],
+    ["exit", {}], ["start", {}],
+    ["in", { id: 4, method: "initialize", params: {} }], ["out", { id: 4, result: { agentCapabilities: { loadSession: true } } }],
+    ["in", { id: 5, method, params: { sessionId: "s" } }],
+    ["out", { method: "session/update", params: { sessionId: "s", update: { sessionUpdate: "user_message_chunk", content: { type: "text", text: "hi" } } } }],
+    ...(told ? [["out", { method: "session/update", params: { sessionId: "s", update: { sessionUpdate: "usage_update", ...told } } }] as ["out", object]] : []),
+    ["out", { id: 5, result: { sessionId: "s", configOptions: optionsOf(model) } }],
+  ];
+  lines.forEach(([dir, line], i) => log.apply({ seq: i + 1, at: i, dir, text: JSON.stringify({ jsonrpc: "2.0", ...line }) }));
+  return log.transcript.usage;
+}
+
+test("a chat that is opened again is as full as before; a new conversation is not", () => {
+  expect(reopened("session/load", "a")).toMatchObject({ used: 55240, size: 1000000 });
+  expect(reopened("session/load", "b")).toMatchObject({ used: 55240, size: 0 });
+  expect(reopened("session/load", "a", { used: 0, size: 1000000 })).toMatchObject({ used: 55240 });
+  expect(reopened("session/load", "a", { used: 70000, size: 1000000 })).toMatchObject({ used: 70000 });
+  expect(reopened("session/new", "a")).toBeNull();
 });

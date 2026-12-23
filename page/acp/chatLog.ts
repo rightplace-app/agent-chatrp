@@ -60,6 +60,8 @@ export class ChatLog {
   unknownRequests: { rpcId: number | string; method: string }[] = [];
 
   private shown: Transcript = emptyTranscript();
+  /** How full the context was before a reload, and the model that was measured for. */
+  private before: { usage: Transcript["usage"]; model: string | null } | null = null;
   /** The conversation the agent replays while `session/load` runs. */
   private replay: Transcript | null = null;
   private readonly requests = new Map<string, OpenRequest>();
@@ -177,9 +179,11 @@ export class ChatLog {
     if (method === "session/new" || method === "session/load") {
       this.opening = "opening";
       this.openError = null;
+      // The same conversation is as full as before, and not every provider says so again.
+      this.before = method === "session/load" && this.shown.usage?.used ? { usage: this.shown.usage, model: modelOf(this.shown) } : null;
       if (method === "session/load") this.replay = emptyTranscript();
       else if (this.shown.items.some((item) => item.kind === "user")) {
-        this.shown = addNotice(this.shown, "This agent cannot reopen an earlier conversation, so this is a new one.");
+        this.shown = { ...addNotice(this.shown, "This agent cannot reopen an earlier conversation, so this is a new one."), usage: null };
       }
     }
     if (method === "session/prompt") {
@@ -248,6 +252,12 @@ export class ChatLog {
         configOptions: (result?.configOptions as unknown[] | null | undefined) ?? this.shown.configOptions,
         models: readModels(result?.models) ?? this.shown.models,
       };
+      if (this.before && !this.shown.usage?.used) {
+        const { usage, model } = this.before;
+        // Another model has another size, which is unknown until the provider reports it.
+        this.shown = { ...this.shown, usage: usage && modelOf(this.shown) !== model ? { ...usage, size: 0 } : usage };
+      }
+      this.before = null;
     } else if (method === "session/prompt") {
       if (this.turnEnd?.outcome !== "end_turn") this.update(interruptTools);
       if (error?.code === -32000) {
@@ -282,6 +292,12 @@ function parse(text: string): Json | null {
   } catch {
     return null;
   }
+}
+
+/** The model a transcript says is in use. */
+function modelOf({ configOptions, models }: Transcript): string | null {
+  const option = ((configOptions ?? []) as { category?: string | null; currentValue?: string }[]).find((o) => o.category === "model");
+  return option?.currentValue ?? models?.currentModelId ?? null;
 }
 
 /** The `models` a provider sends with session/new or session/load, when it is well formed. */
