@@ -1,15 +1,16 @@
 // @vitest-environment jsdom
 import type { ReactNode } from "react";
 import { afterEach, expect, test, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { ContextGauge, compactCommand, fillOf, lastContextReport, percentText, readContextReport, tokens } from "../page/ContextGauge.js";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { ContextGauge, compactCommand, fillOf, percentText, tokens } from "../page/ContextGauge.js";
+import { lastContextReport, readContextReport } from "../page/contextReport.js";
 import { ChatLog } from "../page/acp/chatLog.js";
 import { compactionOf, emptyTranscript, type ChatItem, type Usage } from "../page/acp/transcript.js";
-import type { SessionState } from "../page/acp/session.js";
+import type { AgentSession, SessionState } from "../page/acp/session.js";
 
 // The menu itself is checked in the browser (pane-width); here its content is always open.
 vi.mock("@rightplace/ui", () => ({
-  DropdownMenu: ({ children }: { children: ReactNode }) => <>{children}</>,
+  DropdownMenu: ({ children, onOpenChange }: { children: ReactNode; onOpenChange?: (open: boolean) => void }) => <><button type="button" onClick={() => onOpenChange?.(true)}>open menu</button>{children}</>,
   DropdownMenuTrigger: ({ children }: { children: ReactNode }) => <>{children}</>,
   DropdownMenuContent: ({ children, className }: { children: ReactNode; className: string }) => <div className={className}>{children}</div>,
   DropdownMenuItem: ({ children, disabled, onSelect }: { children: ReactNode; disabled?: boolean; onSelect: () => void }) => (
@@ -174,4 +175,36 @@ test("after a compaction without a new report the old number is not shown", () =
   expect(log.transcript.usage!.used).toBe(3000);
   ask(6, "/compress"); put("out", { id: 6, error: { code: -32603, message: "no" } });
   expect(log.transcript.usage!.used).toBe(3000);
+});
+
+test("opening the popup asks a hidden copy, once for the same numbers and never during a turn", async () => {
+  let answer: (text: string) => void = () => {};
+  const askCopy = vi.fn(() => new Promise<string>((resolve) => { answer = resolve; }));
+  const session = { key: "quiet", canAskCopy: true, askCopy } as unknown as AgentSession;
+  const gauge = (used: number, more: Parameters<typeof state>[1] = {}, s = session, agentId = "claude-code") =>
+    <ContextGauge agentId={agentId} session={s} state={state({ used, size: 1_000_000 }, more)} onCommand={() => {}} />;
+  const { rerender, container } = render(gauge(34_700, { phase: "turn" }));
+  const open = () => fireEvent.click(screen.getByText("open menu"));
+  open();
+  expect(askCopy).not.toHaveBeenCalled();
+  rerender(gauge(34_700));
+  expect(askCopy).not.toHaveBeenCalled();
+  open(); open();
+  expect(askCopy.mock.calls).toEqual([["/context"]]);
+  expect(container.textContent).toContain("Reading what fills it");
+  await act(async () => answer(REPORT));
+  expect(container.textContent).toContain("System tools11.2K");
+  open();
+  expect(askCopy).toHaveBeenCalledTimes(1);
+  // Other numbers: the last parts stay while the copy is asked again, and after a refusal.
+  rerender(gauge(50_000));
+  open();
+  expect(askCopy).toHaveBeenCalledTimes(2);
+  expect(container.textContent).toContain("System tools11.2K");
+  await act(async () => answer("Something else"));
+  expect(container.textContent).toContain("System tools11.2K");
+  // No copy, or another provider: nothing is asked.
+  rerender(gauge(60_000, {}, { ...session, key: "x", canAskCopy: false } as AgentSession)); open();
+  rerender(gauge(60_000, {}, { ...session, key: "y" } as AgentSession, "opencode")); open();
+  expect(askCopy).toHaveBeenCalledTimes(2);
 });

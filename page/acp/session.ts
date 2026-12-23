@@ -6,7 +6,8 @@
  * page wrote something, so every page shows the same conversation. Design
  * §4.4 (one turn), §11.1 and §11.2.
  */
-import { startError } from "../folders.js";
+import { startError, type AppletStore } from "../folders.js";
+import { askCopies } from "./askCopies.js";
 import { AcpRpc, AcpRpcError, errorDetail } from "./rpc.js";
 import { ChatLog, type LogEntry } from "./chatLog.js";
 import { addNotice, emptyTranscript, type Attachment, type Transcript } from "./transcript.js";
@@ -67,6 +68,8 @@ export interface SessionHost {
   listen(event: string, handler: (payload: unknown) => void): Promise<() => void>;
   /** Tells every page of the Applet, in every window. */
   emit(event: string, payload: unknown): Promise<unknown>;
+  /** What this computer remembers for the whole Applet; without it no hidden copy is made (askCopy). */
+  store?: AppletStore;
 }
 
 /** Who the chat's agent is, when it was called by name (identity.ts). */
@@ -106,6 +109,8 @@ export class AgentSession {
   /** The provider's conversation this chat begins as a copy of (`session/fork`). */
   private forkOf: string | null = null;
   private forkAt: string | null = null;
+  /** Told of the copy as soon as the provider has made it. */
+  private onCopied: ((sessionId: string) => Promise<void>) | null = null;
   /** The mode chosen on this page, also while the provider was not running. */
   private chosenMode: string | null = null;
   /** Set when a start fails; cleared by the next start. */
@@ -234,6 +239,46 @@ export class AgentSession {
     if (this.failure !== null) throw new Error(this.failure);
   }
 
+  /** Whether `askCopy` can answer: a plain chat whose provider copies conversations and deletes the copy again. */
+  get canAskCopy(): boolean {
+    const sessions = this.log.capabilities.sessionCapabilities as { delete?: unknown } | undefined;
+    return !!this.host.store && this.canFork && !!sessions?.delete && this.as === null && !!this.log.sessionId;
+  }
+
+  /**
+   * The answer to `text` from a copy of this conversation that nobody sees and that is removed again, here and at
+   * the provider. This chat gets nothing: no message, nothing in its history or its context. A copy left behind by
+   * a window that closed in the middle is removed the next time.
+   */
+  async askCopy(text: string): Promise<string> {
+    const from = this.log.sessionId;
+    if (!from) throw new Error("the chat has no conversation yet");
+    const copy = new AgentSession(this.host, `ask-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`, this.agent, () => {}, () => {});
+    const copies = askCopies(this.host.store, this.agent.id);
+    // Written down before it exists: a copy that cannot be remembered is not made.
+    await copies.remember({ key: copy.key, sessionId: null, at: Date.now() });
+    copy.onCopied = (sessionId) => copies.remember({ key: copy.key, sessionId, at: Date.now() });
+    try {
+      await copy.startFork(from, this.folder, null);
+      void this.removeLeft(copy, copies).catch(() => {});
+      const before = copy.snapshot.transcript.items.length;
+      if (!(await copy.prompt(text))) throw new Error("the copy did not answer");
+      return copy.snapshot.transcript.items.slice(before).map((item) => (item.kind === "agent" ? item.text : "")).join("");
+    } finally {
+      // Kept in mind when it could not be removed, for the next time.
+      await copy.discard().then((gone) => (gone ? copies.forget(copy.key) : undefined)).catch(() => {});
+    }
+  }
+
+  private async removeLeft(copy: AgentSession, copies: ReturnType<typeof askCopies>): Promise<void> {
+    for (const left of await copies.leftBehind()) {
+      if (left.sessionId) await copy.rpc.request("session/delete", { sessionId: left.sessionId });
+      await this.host.call("stopAgent", { key: left.key }).catch(() => {});
+      await forgetChat(this.host, left.key);
+      await copies.forget(left.key);
+    }
+  }
+
   /** Takes the conversation back to a cursor with `rewind`; the provider says so in the journal, for every page. */
   async rewind(cursorId: string): Promise<void> {
     if (!this.log.sessionId || this.phase() !== "ready") throw new Error("the chat is working");
@@ -285,6 +330,7 @@ export class AgentSession {
       const copy = await this.rpc.request<{ sessionId?: string } | null>("session/fork", { sessionId: this.forkOf, cwd, mcpServers: [], ...(this.forkAt ? { cursorId: this.forkAt } : {}) });
       if (!copy?.sessionId) throw new Error(`${this.agent.name} made no copy of this conversation.`);
       this.previousSessionId = copy.sessionId;
+      await this.onCopied?.(copy.sessionId);
     }
     const previous = this.previousSessionId;
     const load = previous !== null && this.log.capabilities.loadSession === true;
@@ -665,17 +711,19 @@ export class AgentSession {
     await this.host.call("stopAgent", { key: this.key }).catch(() => {});
   }
 
-  /** Ends the agent and removes the chat's journal (a new chat nobody sent, a deleted chat). */
-  async discard(): Promise<void> {
+  /** Ends the agent and removes the chat's journal (a new chat nobody sent, a deleted chat). False when a copy may still be at the provider. */
+  async discard(): Promise<boolean> {
     if (this.log.running && this.log.turnOpen) await this.cancel();
     // A copy nobody keeps must not stay in the provider's own list of conversations.
     const sessions = this.log.capabilities.sessionCapabilities as { delete?: unknown } | undefined;
+    let gone = !this.forkOf || !this.previousSessionId;
     if (this.forkOf && this.log.sessionId && this.log.sessionId !== this.forkOf && sessions?.delete && this.log.running) {
-      const asked = this.rpc.request("session/delete", { sessionId: this.log.sessionId }).catch(() => {});
+      const asked = this.rpc.request("session/delete", { sessionId: this.log.sessionId }).then(() => { gone = true; }).catch(() => {});
       await Promise.race([asked, new Promise((resolve) => setTimeout(resolve, DELETE_WAIT_MS))]);
     }
     await this.stop();
     await forgetChat(this.host, this.key);
+    return gone;
   }
 
   /** The provider's last error output lines (warnings about deprecations left out), at most 600 characters. */

@@ -186,6 +186,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
     call: (method, params) => call(method, params),
     listen: (event, handler) => ctx.sdk.events.listen(event, handler),
     emit: async (event, payload) => ctx.sdk.events.emit(event, payload),
+    store: ctx.sdk.appletState as AppletStore | undefined,
   }), [call, ctx]);
 
   const agentOf = useCallback((id: string | undefined) => agents?.find((a) => a.id === id), [agents]);

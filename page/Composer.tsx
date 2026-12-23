@@ -493,7 +493,7 @@ export function Composer({ agents, agentId, onPickProvider, state, session, cach
             {sideValue && !modelLoading && <span className="comp-agent-chat-composer__provider-sub hidden opacity-70 @xl:inline">{sideValue}</span>}
             <ChevronDown size={14} className="shrink-0 opacity-70" />
           </button>
-          <ContextGauge key={session?.key} state={state} agentId={agent?.id} model={modelOption?.currentValue} waitProblem={waitProblem}
+          <ContextGauge key={session?.key} state={state} session={session} agentId={agent?.id} model={modelOption?.currentValue} waitProblem={waitProblem}
             onCommand={(name) => onSend(commandPrompt(name), [], [])} />
           {turn && (
             <button type="button" className="comp-agent-chat-composer__stop ml-1 flex size-8 shrink-0 items-center justify-center rounded-full bg-destructive text-destructive-foreground"
