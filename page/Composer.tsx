@@ -11,11 +11,12 @@ import { Spinner } from "./Spinner.js";
 import { FolderPicker } from "./FolderPicker.js";
 import { ImageModal, type ShownImage } from "./ImageModal.js";
 import { folderName, type FolderMemory } from "./folders.js";
-import { ModelPicker, selectOptions, splitModelName } from "./ModelPicker.js";
+import { ModelPicker, splitModelName } from "./ModelPicker.js";
 import { useMentionHighlight, type MentionedAgent } from "./AgentMentions.js";
 import { mentionsInText, mentionToken, type Mention } from "./acp/prompt.js";
 import { AgentFace } from "./AgentCallCards.js";
 import { ContextGauge } from "./ContextGauge.js";
+import { selectOptions, shownSelects, type ConfigSelect, type OptionPick } from "./acp/modelCache.js";
 import type { AgentDrop } from "./agentDrop.js";
 import type { NativeDrops } from "./nativeDrop.js";
 import { gitText, type GitState } from "./git.js";
@@ -41,6 +42,12 @@ export interface ComposerProps {
   onPickProvider?: (agentId: string) => void;
   state?: SessionState;
   session?: AgentSession;
+  /** The options the provider listed last; they show until it has answered. */
+  cachedOptions?: ConfigSelect[];
+  /** A new chat's choices, made before or while its provider starts. */
+  picks?: readonly OptionPick[];
+  /** Takes a choice for a new chat; else it goes to the session. */
+  onPick?: (pick: OptionPick) => void;
   text: string;
   onText: (text: string) => void;
   /** Called on the first keystroke of a new chat, to start its provider early. */
@@ -68,7 +75,7 @@ export interface ComposerProps {
   /** The folders and files in a folder of the chat's folder (relative path, "" for the chat's folder), for "@". */
   listEntries?: (dir: string) => Promise<EntryList>;
   /** The agents that can be called from here with "@". */
-  savedAgents?: { resourceId: string; name: string; role: string | null; color: string | null }[];
+  savedAgents?: { id: string; name: string; role: string | null; color: string | null }[];
   /** Makes the box a drop target for an agent; it is written into the message as "@Name". */
   dropAgent?: AgentDrop;
   /** "/new": a new chat. */
@@ -96,7 +103,7 @@ export interface ComposerProps {
  * and its model are chips in the box. While the provider starts, its steps
  * show at the top of the box and typing stays open; a turn turns send into stop.
  */
-export function Composer({ agents, agentId, onPickProvider, state, session, text, onText, onTyping, onSend, onStop, waitProblem, git, onReview, place, startsOnSend, attachRef, dropContext, nativeDrops, listEntries, savedAgents, dropAgent, onNewChat, onRename, autoFocus, focusKey, folder = "", onPickFolder, listFolders, pickOutside, folderMemory, rootName = "Project folder" }: ComposerProps) {
+export function Composer({ agents, agentId, onPickProvider, state, session, cachedOptions, picks, onPick, text, onText, onTyping, onSend, onStop, waitProblem, git, onReview, place, startsOnSend, attachRef, dropContext, nativeDrops, listEntries, savedAgents, dropAgent, onNewChat, onRename, autoFocus, focusKey, folder = "", onPickFolder, listFolders, pickOutside, folderMemory, rootName = "Project folder" }: ComposerProps) {
   const [choosingFolder, setChoosingFolder] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const mdRef = useRef<MarkdownInputRef>(null);
@@ -324,7 +331,10 @@ export function Composer({ agents, agentId, onPickProvider, state, session, text
   const hintShown = hint && text.startsWith(`/${hint.name} `) && !text.slice(hint.name.length + 2).trim() ? hint : null;
 
   const [picking, setPicking] = useState(false);
-  const selects = selectOptions(state);
+  // The provider's own options, and until it has answered the ones it listed last.
+  const answered = !!state && phase !== "starting" && phase !== "failed";
+  const waitingPicks = state?.picked ?? picks;
+  const selects = shownSelects({ live: selectOptions(state?.transcript), cached: cachedOptions, answered, fresh: !!onPickProvider || !!session?.isNew, picks: waitingPicks });
   const modelOption = selects.find((o) => o.category === "model");
   const modeOption = selects.find((o) => o.category === "mode");
   const sideOption = selects.find((o) => o !== modelOption && o !== modeOption);
@@ -340,7 +350,9 @@ export function Composer({ agents, agentId, onPickProvider, state, session, text
   const modelFull = modelOption?.options?.find((o) => o.value === modelOption.currentValue)?.name;
   const modelShort = modelFull ? splitModelName(modelFull).short : undefined;
   // The name shown would be the old model's, or the provider's while its models are not known yet.
-  const modelLoading = (!!modelOption && state?.changing === modelOption.id) || (phase === "starting" && !modelFull);
+  // A model picked during the start shows at once, also while it is being set.
+  const modelPicked = !!waitingPicks?.some((p) => p.option.category === "model");
+  const modelLoading = (!!modelOption && state?.changing === modelOption.id && !modelPicked) || (phase === "starting" && !modelFull);
 
   return (
     <div className="comp-agent-chat-composer @container relative min-w-0">
@@ -526,7 +538,8 @@ export function Composer({ agents, agentId, onPickProvider, state, session, text
       )}
       <ImageModal image={shownImage} onClose={() => { setShownImage(null); focusInput(); }} />
       <ModelPicker open={picking} onClose={() => { setPicking(false); focusInput(); }}
-        agents={agents} agentId={agentId} onPickProvider={onPickProvider} state={state} session={session} startsOnSend={startsOnSend} />
+        agents={agents} agentId={agentId} onPickProvider={onPickProvider} state={state} startsOnSend={startsOnSend}
+        selects={selects} onPick={(pick) => (onPick ? onPick(pick) : void session?.pick(pick))} />
     </div>
   );
 }
@@ -559,7 +572,7 @@ function ComposerMenu({ rows, kind, active, providerName, loading, emptyText, on
                 className={`comp-agent-chat-composer__menu-row flex cursor-default items-center gap-2 rounded-lg px-2 py-1.5 ${index === active ? "comp-agent-chat-composer__menu-row--active bg-foreground/10" : ""}`}
                 data-rp-id={row.key} data-rp-type="agent" data-rp-label={row.name}
                 onMouseMove={() => { if (index !== active) onHover(index); }} onClick={() => onChoose(index)}>
-                <AgentFace profile={{ id: row.resourceId, name: row.name, color: row.color }} size={18} />
+                <AgentFace profile={{ id: row.id, name: row.name, color: row.color }} size={18} />
                 <span className="comp-agent-chat-composer__menu-name max-w-full min-w-0 shrink-0 truncate font-medium">{row.name}</span>
                 <span className="comp-agent-chat-composer__menu-desc min-w-0 truncate opacity-70">{row.role}</span>
               </div>

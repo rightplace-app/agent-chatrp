@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { useSidebarHost, type AppletCtx, type SidebarAction, type SidebarHostMenuPresenter, type SidebarModel } from "@rightplace/applet-sdk/v2";
 import { Archive, ArchiveRestore, ChevronLeft, PanelLeft, Pencil, Trash2 } from "lucide-react";
 import { Button, ConfirmDialog, Input, Modal } from "@rightplace/ui";
@@ -22,7 +22,7 @@ import { ChatQueue, MAX_QUEUED, QUEUE_EVENT, type QueuedMessage, type QueueView,
 import { ago } from "./ago.js";
 import { QueueList } from "./Queue.js";
 import { PlaceMenu } from "./PlaceMenu.js";
-import { selectOptions } from "./ModelPicker.js";
+import { modelCache, selectOptions, withPick, type ConfigSelect, type OptionPick } from "./acp/modelCache.js";
 import { insideWorktree, listWorktrees, lockReason, madeByAgentChat, placeOf, worktreeAt, worktreeName, type Worktree } from "./worktrees.js";
 import { openGit, useGitState, type GitState } from "./git.js";
 import type { EntryList } from "./commands.js";
@@ -88,7 +88,7 @@ interface Draft { key: string; agentId: string; started: boolean; cwd: string }
  * look: mockups/chat-composer.html (owner approved 2026-12-21).
  */
 /** An agent as the message box names it: its key there is still called `resourceId`, and holds the address. */
-type ComposerAgent = SavedAgentRow & { resourceId: string };
+type ComposerAgent = SavedAgentRow;
 
 export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
   const resourceId = ctx.resourceId ?? undefined;
@@ -192,11 +192,32 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
 
   const promptRef = useRef<(key: string, message: { text: string; mentions: Mention[]; attachments: PendingAttachment[] }, requestId?: number) => Promise<SendOutcome>>(async () => "unsent");
 
+  // The models each provider listed last show at once while it starts (modelCache.ts).
+  const models = useMemo(() => modelCache(ctx.sdk.appletState as AppletStore | undefined), [ctx]);
+  const [, modelsChanged] = useReducer((n: number) => n + 1, 0);
+  useEffect(() => {
+    let live = true;
+    void Promise.all((agents ?? []).map((a) => models.load(a.id))).then((all) => { if (live && all.some(Boolean)) modelsChanged(); });
+    return () => { live = false; };
+  }, [agents, models]);
+
   /** Starts a session for `key`; the chat record is written only once the chat is saved. */
-  const startSession = useCallback((key: string, agent: AgentInfo, previousSessionId: string | null, cwd: string | null = null, fork?: { of: string; modeId: string | null; at?: string }, as: CalledAs | null = null): Promise<void> => {
+  const startSession = useCallback((key: string, agent: AgentInfo, previousSessionId: string | null, cwd: string | null = null, fork?: { of: string; modeId: string | null; at?: string }, as: CalledAs | null = null, picks: readonly OptionPick[] = []): Promise<void> => {
+    // Until its first answer, a new chat of the person's own tells what the provider starts with.
+    let fresh = !previousSessionId && !fork && !as;
+    let told: unknown[] | null = null;
     const session = new AgentSession(
       host, key, agent,
-      (state) => { setStates((prev) => ({ ...prev, [key]: state })); queues.current.get(key)?.look(); },
+      (state) => {
+        setStates((prev) => ({ ...prev, [key]: state }));
+        queues.current.get(key)?.look();
+        const selects = state.phase === "ready" || state.phase === "turn" ? selectOptions(state.transcript) : [];
+        const { configOptions, models: listed } = state.transcript;
+        if (!selects.length || (told && told[0] === configOptions && told[1] === listed)) return;
+        told = [configOptions, listed];
+        if (models.learn(agent.id, selects, fresh)) modelsChanged();
+        fresh = false;
+      },
       (sessionId) => {
         if (savedIds.current.has(key)) {
           void call("saveChat", { chat: { id: key, agentId: agent.id, agentSessionId: sessionId } }).then(() => refresh());
@@ -208,7 +229,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
         last: async () => (await ctx.sdk.viewState?.get<string>(modeKey(agent.id))) ?? null,
         chosen: (modeId) => { void ctx.sdk.viewState?.set(modeKey(agent.id), modeId).catch(() => {}); },
       },
-      as,
+      as, picks,
     );
     sessions.current.set(key, session);
     queues.current.get(key)?.close();
@@ -223,7 +244,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
     ));
     setStates((prev) => ({ ...prev, [key]: session.snapshot }));
     return fork ? session.startFork(fork.of, cwd, fork.modeId, fork.at) : session.start(previousSessionId, cwd);
-  }, [host, call, refresh, ctx]);
+  }, [host, call, refresh, ctx, models]);
 
   // Another window started or used a chat this page does not run: read the list again.
   useEffect(() => {
@@ -377,6 +398,19 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
   const [freshWorktree, setFreshWorktree] = useState(false);
   const freshRef = useRef(freshWorktree);
   freshRef.current = freshWorktree;
+  // What was chosen for the new chat, kept when its provider starts again in another folder.
+  const [draftPicks, setDraftPicks] = useState<{ agentId: string; picks: readonly OptionPick[] } | null>(null);
+  const draftPicksRef = useRef(draftPicks);
+  draftPicksRef.current = draftPicks;
+  const picksOf = (agentId: string) => (draftPicksRef.current?.agentId === agentId ? draftPicksRef.current.picks : []);
+  const pickForDraft = useCallback((agentId: string | null, pick: OptionPick) => {
+    if (!agentId) return;
+    const next = { agentId, picks: withPick(picksOf(agentId), pick) };
+    draftPicksRef.current = next;
+    setDraftPicks(next);
+    const current = draftRef.current;
+    if (current?.started && current.agentId === agentId) void sessions.current.get(current.key)?.pick(pick);
+  }, []);
   const warmDraft = useCallback((agentId: string | null) => {
     if (!agentId) return;
     const agent = agentOf(agentId);
@@ -398,7 +432,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
     const next = { key, agentId, started: true, cwd };
     draftRef.current = next;
     setDraft(next);
-    void startSession(key, agent, null, cwd || null);
+    void startSession(key, agent, null, cwd || null, undefined, null, picksOf(agentId));
   }, [agentOf, startSession, stopSession]);
 
   const pickDraftProvider = warmDraft;
@@ -596,9 +630,10 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
     if (!draft?.started || draft.agentId !== agentId || draft.cwd !== cwd) {
       if (draft?.started) void stopSession(draft.key);
       key = newId();
-      void startSession(key, agentOf(agentId)!, null, cwd || null);
+      void startSession(key, agentOf(agentId)!, null, cwd || null, undefined, null, picksOf(agentId));
     }
     setDraft(null);
+    setDraftPicks(null);
     setTexts((prev) => ({ ...prev, new: "" }));
     savedIds.current.add(key);
     const agentSessionId = draftSessionIds.current.get(key) ?? null;
@@ -854,7 +889,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
     for (const [key, state] of Object.entries(states)) {
       const provider = sessions.current.get(key)?.agent.id;
       if (!provider || state.phase === "starting") continue;
-      const selects = selectOptions(state);
+      const selects = selectOptions(state.transcript);
       const choices = (category: string) => (selects.find((o) => o.category === category)?.options ?? []).map((o) => ({ id: o.value, name: o.name }));
       const options = { models: choices("model"), modes: state.modes.length ? state.modes.map((m) => ({ id: m.id, name: m.name })) : choices("mode") };
       const text = JSON.stringify(options);
@@ -1003,8 +1038,8 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
   const bodyRef = useRef<HTMLDivElement>(null);
   const run = (work: Promise<unknown>) => { void work.catch((cause) => setError(messageOf(cause))); };
   const composerAgents = useMemo<ComposerAgent[]>(() => [
-    ...agentCalls.saved.map((a) => ({ ...a, resourceId: a.id })),
-    ...agentCalls.teams.map((t) => ({ id: t.id, resourceId: t.id, name: t.name, role: "Team", color: null, provider: null })),
+    ...agentCalls.saved,
+    ...agentCalls.teams.map((t) => ({ id: t.id, name: t.name, role: "Team", color: null, provider: null })),
   ], [agentCalls.saved, agentCalls.teams]);
   const mentioned = useMemo<MentionedAgent[]>(() => composerAgents.map((a) => ({ ...a, providerName: agents?.find((p) => p.id === a.provider)?.name ?? null })), [composerAgents, agents]);
   const chatAgents: ChatAgent[] = chat ? (childrenOf.get(chat.id) ?? []).filter((c) => c.profile).map((c) => ({
@@ -1126,6 +1161,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
           onStop={() => { if (chat) void agentCalls.stopAll(chat.id).catch((cause) => setError(messageOf(cause))); }} />
         {selected && session && current ? (
           <ChatView
+            cachedOptions={models.get(session.agent.id)}
             viewing={viewing?.key === session.key ? viewing.id : null} onView={(id) => setViewing(id ? { key: session.key, id } : null)}
             session={session} state={current} dropContext={dropContext} nativeDrops={nativeDrops}
             text={texts[session.key] ?? ""} onText={(t) => setTexts((prev) => ({ ...prev, [session.key]: t }))}
@@ -1184,6 +1220,9 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
                 onPickProvider={pickDraftProvider}
                 state={draftState}
                 session={draft?.started ? sessions.current.get(draft.key) : undefined}
+                cachedOptions={draftAgentId ? models.get(draftAgentId) : undefined}
+                picks={draftAgentId && draftPicks?.agentId === draftAgentId ? draftPicks.picks : undefined}
+                onPick={(pick) => pickForDraft(draftAgentId, pick)}
                 text={texts.new ?? ""}
                 onText={(t) => setTexts((prev) => ({ ...prev, new: t }))}
                 onTyping={() => warmDraft(draftAgentId)}
@@ -1210,6 +1249,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
         {side && sideSession && sideState && (
           <SideChat onClose={closeSide} onKeep={sideState.phase === "ready" && sideItems(sideState.transcript.items, true).some((item) => item.kind === "user") ? keepSide : undefined}>
             <ChatView
+              cachedOptions={models.get(sideSession.agent.id)}
               session={sideSession} state={{ ...sideState, transcript: { ...sideState.transcript, items: sideItems(sideState.transcript.items, sideState.phase !== "starting") } }}
               text={texts[side.key] ?? ""} onText={(t) => setTexts((prev) => ({ ...prev, [side.key]: t }))}
               agents={agents ?? []} openLink={openLink} resolveImage={resolveImage} git={null}
@@ -1278,7 +1318,9 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
   );
 }
 
-function ChatView({ viewing, onView, session, state, git, onReview, queue, queueView, onError, dropContext, nativeDrops, text, onText, onSend, agents, openLink, resolveImage, listEntries, onNewChat, onRename, actions, chapters, savedAgents, dropAgent, pending }: {
+function ChatView({ viewing, onView, session, state, git, onReview, queue, queueView, onError, dropContext, nativeDrops, text, onText, onSend, agents, openLink, resolveImage, listEntries, onNewChat, onRename, actions, chapters, savedAgents, dropAgent, pending, cachedOptions }: {
+  /** What the chat's provider listed last (modelCache.ts). */
+  cachedOptions?: ConfigSelect[];
   savedAgents?: ComposerAgent[]; dropAgent?: AgentDrop; pending?: ReactNode;
   /** The provider's own sub-agent that is open over this chat; kept here when the page does not keep it. */
   viewing?: string | null; onView?: (toolCallId: string | null) => void;
@@ -1367,7 +1409,7 @@ function ChatView({ viewing, onView, session, state, git, onReview, queue, queue
               }} />
           )}
           <Composer
-            agents={agents} agentId={session.agent.id} state={state} session={session}
+            agents={agents} agentId={session.agent.id} state={state} session={session} cachedOptions={cachedOptions}
             git={git} onReview={onReview}
             onStop={queue ? () => void queue.stop().catch(onError) : undefined}
             waitProblem={waiting >= MAX_QUEUED ? `${MAX_QUEUED} messages are waiting already. Send or remove one first.` : null}

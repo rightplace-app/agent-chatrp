@@ -442,21 +442,21 @@ describe("tool calls that never ended", () => {
 });
 
 describe("session models (ACP session model API)", async () => {
-  const { selectOptions } = await import("../page/ModelPicker");
-  const { ACP_MODEL_OPTION } = await import("../page/acp/session");
+  const { selectOptions } = await import("../page/acp/modelCache");
+  const { ACP_MODEL_OPTION } = await import("../page/acp/modelCache");
   const state = (transcript: Partial<ReturnType<typeof emptyTranscript>>) =>
     ({ transcript: { ...emptyTranscript(), ...transcript } }) as unknown as SessionState;
   const models = { availableModels: [{ modelId: "auto", name: "Auto" }, { modelId: "gemini-2.5-pro", name: "gemini-2.5-pro" }], currentModelId: "auto" };
 
   it("shows session models as the model option when no config option names a model", () => {
-    const [model] = selectOptions(state({ models }));
+    const [model] = selectOptions(state({ models }).transcript);
     expect(model).toMatchObject({ id: ACP_MODEL_OPTION, category: "model", currentValue: "auto" });
     expect(model.options?.map((o) => o.value)).toEqual(["auto", "gemini-2.5-pro"]);
   });
 
   it("prefers a model config option when the provider sends both", () => {
     const configOptions = [{ id: "model", name: "Model", category: "model", currentValue: "a", options: [{ value: "a", name: "A" }] }];
-    expect(selectOptions(state({ models, configOptions })).map((o) => o.id)).toEqual(["model"]);
+    expect(selectOptions(state({ models, configOptions }).transcript).map((o) => o.id)).toEqual(["model"]);
   });
 
   it("follows current_model_update", () => {

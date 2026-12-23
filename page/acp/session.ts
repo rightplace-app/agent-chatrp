@@ -14,10 +14,9 @@ import type { ContentBlock } from "./prompt.js";
 import type { QueueFacts } from "./queue.js";
 import { identityBlock, systemPromptParams, textHash } from "./identity.js";
 import { guideBlock, splitGuide } from "./callGuide.js";
+import { ACP_MODEL_OPTION, optionFor, selectOptions, withPick, type OptionPick } from "./modelCache.js";
 
 export const PROTOCOL_VERSION = 1;
-/** The config option id the picker uses for a provider's ACP session models (session/set_model). */
-export const ACP_MODEL_OPTION = "acp-session-model";
 const OUTPUT_EVENT = "@rightplace/agent-chat.output";
 const STATUS_EVENT = "@rightplace/agent-chat.status";
 /** A page wrote to a chat's agent. Core records the frame but sends no event for it, so the page says so. */
@@ -56,6 +55,8 @@ export interface SessionState {
   cwd: string | null;
   /** The session option (such as the model) a change was asked for and not answered yet. */
   changing?: string | null;
+  /** Options the person chose that the provider does not have yet; they are set before the next message goes out. */
+  picked?: readonly OptionPick[];
   /** When the current phase began (ms since epoch), for elapsed time. */
   since: number;
 }
@@ -96,6 +97,8 @@ export class AgentSession {
   private listening: Promise<void> | null = null;
   private left = false;
   private lastChange = 0;
+  private picks: readonly OptionPick[] = [];
+  private settingPicks: Promise<void> | null = null;
   /** The next message is a call: it goes out with the agent's model and mode, whatever the chat had. */
   private calling = false;
   private folder: string | null = null;
@@ -132,7 +135,10 @@ export class AgentSession {
     /** The mode the person last chose for this provider, and where a new choice is kept. */
     private readonly modes: { last(): Promise<string | null>; chosen(modeId: string): void } = { last: async () => null, chosen: () => {} },
     private as: CalledAs | null = null,
+    picks: readonly OptionPick[] = [],
   ) {
+    this.picks = picks;
+    if (picks.length) this.state = { ...this.state, picked: picks };
     this.log = new ChatLog(agent.name);
     this.rpc = new AcpRpc((line) => this.host.call("sendToAgent", { key: this.key, text: line }).then(() => {
       void this.read();
@@ -154,7 +160,7 @@ export class AgentSession {
   }
 
   /** Publishes what the journal (and this page's own failure) say now. */
-  private publish(patch: Partial<Pick<SessionState, "cwd" | "startStep" | "changing">> = {}): void {
+  private publish(patch: Partial<{ [K in "cwd" | "startStep" | "changing" | "picked"]: SessionState[K] }> = {}): void {
     if (this.left) return;
     const { log } = this;
     const phase = this.phase();
@@ -201,6 +207,11 @@ export class AgentSession {
       this.attached = true;
       if (!this.left) this.fail(startError(error, this.folder));
     }
+  }
+
+  /** A conversation of its own begins here: not one that is opened again, copied or run for an agent. */
+  get isNew(): boolean {
+    return this.previousSessionId === null && this.forkOf === null && this.as === null;
   }
 
   /** Whether the provider copies a conversation, and opens the copy with what was said. */
@@ -264,7 +275,9 @@ export class AgentSession {
         await this.openSession(cwd);
       }
     }
-    if (!this.left) this.publish();
+    if (this.left) return;
+    this.publish();
+    await this.setPicks();
   }
 
   private async openSession(cwd: string): Promise<void> {
@@ -485,6 +498,15 @@ export class AgentSession {
   async prompt(text: string, blocks?: ContentBlock[], attachments?: Attachment[], requestId?: number): Promise<boolean> {
     const sessionId = this.log.sessionId;
     if (!sessionId || this.phase() === "turn") return false;
+    // Never with another model than the one shown: a choice made during the start is set first.
+    if (this.picks.length) {
+      await Promise.race([this.setPicks(), new Promise((resolve) => setTimeout(resolve, CHOOSE_WAIT_MS))]);
+      if (this.left || this.phase() === "turn") return false;
+      if (this.picks.length) {
+        this.notice(`${this.agent.name} has not set ${this.picks[0].label} yet, so the message was not sent.`, "error");
+        return false;
+      }
+    }
     if (this.as && this.calling) {
       await this.chooseForCall(this.as);
       if (this.left || this.phase() === "turn") return false;
@@ -570,6 +592,39 @@ export class AgentSession {
   async setMode(modeId: string): Promise<void> {
     const sessionId = this.log.sessionId;
     if (sessionId) await this.rpc.request("session/set_mode", { sessionId, modeId });
+  }
+
+  /** The person's choice of an option: set now, or once the conversation is open. A refusal is said in the chat, where the old value stays. */
+  async pick(pick: OptionPick): Promise<void> {
+    this.picks = withPick(this.picks, pick);
+    this.publish({ picked: this.picks });
+    if (this.log.opening === "opened" && this.log.running) await this.setPicks();
+  }
+
+  private setPicks(): Promise<void> {
+    this.settingPicks ??= (async () => {
+      // The model first: a provider may list other options for another model.
+      for (let next; !this.left && (next = this.picks.find((p) => p.option.category === "model") ?? this.picks[0]);) {
+        await this.setPick(next);
+        // The person may have chosen another value for it meanwhile.
+        this.picks = this.picks.filter((p) => p !== next);
+        this.publish({ picked: this.picks });
+      }
+    })().finally(() => { this.settingPicks = null; });
+    return this.settingPicks;
+  }
+
+  private async setPick(pick: OptionPick): Promise<void> {
+    const option = optionFor(selectOptions(this.state.transcript), pick);
+    if (option?.currentValue === pick.value) return;
+    const what = pick.option.category === "model" ? "the model" : pick.option.name.toLowerCase();
+    if (!option?.options?.some((o) => o.value === pick.value)) {
+      const now = option?.options?.find((o) => o.value === option.currentValue)?.name;
+      this.notice(`${this.agent.name} does not offer ${what} ${pick.label} now, so ${now ? `${now} is used` : "its own choice is used"}.`);
+      return;
+    }
+    await this.setOption(option.id, pick.value).catch((cause: unknown) =>
+      this.notice(`${this.agent.name} did not change ${what}: ${cause instanceof Error ? cause.message : String(cause)}`, "error"));
   }
 
   /** Changes a session option. `changing` names it until the provider has answered. */

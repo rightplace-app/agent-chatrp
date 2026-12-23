@@ -1,25 +1,10 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { Check, Search } from "lucide-react";
 import { Modal } from "@rightplace/ui";
-import { ACP_MODEL_OPTION, type AgentInfo, type AgentSession, type SessionState } from "./acp/session.js";
+import type { AgentInfo, SessionState } from "./acp/session.js";
+import type { ConfigSelect, OptionPick } from "./acp/modelCache.js";
 import { ProviderMark } from "./providerMarks.js";
 import { Spinner } from "./Spinner.js";
-
-/** An ACP session config option of the `select` kind (session/new `configOptions`). */
-export interface ConfigSelect { id: string; name: string; category?: string | null; currentValue?: string; options?: { value: string; name: string }[] }
-
-export function selectOptions(state: SessionState | undefined): ConfigSelect[] {
-  const selects = ((state?.transcript.configOptions ?? []) as ConfigSelect[]).filter((o) => Array.isArray(o.options) && o.options.length > 0);
-  // A provider that lists its models through ACP's session model API (Gemini CLI) instead of a
-  // model config option: show them the same way. A model config option wins when both come.
-  const models = state?.transcript.models;
-  if (!models || selects.some((o) => o.category === "model")) return selects;
-  const modelSelect: ConfigSelect = {
-    id: ACP_MODEL_OPTION, name: "Model", category: "model", currentValue: models.currentModelId ?? undefined,
-    options: models.availableModels.map((m) => ({ value: m.modelId, name: m.name })),
-  };
-  return [modelSelect, ...selects];
-}
 
 /** "OpenCode API / DeepSeek V4.1" → group "OpenCode API", name "DeepSeek V4.1". */
 export function splitModelName(name: string): { group: string | null; short: string } {
@@ -37,21 +22,22 @@ export interface ModelPickerProps {
   /** Set only while the chat has no message yet: the provider can still change. */
   onPickProvider?: (agentId: string) => void;
   state?: SessionState;
-  session?: AgentSession;
+  /** The options to show: the provider's own, or the ones it listed last while it starts. */
+  selects: ConfigSelect[];
+  onPick: (pick: OptionPick) => void;
 }
 
 /**
  * Picks the provider and its model in one dialog: providers on the left, the
  * provider's models (searchable, grouped by their source) in the middle, and
- * its other session options (such as reasoning) on the right. The models
- * come from the provider itself, so they show once it has started.
+ * its other session options (such as reasoning) on the right. While the
+ * provider starts, the models are the ones it listed last (modelCache.ts).
  */
-export function ModelPicker({ open, onClose, agents, agentId, onPickProvider, state, session, startsOnSend }: ModelPickerProps) {
+export function ModelPicker({ open, onClose, agents, agentId, onPickProvider, state, selects, onPick, startsOnSend }: ModelPickerProps) {
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
   const listRef = useRef<HTMLDivElement>(null);
-  const agent = agents.find((a) => a.id === agentId) ?? session?.agent;
-  const selects = selectOptions(state);
+  const agent = agents.find((a) => a.id === agentId);
   const modelOption = selects.find((o) => o.category === "model");
   const sideOptions = selects.filter((o) => o !== modelOption && o.category !== "mode");
 
@@ -69,7 +55,7 @@ export function ModelPicker({ open, onClose, agents, agentId, onPickProvider, st
   }, [active]);
 
   const pickModel = (value: string) => {
-    if (modelOption && value !== modelOption.currentValue) setOption(modelOption.id, "the model", value);
+    if (modelOption && value !== modelOption.currentValue) pick(modelOption, value);
     onClose();
   };
 
@@ -80,20 +66,16 @@ export function ModelPicker({ open, onClose, agents, agentId, onPickProvider, st
     else if (e.key === "Enter" && models[active]) { e.preventDefault(); pickModel(models[active].value); }
   };
 
-  /** Changes a session option the person chose here; a refusal is said in the chat, where the old value stays. */
-  const setOption = (id: string, name: string, value: string) => {
-    if (!session) return;
-    session.setOption(id, value).catch((cause: unknown) => session.notice(`${agent?.name ?? "The provider"} did not change ${name}: ${cause instanceof Error ? cause.message : String(cause)}`, "error"));
-  };
+  const pick = (option: ConfigSelect, value: string) => onPick({ option, value, label: option.options?.find((o) => o.value === value)?.name ?? value });
 
   const phase = state?.phase;
   let empty: string | null = null;
-  if (!state && startsOnSend && agent) empty = `${agent.name} starts with your first message, in the new worktree. Choose its model after that.`;
+  if (modelOption) empty = models.length === 0 ? "No model matches." : null;
+  else if (!state && startsOnSend && agent) empty = `${agent.name} starts with your first message, in the new worktree. Choose its model after that.`;
   else if (!state) empty = agent ? `Starting ${agent.name}. Its models show in a moment.` : "Choose a provider.";
   else if (phase === "starting") empty = `Starting ${agent?.name ?? "the provider"}. Its models show in a moment.`;
   else if (phase === "failed") empty = `${agent?.name ?? "The provider"} could not start.${state?.error ? ` ${state.error}` : ""}`;
-  else if (!modelOption) empty = `${agent?.name ?? "This provider"} offers no model choice.`;
-  else if (models.length === 0) empty = "No model matches.";
+  else empty = `${agent?.name ?? "This provider"} offers no model choice.`;
 
   let lastGroup: string | null = null;
 
@@ -136,7 +118,7 @@ export function ModelPicker({ open, onClose, agents, agentId, onPickProvider, st
         <div ref={listRef} className="comp-agent-chat-picker__models min-w-0 flex-1 overflow-y-auto p-2" role="listbox" aria-label="Models">
           {empty ? (
             <p className="comp-agent-chat-picker__empty flex items-center gap-2 px-2 py-3 opacity-70">
-              {phase === "starting" && <Spinner size={14} className="comp-agent-chat-picker__spinner" />}
+              {phase === "starting" && !modelOption && <Spinner size={14} className="comp-agent-chat-picker__spinner" />}
               {empty}
             </p>
           ) : models.map((m, i) => {
@@ -164,7 +146,7 @@ export function ModelPicker({ open, onClose, agents, agentId, onPickProvider, st
                 {option.options!.map((o) => (
                   <button key={o.value} type="button"
                     className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left ${o.value === option.currentValue ? "bg-foreground/10" : "hover:bg-foreground/5"}`}
-                    onClick={() => { setOption(option.id, option.name.toLowerCase(), o.value); }}>
+                    onClick={() => pick(option, o.value)}>
                     <span className="truncate">{o.name}</span>
                     {o.value === option.currentValue && <Check size={15} className="ml-auto shrink-0" />}
                   </button>
