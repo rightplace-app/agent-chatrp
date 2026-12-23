@@ -12,6 +12,7 @@ import { FolderPicker } from "./FolderPicker.js";
 import { ImageModal, type ShownImage } from "./ImageModal.js";
 import { folderName, type FolderMemory } from "./folders.js";
 import { ModelPicker, selectOptions, splitModelName } from "./ModelPicker.js";
+import { useMentionHighlight, type MentionedAgent } from "./AgentMentions.js";
 import { mentionsInText, mentionToken, type Mention } from "./acp/prompt.js";
 import { AgentFace } from "./AgentCallCards.js";
 import type { AgentDrop } from "./agentDrop.js";
@@ -29,6 +30,8 @@ type MarkdownInputComponent = ForwardRefExoticComponent<MarkdownInputProps & Ref
 export const MarkdownInputBox: MarkdownInputComponent | null = Reflect.get(markdownEditor, "MARKDOWN_INPUT")
   ? (Reflect.get(markdownEditor, "MarkdownInput") as MarkdownInputComponent | undefined) ?? null
   : null;
+
+const NO_AGENTS: readonly MentionedAgent[] = [];
 
 export interface ComposerProps {
   agents: AgentInfo[];
@@ -111,6 +114,8 @@ export function Composer({ agents, agentId, onPickProvider, state, session, text
   const [contexts, setContexts] = useState<ContextChip[]>([]);
   const [contextOver, setContextOver] = useState(false);
   const boxRef = useRef<HTMLDivElement>(null);
+  const markStyleRef = useRef<HTMLStyleElement>(null);
+  useMentionHighlight(boxRef, markStyleRef, savedAgents ?? NO_AGENTS);
   useEffect(() => {
     const el = boxRef.current;
     if (!dropContext || !el) return;
@@ -352,6 +357,7 @@ export function Composer({ agents, agentId, onPickProvider, state, session, text
         onDragOver={(e) => { if (hasFiles(e.dataTransfer)) { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; setDragging(true); } }}
         onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false); }}
         onDrop={(e) => { if (!hasFiles(e.dataTransfer)) return; e.preventDefault(); e.stopPropagation(); setDragging(false); if (!nativeDrops) addFiles(Array.from(e.dataTransfer.files)); }}>
+        <style ref={markStyleRef} />
         {phase === "starting" && agent && (
           <div className="comp-agent-chat-composer__start mb-2 flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-border/60 px-1 pb-2" role="status">
             <Spinner size={14} className="comp-agent-chat-composer__spinner opacity-70" />

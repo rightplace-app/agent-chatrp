@@ -32,6 +32,7 @@ import { ImageModal } from "./ImageModal.js";
 import { HtmlCard, KeptContext } from "./CodeCards.js";
 import { ReportCards } from "./AgentCallCards.js";
 import { plainPrompt, splitReports, splitRequest } from "./acp/calls.js";
+import { MentionText } from "./AgentMentions.js";
 import { splitIdentity } from "./acp/identity.js";
 import { Markdown } from "./Markdown.js";
 
@@ -488,7 +489,7 @@ function PromptBubble({ item, openLink }: { item: Extract<ChatItem, { kind: "use
           ))}
         </div>
       )}
-      {rest && <div className="comp-agent-chat-item__text max-w-[80%] whitespace-pre-wrap wrap-anywhere rounded-2xl bg-foreground/5 px-3.5 py-2">{rest}</div>}
+      {rest && <div className="comp-agent-chat-item__text max-w-[80%] whitespace-pre-wrap wrap-anywhere rounded-2xl bg-foreground/5 px-3.5 py-2"><MentionText text={rest} /></div>}
       <MessageActions text={rest || text} at={item.at} name="message" sectionId={item.id} />
     </div>
   );

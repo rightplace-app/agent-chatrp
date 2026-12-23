@@ -27,6 +27,7 @@ import { insideWorktree, listWorktrees, lockReason, madeByAgentChat, placeOf, wo
 import { openGit, useGitState, type GitState } from "./git.js";
 import type { EntryList } from "./commands.js";
 import type { ContextDropTarget } from "./acp/contextChips.js";
+import { AgentTip, MentionsContext, type MentionedAgent } from "./AgentMentions.js";
 import { AgentFace, AgentStrip, CallsContext, PendingCalls, type CallsView, type ChatAgent } from "./AgentCallCards.js";
 import { calledAs, profileOf, useAgentCalls, type CallChat, type Prepared, type SavedAgentRow } from "./useAgentCalls.js";
 import { groupsOf, type AgentProfile } from "./acp/calls.js";
@@ -952,6 +953,8 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
     profile: (id) => chats.find((c) => c.id === id)?.profile ?? undefined,
     open: (id) => { const target = chats.find((c) => c.id === id); return target ? () => { touchedRef.current = true; open(target); } : null; },
   }), [chats, open]);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const mentioned = useMemo<MentionedAgent[]>(() => agentCalls.saved.map((a) => ({ ...a, providerName: agents?.find((p) => p.id === a.provider)?.name ?? null })), [agentCalls.saved, agents]);
   const chatAgents: ChatAgent[] = chat ? (childrenOf.get(chat.id) ?? []).filter((c) => c.profile).map((c) => ({
     chatId: c.id, profile: c.profile!, state: states[c.id], call: agentCalls.calls.filter((x) => x.chatId === c.id && x.state === "running").pop(),
   })) : [];
@@ -1055,7 +1058,8 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
         </div>
         <AppearanceContext.Provider value={appearance}>
         <CallsContext.Provider value={callsView}>
-        <div className="comp-agent-chat-app__body relative flex min-h-0 flex-1" style={chatStyle(appearance)}>
+        <MentionsContext.Provider value={mentioned}>
+        <div ref={bodyRef} className="comp-agent-chat-app__body relative flex min-h-0 flex-1" style={chatStyle(appearance)}>
         <div className="comp-agent-chat-app__content flex min-h-0 min-w-0 flex-1 flex-col">
         {error && <p className="comp-agent-chat-app__error px-4 py-2 wrap-anywhere text-destructive" role="alert">{error}</p>}
         <AgentStrip agents={chatAgents}
@@ -1152,7 +1156,9 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
             />
           </SideChat>
         )}
+        <AgentTip areaRef={bodyRef} />
         </div>
+        </MentionsContext.Provider>
         </CallsContext.Provider>
         </AppearanceContext.Provider>
       </main>

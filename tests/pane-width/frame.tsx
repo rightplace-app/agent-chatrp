@@ -14,6 +14,10 @@ const queue = { paused: "turn:max_turn_requests", rows: [queued(1, "Sending this
 const extra: Record<string, () => Promise<unknown>> = {
   [A + "listQueue"]: async () => (q.get("queue") ? queue : { rows: [], paused: null }),
   [A + "gitState"]: async () => ({ repository: null }),
+  // mention=1: the project has agents, and the pointer is on the first one named in the box.
+  ...(q.get("mention") ? { [A + "listSavedAgents"]: async () => ({ available: true, agents: [
+    { resourceId: "k", name: "Kai", role: "Builds. Small, tested changes, one after the other, with a check for each.", color: "#0d9488", provider: "claude" },
+    { resourceId: "m", name: "Mira", role: null, color: "#2563eb", provider: null }] }) } : {}),
   ...(q.get("git") ? {
     [A + "gitState"]: async () => ({ repository: "/work/repo", branch: "feature/a-branch-with-a-rather-long-name", detached: false, changed: 128, ahead: 2, behind: 1 }),
     [A + "listWorktrees"]: async () => ({ worktrees: [{ name: "fix-the-login-of-the-second-kind-k3f9", path: "/h/w", branch: "chat/fix-the-login-of-the-second-kind-k3f9", valid: true, locked: true, lockReason: "RightPlace Agent Chat: Fix the login of the second kind", changedFiles: 3, untrackedFiles: 1 }] }),
@@ -38,6 +42,12 @@ const sleep = (n: number) => new Promise((r) => setTimeout(r, n));
   await sleep(700);
   if (q.get("open")) for (const b of document.querySelectorAll<HTMLElement>(".comp-agent-chat-item__steps .comp-agent-chat-item__toggle")) b.click();
   await sleep(500);
+  if (q.get("mention")) {
+    const line = document.querySelector(".cm-line");
+    const r = document.createRange();
+    if (line) { r.selectNodeContents(line); const at = r.getClientRects()[0]!; line.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, clientX: at.left + 6, clientY: at.top + 6 })); }
+    await sleep(200);
+  }
   const click = q.get("click");
   if (click) { document.querySelector<HTMLElement>({ list: ".comp-agent-chat-app__list-toggle", model: ".comp-agent-chat-composer__provider", folder: ".comp-agent-chat-composer__folder--pick" }[click] ?? "none")?.click(); await sleep(600); }
   // actions=1: the answer's actions and a chapter; actions=side: also the side chat.

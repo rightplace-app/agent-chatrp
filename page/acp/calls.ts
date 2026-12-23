@@ -26,19 +26,26 @@ export interface AgentProfile { id: string; name: string; color: string }
 const NAME_GOES_ON = /^[\p{Script=Latin}\p{N}_/.-]/u;
 
 /**
- * The agents called in `text`, each once, in order. "@Name" starts the text or
- * follows a space; what follows the name may be a particle ("@Kai가"), not more
- * of a Latin word. Of two names that fit, the longer one is meant.
+ * Where `text` names an agent, in order. "@Name" starts the text or follows a
+ * space; what follows the name may be a particle ("@Kai가"), not more of a Latin
+ * word. Of two names that fit, the longer one is meant.
  */
-export function calledAgents<T extends { name: string }>(text: string, agents: readonly T[]): T[] {
+export function agentMentions<T extends { name: string }>(text: string, agents: readonly T[]): { from: number; to: number; agent: T }[] {
   const byLength = [...agents].filter((agent) => agent.name.trim()).sort((a, b) => b.name.length - a.name.length);
-  const found: T[] = [];
+  const found: { from: number; to: number; agent: T }[] = [];
   for (const match of text.matchAll(/(?:^|\s)@("?)/g)) {
-    const rest = text.slice(match.index + match[0].length).toLowerCase();
-    const agent = byLength.find(({ name }) => rest.startsWith(name.toLowerCase()) && (match[1] ? rest[name.length] === "\"" : !NAME_GOES_ON.test(rest.slice(name.length))));
-    if (agent && !found.includes(agent)) found.push(agent);
+    const start = match.index + match[0].length;
+    const rest = text.slice(start).toLowerCase();
+    const quote = match[1]!;
+    const agent = byLength.find(({ name }) => rest.startsWith(name.toLowerCase()) && (quote ? rest[name.length] === "\"" : !NAME_GOES_ON.test(rest.slice(name.length))));
+    if (agent) found.push({ from: start - quote.length - 1, to: start + agent.name.length + quote.length, agent });
   }
   return found;
+}
+
+/** The agents called in `text`, each once, in order. */
+export function calledAgents<T extends { name: string }>(text: string, agents: readonly T[]): T[] {
+  return [...new Set(agentMentions(text, agents).map(({ agent }) => agent))];
 }
 
 const attribute = (value: string) => value.replace(/["<>\n]/g, " ").trim();
