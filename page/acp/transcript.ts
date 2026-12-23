@@ -2,7 +2,7 @@
  * Folds ACP `session/update` notifications into chat items. Pure: the view
  * reads items, never agent names (design §1.3: the UI reads capabilities).
  */
-import { agentOf, announced, handbackOf, newAgent, ownerOf, stateOf, type TempAgent } from "./tempAgents.js";
+import { agentOf, announced, endedOne, handbackOf, newAgent, ownerOf, stateOf, type TempAgent } from "./tempAgents.js";
 
 /**
  * A file or image the person sent with a prompt, as the thread draws it.
@@ -227,9 +227,25 @@ export function agentsOf(state: Pick<Transcript, "items" | "steps">, items: read
   return items.filter(isAgent).flatMap((item) => [item, ...agentsOf(state, state.steps[item.toolCallId] ?? [])]);
 }
 
+const stepRuns = (state: Pick<Transcript, "steps">, item: AgentItem): boolean =>
+  (state.steps[item.toolCallId] ?? []).some((step) => toolOpen(step) || (isAgent(step) && agentWorks(state, step)));
+
 /** Whether the agent works, as far as its provider says: it says so, or one of its steps runs. */
 export function agentWorks(state: Pick<Transcript, "steps">, item: AgentItem): boolean {
-  return item.agent.state === "working" || (state.steps[item.toolCallId] ?? []).some((step) => toolOpen(step) || (isAgent(step) && agentWorks(state, step)));
+  return item.agent.state === "working" || stepRuns(state, item);
+}
+
+/**
+ * One agent in the background has ended, and the provider does not say which:
+ * those without a running step count as done. One that was only thinking works
+ * again with its next step (applyStep). Agents that hand their reports back
+ * say it themselves.
+ */
+function oneEnded(state: Transcript): Transcript {
+  const all = agentsNow(state).filter((item) => item.agent.background);
+  if (all.some((item) => item.agent.report)) return state;
+  return all.filter((item) => item.agent.state === "working" && !stepRuns(state, item))
+    .reduce((next, item) => change(next, item.toolCallId, (tool) => ({ ...tool, agent: { ...tool.agent!, state: "done" } })), state);
 }
 
 /** The agents to show now: those of the last message, and earlier ones that still work. */
@@ -279,7 +295,11 @@ function applyStep(state: Transcript, id: string, name: string | null, update: J
   }
   if (update.sessionUpdate === "state_update") return change(known, owner, (item) => ({ ...item, agent: { ...item.agent!, state: stateOf(update) } }));
   const steps = applyItems(known.steps[owner] ?? [], update, at);
-  return steps ? { ...known, steps: { ...known.steps, [owner]: steps } } : known;
+  if (!steps) return known;
+  const next = { ...known, steps: { ...known.steps, [owner]: steps } };
+  // Counted as done while it was thinking (oneEnded).
+  if (update.sessionUpdate !== "tool_call") return next;
+  return change(next, owner, (item) => (item.agent!.background && item.agent!.state === "done" && !item.agent!.report ? { ...item, agent: { ...item.agent!, state: "working" } } : item));
 }
 
 /**
@@ -446,7 +466,7 @@ export function applyUpdate(state: Transcript, update: Json, at?: number, sessio
     case "current_model_update":
       return state.models ? { ...state, models: { ...state.models, currentModelId: (update.currentModelId as string) ?? state.models.currentModelId } } : state;
     case "usage_update":
-      return { ...state, usage: { used: Number(update.used ?? 0), size: Number(update.size ?? 0), cost: update.cost as Usage["cost"] } };
+      return { ...(endedOne(update) ? oneEnded(state) : state), usage: { used: Number(update.used ?? 0), size: Number(update.size ?? 0), cost: update.cost as Usage["cost"] } };
     case "cursor_update":
       return { ...state, cursors: withCursor(state, update) };
     case "session_rewound":

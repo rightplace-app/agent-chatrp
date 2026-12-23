@@ -24,7 +24,7 @@ export interface TempAgent {
   session: string | null;
   /** It may go on after the chat's own turn has ended, and the chat's model then goes on by itself. */
   outlives: boolean;
-  /** It works in the background, and its provider says when it ends. */
+  /** It works in the background: its provider says when it ends, or only that one of them has (`endedOne`). */
   background: boolean;
   /** The tool that started it; a provider may name it only in the first update of the call. */
   tool: string | null;
@@ -103,6 +103,12 @@ export function handbackOf(update: Json): { report: string | null; ended: boolea
   if (claude(update).toolName !== HANDBACK) return null;
   return { report: words(object(update.rawInput).message), ended: update.status === "completed" };
 }
+
+/**
+ * Whether Claude Code says that work in the background has ended. It does not
+ * say whose. (Agents hand their reports back in its auto mode only.)
+ */
+export const endedOne = (update: Json): boolean => object(object(update._meta)["_claude/origin"]).kind === "task-notification";
 
 /** An agent as ACP's own `subagent_update` announces it, and changes it later. */
 export function announced(update: Json, known: TempAgent | undefined): TempAgent {

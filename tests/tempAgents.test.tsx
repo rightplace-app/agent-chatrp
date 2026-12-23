@@ -50,6 +50,22 @@ it("Claude Code: an agent in the foreground has its steps, model, tokens and rep
   expect(tempFacts(t, a!)).toBe("Explore · claude-haiku-5-5 · 1 step · 42k tokens");
 });
 
+/** What Claude Code says in its Manual mode when work in the background has ended, after its answer to it. */
+const ended = { sessionUpdate: "usage_update", used: 1, size: 2, _meta: { "_claude/origin": { kind: "task-notification", producer: "session-task", runId: "r" } } };
+
+it("Claude Code in Manual mode says that one in the background has ended, not which", () => {
+  let t = run([...claudeStart("A", "Reader A"), ...claudeStart("B", "Reader B"), ...background("A"), ...background("B"), claudeStep("r1", "A"), claudeStepDone("r1", "A"), claudeStep("r2", "B")]);
+  t = run([ended], t);
+  expect(states(t)).toEqual([["Reader A", "Done"], ["Reader B", "Working"]]);
+  // B was only thinking when A's end was told, and goes on.
+  t = run([claudeStepDone("r2", "B"), ended, claudeStep("r3", "B"), claudeStepDone("r3", "B")], t);
+  expect(states(t)).toEqual([["Reader A", "Done"], ["Reader B", "Working"]]);
+  expect(states(run([ended], t))).toEqual([["Reader A", "Done"], ["Reader B", "Done"]]);
+  // Where agents hand back, that alone says it.
+  t = run([...claudeStart("A", "Reader A"), ...claudeStart("B", "Reader B"), ...background("A"), ...background("B"), ...handback("h", "A", "alpha"), ended]);
+  expect(states(t)).toEqual([["Reader A", "Done"], ["Reader B", "Working"]]);
+});
+
 it("Claude Code: in the background it works on after its call is 'completed', until it hands back", () => {
   let t = run([...claudeStart("A", "Reader A"), ...claudeStart("B", "Reader B"), ...background("A"), ...background("B"), said("I started "), claudeStep("r1", "A"), said("two.")]);
   expect(states(t)).toEqual([["Reader A", "Working"], ["Reader B", "Working"]]);

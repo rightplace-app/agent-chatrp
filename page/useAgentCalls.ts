@@ -69,7 +69,7 @@ export interface Used { id: string; chatId: string; used: number; budget: number
 
 /** Whether sub-agents of the last turn that outlive it still work, or may: one of their steps runs, or something came just now. */
 function goesOnAlone(transcript: Transcript, lastAt: number): boolean {
-  const agents = agentsNow(transcript).filter((item) => item.agent.outlives);
+  const agents = agentsNow(transcript).filter((item) => item.agent.outlives || item.agent.background);
   return agents.some((item) => agentWorks(transcript, item)) || (agents.length > 0 && Date.now() - lastAt < QUIET_MS);
 }
 

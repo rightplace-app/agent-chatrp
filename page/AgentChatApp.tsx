@@ -910,6 +910,9 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
     if (folded.has(c.id)) return [{ ...row(c), toggle: "closed" as const, flyout: children.map(row) }];
     return [{ ...row(c), toggle: "open" as const }, ...children.map((child) => ({ ...row(child), indent: 1 }))];
   };
+  // An agent's chat opened from the menu beside a folded chat has no row of its own: the folded one is marked too.
+  const foldedParent = chats.find((c) => c.id === selected)?.parentChatId;
+  const marked = selected ? [selected, ...(foldedParent && folded.has(foldedParent) ? [foldedParent] : [])] : [];
   const model: SidebarModel = useMemo(() => ({
     body: [
       {
@@ -917,7 +920,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
         actions: [{ type: "button", id: "new-chat", icon: "Plus", label: "New chat" }],
         emptyText: listReady ? "No chats yet." : "Loading chats…",
         content: {
-          type: "list", id: "chats-list", selected: selected ? [selected] : [],
+          type: "list", id: "chats-list", selected: marked,
           items: !listReady ? [] : activeChats.flatMap(rows),
         },
       },
