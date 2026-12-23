@@ -122,11 +122,6 @@ export function ContextGauge({ state, agentId, model, waitProblem, onCommand }: 
             <span className="min-w-0 wrap-anywhere">{running ? "Compact after this turn" : "Compact session"}</span>
           </DropdownMenuItem>
         )}
-        {claude && commands.some((c) => c.name === "context") && (
-          <DropdownMenuItem className="comp-agent-chat-context__ask mt-1 justify-center" disabled={!canAsk} onSelect={() => onCommand("context")}>
-            <span className="min-w-0 wrap-anywhere">Ask what fills it</span>
-          </DropdownMenuItem>
-        )}
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -135,7 +130,10 @@ export function ContextGauge({ state, agentId, model, waitProblem, onCommand }: 
 function Details({ used, size, percent, said, width, report, compacted }: Fill & { said: string; width: string; report: ContextReport | null; compacted?: Compaction }) {
   // The parts are drawn against the same size as the percent above them. From before a compaction they are no longer true.
   const old = !!compacted && !(report?.at && report.at > compacted.at);
-  const parts = size !== null && !old ? report?.rows ?? [] : [];
+  const told = size !== null && !old ? report?.rows ?? [] : [];
+  const since = (used ?? 0) - told.reduce((sum, p) => sum + p.tokens, 0);
+  // The report is no button here: Claude Code keeps its answer to /context in the chat (34K tokens were measured).
+  const parts = told.length && since > (used ?? 0) * 0.02 ? [...told, { name: "Since then", tokens: since }] : told;
   const left = report?.compactsAt != null && used !== null ? report.compactsAt - used : null;
   return (
     <div className="comp-agent-chat-context__details px-1 pt-0.5">

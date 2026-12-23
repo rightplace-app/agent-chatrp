@@ -95,6 +95,9 @@ test("Claude Code's report gives the parts in the context and the auto-compact p
   expect(text).toContain("3% used34.7K / 1M");
   expect(text).toContain("332.3K until auto-compact");
   expect(text).not.toContain("deferred");
+  // What came after the report is told apart, and asking again is left to the person: it costs context.
+  expect(text).toContain("Since then11.4K");
+  expect(screen.getAllByRole("menuitem").map((b) => b.textContent)).toEqual(["Compact session"]);
 });
 
 const optionsOf = (currentValue: string) => [{ id: "model", name: "Model", category: "model", currentValue, options: [{ value: "a", name: "A" }, { value: "b", name: "B" }] }];
