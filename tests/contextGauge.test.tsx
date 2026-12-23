@@ -4,7 +4,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { ContextGauge, compactCommand, fillOf, lastContextReport, percentText, readContextReport, tokens } from "../page/ContextGauge.js";
 import { ChatLog } from "../page/acp/chatLog.js";
-import { emptyTranscript, type ChatItem, type Usage } from "../page/acp/transcript.js";
+import { compactionOf, emptyTranscript, type ChatItem, type Usage } from "../page/acp/transcript.js";
 import type { SessionState } from "../page/acp/session.js";
 
 // The menu itself is checked in the browser (pane-width); here its content is always open.
@@ -126,4 +126,24 @@ test("a chat that is opened again is as full as before; a new conversation is no
   expect(reopened("session/load", "a", { used: 0, size: 1000000 })).toMatchObject({ used: 55240 });
   expect(reopened("session/load", "a", { used: 70000, size: 1000000 })).toMatchObject({ used: 70000 });
   expect(reopened("session/new", "a")).toBeNull();
+});
+
+test("a compaction is told in the provider's numbers and takes the older parts away", () => {
+  const compact = (rawOutput?: object) => ({ sessionUpdate: "tool_call_update", toolCallId: "c", ...(rawOutput ? { rawOutput } : {}), _meta: { claudeCode: { toolName: "compact" } } });
+  expect(compactionOf(compact({ preTokens: 99_614, postTokens: 24_575 }), 7)).toEqual({ at: 7, before: 99_614, after: 24_575 });
+  expect(compactionOf(compact(), 7)).toBeNull();
+  expect(compactionOf({ ...compact({ preTokens: 5, postTokens: 1 }), _meta: {} }, 7)).toBeNull();
+  const now = Date.now();
+  const shown = (compactedAt?: number) => {
+    cleanup();
+    const s = state({ used: 24_575, size: 1_000_000 }, { items: [{ id: "u", kind: "user", text: "/context" }, { id: "a", kind: "agent", text: REPORT, at: now - 60_000 }] });
+    if (compactedAt) s.transcript.compacted = { at: compactedAt, before: 99_614, after: 24_575 };
+    return render(<ContextGauge state={s} agentId="claude-code" onCommand={() => {}} />).container.textContent!;
+  };
+  expect(shown()).toContain("Messages");
+  expect(shown(now - 120_000)).toContain("Messages");
+  const text = shown(now);
+  expect(text).not.toContain("Messages");
+  expect(text).toContain("Compacted just now: 99.6K to 24.6K");
+  expect(text).toContain("342.4K until auto-compact");
 });

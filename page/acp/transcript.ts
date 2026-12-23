@@ -25,6 +25,9 @@ export type ChatItem =
   | { id: string; kind: "plan"; entries: { content: string; status: string; priority?: string }[] }
   | { id: string; kind: "notice"; text: string; tone: "info" | "error" };
 
+/** The last time the provider made the conversation smaller, in its own numbers. */
+export interface Compaction { at: number; before: number; after: number }
+
 export interface Usage { used: number; size: number; cost?: { amount: number; currency: string } }
 
 /**
@@ -36,6 +39,7 @@ export interface Cursor { id: string; fork: boolean; rewind: boolean; after?: st
 export interface Transcript {
   items: ChatItem[];
   usage: Usage | null;
+  compacted?: Compaction;
   /** The provider's slash commands; `hint` describes the input a command takes, if any. */
   commands: { name: string; description: string; hint?: string | null }[];
   currentModeId: string | null;
@@ -391,6 +395,13 @@ function applyItems(items: ChatItem[], update: Json, at?: number): ChatItem[] | 
     default:
       return null;
   }
+}
+
+/** Claude Code's report of a finished compaction (`rawOutput` of its "compact" tool call), else null. */
+export function compactionOf(update: Json, at: number): Compaction | null {
+  const tool = ((update._meta as Json | undefined)?.claudeCode as Json | undefined)?.toolName;
+  const { preTokens, postTokens } = (update.rawOutput ?? {}) as { preTokens?: unknown; postTokens?: unknown };
+  return tool === "compact" && typeof preTokens === "number" && typeof postTokens === "number" && postTokens > 0 ? { at, before: preTokens, after: postTokens } : null;
 }
 
 /**

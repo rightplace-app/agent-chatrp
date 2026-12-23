@@ -6,7 +6,7 @@
  * the open permission requests without talking to each other. Pure: no I/O.
  */
 import { errorText, type RpcError } from "./rpc.js";
-import { addNotice, addUserPrompt, addUserText, applyUpdate, emptyTranscript, interruptTools, keepAgents, keepTimes, type Attachment, type SessionModels, type Transcript } from "./transcript.js";
+import { addNotice, addUserPrompt, addUserText, applyUpdate, compactionOf, emptyTranscript, interruptTools, keepAgents, keepTimes, type Attachment, type SessionModels, type Transcript } from "./transcript.js";
 
 export interface LogEntry { seq: number; at: number; dir: "start" | "in" | "out" | "exit"; text: string; cut?: boolean }
 
@@ -60,8 +60,8 @@ export class ChatLog {
   unknownRequests: { rpcId: number | string; method: string }[] = [];
 
   private shown: Transcript = emptyTranscript();
-  /** How full the context was before a reload, and the model that was measured for. */
-  private before: { usage: Transcript["usage"]; model: string | null } | null = null;
+  /** What was known of the context before a reload, and the model it was measured for. */
+  private before: (Pick<Transcript, "usage" | "compacted"> & { model: string | null }) | null = null;
   /** The conversation the agent replays while `session/load` runs. */
   private replay: Transcript | null = null;
   private readonly requests = new Map<string, OpenRequest>();
@@ -180,10 +180,10 @@ export class ChatLog {
       this.opening = "opening";
       this.openError = null;
       // The same conversation is as full as before, and not every provider says so again.
-      this.before = method === "session/load" && this.shown.usage?.used ? { usage: this.shown.usage, model: modelOf(this.shown) } : null;
+      this.before = method === "session/load" ? { usage: this.shown.usage, compacted: this.shown.compacted, model: modelOf(this.shown) } : null;
       if (method === "session/load") this.replay = emptyTranscript();
       else if (this.shown.items.some((item) => item.kind === "user")) {
-        this.shown = { ...addNotice(this.shown, "This agent cannot reopen an earlier conversation, so this is a new one."), usage: null };
+        this.shown = { ...addNotice(this.shown, "This agent cannot reopen an earlier conversation, so this is a new one."), usage: null, compacted: undefined };
       }
     }
     if (method === "session/prompt") {
@@ -212,6 +212,8 @@ export class ChatLog {
         const from = (message.params as Json).sessionId;
         const other = typeof from === "string" && this.sessionId !== null && from !== this.sessionId ? from : undefined;
         this.update((t) => applyUpdate(t, update, at, other));
+        const compacted = this.replay || other ? null : compactionOf(update, this.lastAt);
+        if (compacted) this.update((t) => ({ ...t, compacted }));
       }
       return null;
     }
@@ -252,10 +254,11 @@ export class ChatLog {
         configOptions: (result?.configOptions as unknown[] | null | undefined) ?? this.shown.configOptions,
         models: readModels(result?.models) ?? this.shown.models,
       };
-      if (this.before && !this.shown.usage?.used) {
-        const { usage, model } = this.before;
+      if (this.before) {
+        const { usage, compacted, model } = this.before;
+        this.shown = { ...this.shown, compacted };
         // Another model has another size, which is unknown until the provider reports it.
-        this.shown = { ...this.shown, usage: usage && modelOf(this.shown) !== model ? { ...usage, size: 0 } : usage };
+        if (usage?.used && !this.shown.usage?.used) this.shown.usage = modelOf(this.shown) === model ? usage : { ...usage, size: 0 };
       }
       this.before = null;
     } else if (method === "session/prompt") {

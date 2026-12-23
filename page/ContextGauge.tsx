@@ -1,7 +1,7 @@
 import { useRef } from "react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@rightplace/ui";
 import type { SessionState } from "./acp/session.js";
-import type { ChatItem, Usage } from "./acp/transcript.js";
+import type { ChatItem, Compaction, Usage } from "./acp/transcript.js";
 import { useAgo } from "./ago.js";
 
 /** "497.9K", "1M", "812": at most one decimal. */
@@ -111,12 +111,12 @@ export function ContextGauge({ state, agentId, model, waitProblem, onCommand }: 
         <button type="button" className="comp-agent-chat-context flex h-8 shrink-0 items-center rounded-lg px-1.5 hover:bg-foreground/5 data-[state=open]:bg-foreground/5"
           aria-label={`Context: ${said}`} title={`Context: ${said}`}>
           <span className={`comp-agent-chat-context__pill block h-2 w-7 overflow-hidden rounded-full border border-foreground/70 ${percent === null ? "border-dashed" : ""}`}>
-            {percent !== null && <span className={`comp-agent-chat-context__fill block h-full ${percent >= 90 ? "bg-destructive" : "bg-foreground/70"}`} style={{ width }} />}
+            {percent !== null && <span className={`comp-agent-chat-context__fill block h-full ${percent >= 90 ? "bg-destructive" : "bg-foreground/70"}`} style={{ width: `max(4px, ${width})` }} />}
           </span>
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent side="top" align="end" collisionPadding={4} className="comp-agent-chat-context__popup w-72 max-w-[calc(100vw-8px)] p-2">
-        <Details used={used} size={size} percent={percent} said={said} width={width} report={claude ? lastContextReport(state.transcript.items) : null} />
+        <Details used={used} size={size} percent={percent} said={said} width={width} report={claude ? lastContextReport(state.transcript.items) : null} compacted={state.transcript.compacted} />
         {compact && (
           <DropdownMenuItem className="comp-agent-chat-context__compact mt-2 justify-center border border-border" disabled={!canAsk} onSelect={() => onCommand(compact)}>
             <span className="min-w-0 wrap-anywhere">{running ? "Compact after this turn" : "Compact session"}</span>
@@ -132,9 +132,10 @@ export function ContextGauge({ state, agentId, model, waitProblem, onCommand }: 
   );
 }
 
-function Details({ used, size, percent, said, width, report }: Fill & { said: string; width: string; report: ContextReport | null }) {
-  // The parts are drawn against the same size as the percent above them.
-  const parts = size !== null ? report?.rows ?? [] : [];
+function Details({ used, size, percent, said, width, report, compacted }: Fill & { said: string; width: string; report: ContextReport | null; compacted?: Compaction }) {
+  // The parts are drawn against the same size as the percent above them. From before a compaction they are no longer true.
+  const old = !!compacted && !(report?.at && report.at > compacted.at);
+  const parts = size !== null && !old ? report?.rows ?? [] : [];
   const left = report?.compactsAt != null && used !== null ? report.compactsAt - used : null;
   return (
     <div className="comp-agent-chat-context__details px-1 pt-0.5">
@@ -163,8 +164,13 @@ function Details({ used, size, percent, said, width, report }: Fill & { said: st
         </div>
       )}
       {left !== null && left > 0 && <div className="comp-agent-chat-context__auto mt-2 opacity-70">{tokens(left)} until auto-compact</div>}
+      {compacted && <Compacted {...compacted} />}
     </div>
   );
+}
+
+function Compacted({ at, before, after }: Compaction) {
+  return <div className="comp-agent-chat-context__compacted mt-1 opacity-70">Compacted {useAgo(at)}: {tokens(before)} to {tokens(after)}</div>;
 }
 
 function Asked({ at }: { at: number }) {
