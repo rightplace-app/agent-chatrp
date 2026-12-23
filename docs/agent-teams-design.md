@@ -262,7 +262,7 @@ This is the honest form of idea 1: the agent's name, character, skills and notes
 working memory of one conversation is carried as a note, and some of it is lost. The interface says "continued", not
 "switched".
 
-**Notes (memory).** Like Hermes: loaded at the start of a chat, not changed under a running chat. An agent adds a note
+**Notes.** Like Hermes: loaded at the start of a chat, not changed under a running chat. An agent adds a note
 with a tool (`remember`); the person sees every note in the agent's page and can edit or delete it. A size limit
 (8,000 characters) keeps it from growing into every prompt. Search over older chats goes through Core's Memory and the
 RightPlace tools, not through the notes.
@@ -373,18 +373,18 @@ until phase 3.
 
 Decided by the owner: an agent is made in an Applet of its own, one agent is one Resource, "agent" is registered as an
 Applet Data Type whose value is only the agent's address, the agent can be shared with other people while chats cannot,
-the memory an agent has on one device is a different thing from the agent's own memory, sign-ins are never shared, and
+the notes an agent wrote on one device are a different thing from the agent's own notes, sign-ins are never shared, and
 opening an agent shows only the opener's own chats.
 
 **The two Applets**
 
 | | Agent Applet (new: `@rightplace/agent`, shown as "Agents") | Agent Chat (`@rightplace/agent-chat`) |
 |---|---|---|
-| Owns | The agent: name, picture, role, instructions, skills, the agent's own memory, default provider, model and mode, fallback provider | Chats, their journals, queues, worktrees, the messages between chats |
+| Owns | The agent: name, picture, role, instructions, skills, the agent's own notes, default provider, model and mode, fallback provider | Chats, their journals, queues, worktrees, the messages between chats |
 | Unit | One agent = one Resource, type `rightplace.agent.agent` (rule 67) | One chat |
 | Kept | The Resource's folder in the project (relative path, rule 16) | `chats.db`, this device only |
 | Shared | Yes, as a Resource is shared | Never |
-| Page | The agent: edit it, see its memory, see the chats it took part in on this device | The chats |
+| Page | The agent: edit it, see its notes, see the chats it took part in on this device | The chats |
 
 **What is in an agent's folder** (all of it shared with the Resource):
 
@@ -394,7 +394,7 @@ opening an agent shows only the opener's own chats.
 | `agent.json` | Name, role, default provider id, model, mode, fallback provider id. Names only: no key, token or sign-in (rule 86) |
 | `instructions.md` | The instructions |
 | `skills/` | The skill files themselves, not paths on one person's computer, so they exist for everyone the agent is shared with |
-| `memory.md` | The agent's own memory (below) |
+| `notes.md` | The agent's own notes (below) |
 
 Which files are synced is the Agent Applet's own declaration (rule 68). This design proposes no change to sync.
 
@@ -414,23 +414,38 @@ Calls between the two Applets go by canonical method names with their scopes dec
 `agentResourceId` (in place of `agentProfileId` of 5.1). An agent whose Resource was deleted or unshared leaves its
 chats readable; calling it again is refused with that reason.
 
-**Two memories**
+**Notes are not Memory (owner, 2026-12-22).** The owner asked whether the memory on an agent's page is RightPlace's Memory
+and wanted the two kept clearly apart. The word "memory" is used only for RightPlace's Memory; what an agent carries is
+its **notes**.
 
-| | The agent's own memory | The agent's memory on this device |
+| | An agent's notes | RightPlace's Memory |
 |---|---|---|
-| Where | `memory.md` in the Resource | The Agent Applet's device-only store, keyed by the Resource id |
+| What | A short list of what the agent must always know | A large store, in silos, gathered from many Applets |
+| Used | Read whole at every call | Searched when something is needed |
+| Belongs to | The agent, or this computer (below) | The silo |
+
+Not built, for phase 2: an agent can be given silos to search. The person picks them on the agent's page (`agent.json`
+`silos`, ids only), and the agent gets search as a tool. The choice has to be a limit that holds where the search runs,
+by the chat that calls, not a line in the agent's instructions; whether Memory can do that today has not been checked.
+Notes and silos never copy into each other by themselves.
+
+**Two kinds of notes**
+
+| | The agent's own notes | The agent's notes on this device |
+|---|---|---|
+| Where | `notes.md` in the Resource | The Agent Applet's device-only store, keyed by the Resource id |
 | Shared | Yes | Never: no sync, no export with the agent |
-| Who writes | A person, by an explicit act: editing it on the agent's page, or "Add to the agent's memory" on one device note | The agent, with `remember`, in any chat on this device |
+| Who writes | A person, by an explicit act: editing it on the agent's page, or "Add to <name>'s notes" on one device note | The agent, with `remember`, in any chat on this device |
 | Can an agent write it | No. No method writes it for a caller that is a chat | Yes |
 | Each entry shows | Who added it and when | Which chat wrote it and when |
 | Loaded at a call | First, under a heading that says these are notes from the people who share this agent | After it, under "your notes on this computer" |
 | Limit | 8,000 characters together; beyond it the oldest device notes are left out and the page says so | |
 
 Reasons for the split: a note an agent writes in a private chat must not reach other people without the person
-choosing it, and text another person (or their agent) wrote must not be able to arrive in my agent's memory by itself
+choosing it, and text another person (or their agent) wrote must not be able to arrive in my agent's notes by itself
 and steer it.
 
-**What sharing an agent means for safety.** Instructions, skills and the agent's own memory are text written by other
+**What sharing an agent means for safety.** Instructions, skills and the agent's own notes are text written by other
 people that my agent will follow on my computer. Three limits hold: only people with an editing role on the Resource
 can change them; permission requests are still answered only by me (rule 65); and when any of the three changed since
 this device last called the agent, the call's card says "Changed since you last used it" with what changed, before the
@@ -481,7 +496,7 @@ Each phase is useful alone. "Check" is through the real app on 라코인, in Dev
 | **2. The chat's model calls agents** | Let the chat's own model call agents and exchange messages with them, inside limits; see cost and budget; stop everything | The methods as `tools[]`, `mcp: ["rightplace"]` at start, a skill that teaches them, caller check, limits and pause, cost sums | None expected; verify that `caller().agent.conversation` is the chat id | A chat told "split this into two parts and give them to Kai and Noor": the agents appear, limits pause at a low test budget, Stop all ends every process, a called agent's attempt to call another is refused |
 | **3. Temporary agents** | See the sub-agents a provider starts by itself in the same list and the same cards, read-only | Group Claude Code's nested steps by `parentToolUseId`; read Codex's `subagent_update`; one row for an opaque call; the read-only pane | None | Tell Claude Code to start three sub-agents: three temporary rows with their steps and tokens, finished rows stay; the same request on Codex and on Antigravity shows what each reports and nothing more |
 | **4. Review rounds and teams** | Put one question to several agents and get a decision, inside a chat; save a set of agents as a team and call it by one name | Round state machine (independent, cross-reading, decision), the round block; team records, `@team` | None | A round of three providers on a real design question decided by the person; then decided by the chat; stop at the turn limit |
-| **5. Memory and handover** | Agents keep notes across calls; continue a called agent's work with another provider | `remember`, notes in the identity text, notes editor; handover summary and journal fallback; rpid in the handover | None | Teach an agent a fact in one chat, call it from another chat on another provider, ask for it; hand a half-done task from Claude Code to Antigravity |
+| **5. Notes and handover** | Agents keep notes across calls; continue a called agent's work with another provider | `remember`, notes in the identity text, notes editor; handover summary and journal fallback; rpid in the handover | None | Teach an agent a fact in one chat, call it from another chat on another provider, ask for it; hand a half-done task from Claude Code to Antigravity |
 
 
 ## 8. Decisions for the owner
@@ -492,7 +507,7 @@ Each phase is useful alone. "Check" is through the real app on 라코인, in Dev
 | B | "One agent across providers" means: same name, instructions, skills and notes, and the conversation is carried by a handover note, shown as "continued". Decided 2026-12-22 | Decided |
 | C | Debates only as a review round with a fixed number of turns and one decider; no open room, no swarm without a lead. Decided 2026-12-22: the chat that asked decides, and the person can step in | Decided |
 | D | Agents may start other agents only as the lead of a run the person started, from that run's roster, two levels, four at once; only the person answers permission requests. Decided 2026-12-22 | Decided |
-| E | Decided 2026-12-22: the agent is a Resource of its own Applet and a data type whose value is its address; shared as a Resource; two memories; chats and sign-ins never shared (5.7) | Decided |
+| E | Decided 2026-12-22: the agent is a Resource of its own Applet and a data type whose value is its address; shared as a Resource; two kinds of notes; chats and sign-ins never shared (5.7) | Decided |
 | F | Decided 2026-12-22: the new Applet is `@rightplace/agent`, shown as "Agents" | Decided |
 
 Not asked, because they follow from existing rules: credentials stay on the computer (rule 86); the new message table

@@ -20,9 +20,9 @@ const A = "@rightplace/agent-chat.";
 function core(answer: (agentId: string, text: string, message: Json, emit: (line: object) => void) => string | null, capabilities: Json = {}) {
   const chats: Json[] = [], calls: Json[] = [], queue: Json[] = [], notes: Json[] = [], prompts: { agentId: string; text: string; key: string }[] = [], opened: Json[] = [], chosen: string[] = [];
   const agents: Json[] = [
-    { resourceId: "a-kai", name: "Kai", role: "Builds", color: "#0d9488", provider: "antigravity", model: null, mode: null, worktree: false, instructions: "Small changes.", memory: [], skills: [], notes: [] },
-    { resourceId: "a-noor", name: "Noor", role: null, color: "#db2777", provider: "opencode", model: null, mode: null, worktree: false, instructions: "", memory: [], skills: [], notes: [] },
-    { resourceId: "a-new", name: "Newbie", role: null, color: "#000000", provider: null, model: null, mode: null, worktree: false, instructions: "", memory: [], skills: [], notes: [] },
+    { resourceId: "a-kai", name: "Kai", role: "Builds", color: "#0d9488", provider: "antigravity", model: null, mode: null, worktree: false, instructions: "Small changes.", notes: [], skills: [], deviceNotes: [] },
+    { resourceId: "a-noor", name: "Noor", role: null, color: "#db2777", provider: "opencode", model: null, mode: null, worktree: false, instructions: "", notes: [], skills: [], deviceNotes: [] },
+    { resourceId: "a-new", name: "Newbie", role: null, color: "#000000", provider: null, model: null, mode: null, worktree: false, instructions: "", notes: [], skills: [], deviceNotes: [] },
   ];
   const runs = new Map<string, { agentId: string; running: boolean; entries: Json[] }>();
   const listeners = new Set<{ event: string; handler: (p: unknown) => void }>();

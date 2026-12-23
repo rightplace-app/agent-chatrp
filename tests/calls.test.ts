@@ -5,12 +5,12 @@ import type { ChatItem } from "../page/acp/transcript.js";
 
 const agent: SavedAgent = {
   resourceId: "a", name: "Mira", role: "Plans the work.", color: "#000", provider: "claude-code", model: null, mode: null, worktree: false,
-  instructions: "Be brief.", memory: ["Tests run with pnpm test."], notes: [{ text: "Staging is inv_stage." }],
+  instructions: "Be brief.", notes: ["Tests run with pnpm test."], deviceNotes: [{ text: "Staging is inv_stage." }],
   skills: [{ name: "Review", description: "How we review", path: "/p/SKILL.md" }, { name: "Lost", description: "", path: null }],
 };
 
 describe("identity", () => {
-  it("says who the agent is, with its skills and both memories apart", () => {
+  it("says who the agent is, with its skills and both kinds of notes apart", () => {
     const text = identityText(agent);
     expect(text.startsWith("You are Mira. Plans the work.\n\nBe brief.")).toBe(true);
     expect(text).toContain("- Review: How we review (/p/SKILL.md)");

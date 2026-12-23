@@ -11,7 +11,7 @@ Builds: Agents Applet build, Agent Chat Applet build (Dev mode on 라코인).
 3. See it as a card in the calling chat and as a row under it in the sidebar; answer its permission requests there;
    open its chat and write to it.
 4. Its report comes back into the calling chat, whose own model then goes on with it.
-5. Open an agent and see its own memory, its notes on this computer, and the chats it took part in here.
+5. Open an agent and see its own notes, its notes on this computer, and the chats it took part in here.
 
 ## 2. Decisions taken here (mine; each can be changed)
 
@@ -24,21 +24,21 @@ Builds: Agents Applet build, Agent Chat Applet build (Dev mode on 라코인).
 | P5 | Each request carries a marker with its id. The report is what the agent said after that marker up to the next message | It survives a reload, a second window and the provider's replay; no counting of turns |
 | P6 | The report is stored in Agent Chat's device database when the turn ends; one page wins each step by a conditional update | Two windows must not deliver twice |
 | P7 | An agent writes a note by ending its answer with a line `Remember: ...`; the page stores it through `@rightplace/agent.remember` | Works with all eight providers without tools |
-| P8 | Only a person changes an agent. `save`, `saveSkill`, `deleteSkill`, `setMemory` refuse a caller that is an agent; `remember` is open to agents | Section 5.7 |
+| P8 | Only a person changes an agent. `save`, `saveSkill`, `deleteSkill`, `setNotes` refuse a caller that is an agent; `remember` is open to agents | Section 5.7 |
 | P9 | The agent's name is its Resource's name | One owner of the name |
 | P10 | Sharing an agent with other people is **not** in this phase: the files are laid out for it, the sync declaration and "changed since you last used it" come with the sharing step | It needs its own two-device acceptance |
 
 ## 3. Agents Applet (`../agent`, `@rightplace/agent`, type `rightplace.agent.agent`)
 
 Folder of an agent (`rightplace/agents/{slug}`): `agent.json` `{role,color,provider,model,mode,worktree}`,
-`instructions.md`, `memory.md` (one `- ` line per entry), `skills/<id>/SKILL.md`. A missing or unreadable `agent.json`
+`instructions.md`, `notes.md` (one `- ` line per entry), `skills/<id>/SKILL.md`. A missing or unreadable `agent.json`
 reads as the defaults; a missing file as empty. Device notes: database `device` (`deviceOnly`), table `notes`.
 
 | Method | Scope, reach | Result |
 |---|---|---|
 | `list {projectId}` | `agent:read`, global | Each agent of the project: id, name, role, color, provider, model |
-| `get {resourceId}` | `agent:read` | All of one agent, skills with their absolute paths, memory and notes |
-| `save`, `setMemory`, `saveSkill`, `deleteSkill` | `agent:write`, person only (P8) | |
+| `get {resourceId}` | `agent:read` | All of one agent, skills with their absolute paths, its own notes and those of this computer |
+| `save`, `setNotes`, `saveSkill`, `deleteSkill` | `agent:write`, person only (P8) | |
 | `remember {text,chatId?,chatTitle?}`, `deleteNote` | `agent:write` | Device notes; at most 200, 1,000 characters each |
 | `listProviders {projectId}` | `agent:read`, global | Providers, and the models and modes Agent Chat has seen for each |
 | `listChats {projectId,agentId}` | `agent:read`, global | This computer's chats of the agent, from every Agent Chat of the project |

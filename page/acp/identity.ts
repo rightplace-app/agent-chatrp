@@ -9,19 +9,22 @@
 export interface SavedAgent {
   resourceId: string; name: string; role: string | null; color: string;
   provider: string | null; model: string | null; mode: string | null; worktree: boolean;
-  instructions: string; memory: string[];
+  instructions: string;
+  /** Its own, which belong to the agent. */
+  notes: string[];
   skills: { name: string; description: string; path: string | null }[];
-  notes: { text: string }[];
+  /** What it wrote down on this computer. */
+  deviceNotes: { text: string }[];
 }
 
-/** Both memories together, at most; the oldest notes of this computer are left out first. */
-export const MAX_MEMORY_CHARS = 8000;
+/** Both kinds of notes together, at most; the oldest notes of this computer are left out first. */
+export const MAX_NOTES_CHARS = 8000;
 
 const bullets = (lines: readonly string[]) => lines.map((line) => `- ${line}`).join("\n");
 
-/** The newest notes that fit beside the agent's own memory, oldest first. */
-export function notesThatFit(memory: readonly string[], notes: readonly string[]): string[] {
-  let room = MAX_MEMORY_CHARS - bullets(memory).length;
+/** The newest notes of this computer that fit beside the agent's own, oldest first. */
+export function notesThatFit(own: readonly string[], notes: readonly string[]): string[] {
+  let room = MAX_NOTES_CHARS - bullets(own).length;
   const kept: string[] = [];
   for (const note of [...notes].reverse()) {
     room -= note.length + 3;
@@ -36,9 +39,9 @@ export function identityText(agent: SavedAgent): string {
   if (agent.instructions.trim()) parts.push(agent.instructions.trim());
   const skills = agent.skills.filter((skill) => skill.path);
   if (skills.length) parts.push(`Your skills. Read a skill's file before you use it:\n${bullets(skills.map((s) => `${s.name}${s.description ? `: ${s.description}` : ""} (${s.path})`))}`);
-  if (agent.memory.length) parts.push(`Your memory, kept by the people you work for:\n${bullets(agent.memory)}`);
-  const notes = notesThatFit(agent.memory, agent.notes.map((note) => note.text));
-  if (notes.length) parts.push(`Your own notes from earlier chats on this computer:\n${bullets(notes)}`);
+  if (agent.notes.length) parts.push(`Your notes, kept by the people you work for:\n${bullets(agent.notes)}`);
+  const notes = notesThatFit(agent.notes, agent.deviceNotes.map((note) => note.text));
+  if (notes.length) parts.push(`What you wrote down in earlier chats on this computer:\n${bullets(notes)}`);
   parts.push([
     "How you work here:",
     "- You are called from another chat. The last message you write is your report; it goes back to that chat. Say what you did, what you found and what you did not check.",
