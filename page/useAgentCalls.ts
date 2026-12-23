@@ -17,7 +17,7 @@ const LOOK_MS = 5_000;
 /** How often the agents are asked for again while they cannot be read (their Applet is not there yet, or not allowed yet). */
 const RETRY_MS = 15_000;
 
-export interface SavedAgentRow { resourceId: string; name: string; role: string | null; color: string | null; provider: string | null }
+export interface SavedAgentRow { resourceId: string; name: string; role: string | null; color: string | null; provider: string | null; portrait?: string | null }
 export interface CallChat {
   id: string; agentId: string; title: string; cwd?: string | null; archivedAt?: number | null;
   parentChatId?: string | null; profile?: AgentProfile | null; identity?: string | null;

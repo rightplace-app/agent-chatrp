@@ -3,6 +3,7 @@ import { useRef } from "react";
 import { afterEach, expect, it } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { AgentTip, MentionsContext, MentionText } from "../page/AgentMentions";
+import { AgentFace, LooksContext } from "../page/AgentCallCards";
 import { agentMentions } from "../page/acp/calls";
 
 afterEach(() => cleanup());
@@ -33,4 +34,15 @@ it("marks a sent agent and shows what it is under the pointer", () => {
   expect(screen.getByRole("tooltip").textContent).toContain("Agent on Antigravity");
   fireEvent.mouseMove(screen.getByTestId("area"));
   expect(screen.queryByRole("tooltip")).toBeNull();
+});
+
+it("draws an agent as it looks now: its portrait, else its colour, else what the chat kept", () => {
+  const kept = { id: "r-kai", name: "Kai", color: "#7c3aed" };
+  const face = (look?: { color: string | null; portrait: string | null }) => {
+    cleanup();
+    return render(<LooksContext.Provider value={new Map(look ? [["r-kai", look]] : [])}><AgentFace profile={kept} /></LooksContext.Provider>).container.querySelector<HTMLElement>(".comp-agent-face")!;
+  };
+  expect(face({ color: "#0d9488", portrait: "data:image/jpeg;base64,QUJD" }).getAttribute("src")).toBe("data:image/jpeg;base64,QUJD");
+  expect(face({ color: "#0d9488", portrait: null }).style.background).toBe("rgb(13, 148, 136)");
+  expect(face().style.background).toBe("rgb(124, 58, 237)");
 });

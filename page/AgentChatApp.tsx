@@ -28,11 +28,11 @@ import { openGit, useGitState, type GitState } from "./git.js";
 import type { EntryList } from "./commands.js";
 import type { ContextDropTarget } from "./acp/contextChips.js";
 import { AgentTip, MentionsContext, type MentionedAgent } from "./AgentMentions.js";
-import { AgentFace, AgentStrip, CallsContext, PendingCalls, type CallsView, type ChatAgent } from "./AgentCallCards.js";
+import { AgentFace, AgentStrip, CallsContext, LooksContext, PendingCalls, type AgentLook, type CallsView, type ChatAgent } from "./AgentCallCards.js";
 import { calledAs, profileOf, useAgentCalls, type CallChat, type Prepared, type SavedAgentRow } from "./useAgentCalls.js";
 import { groupsOf, type AgentProfile } from "./acp/calls.js";
 import type { SavedAgent } from "./acp/identity.js";
-import { agentIcon } from "./agentIcon.js";
+import { agentIcon, usePortraitIcons } from "./agentIcon.js";
 import { agentDrop, type AgentDrop } from "./agentDrop.js";
 
 const A = "@rightplace/agent-chat";
@@ -875,10 +875,16 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
   const activeChats = chats.filter((c) => !c.archivedAt && !isChild(c));
   const archivedChats = chats.filter((c) => c.archivedAt);
   const waitingIn = (c: ChatRecord) => queueViews[c.id]?.rows.length ?? c.waiting ?? 0;
+  const looks = useMemo<ReadonlyMap<string, AgentLook>>(() => new Map(agentCalls.saved.map((a) => [a.resourceId, { color: a.color, portrait: a.portrait ?? null }])), [agentCalls.saved]);
+  const portraitIcons = usePortraitIcons(agentCalls.saved);
+  const iconOf = (profile: AgentProfile) => {
+    const portrait = portraitIcons.get(profile.id);
+    return portrait ? { iconImage: portrait } : agentIcon({ name: profile.name, color: looks.get(profile.id)?.color ?? profile.color });
+  };
   const askingIn = (c: ChatRecord): number => (states[c.id]?.permissions.length ?? 0) + (childrenOf.get(c.id) ?? []).reduce((sum, child) => sum + askingIn(child), 0);
   const row = (c: ChatRecord) => ({
     id: c.id, label: c.profile ? `${c.profile.name}: ${chatTitle(c)}` : chatTitle(c), trailing: waitingIn(c) ? `${waitingIn(c)} waiting` : ago(c.lastUsedAt), icon: "MessageSquare",
-    ...(c.profile ? agentIcon(c.profile) : { agentIcon: agentOf(c.agentId)?.icon ?? c.agentId }),
+    ...(c.profile ? iconOf(c.profile) : { agentIcon: agentOf(c.agentId)?.icon ?? c.agentId }),
     working: states[c.id]?.phase === "turn" || undefined,
     unread: (c.id !== selected && isUnread(c)) || undefined,
     count: askingIn(c) || undefined,
@@ -907,7 +913,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
       }] : []),
     ],
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }), [agents, chats, listReady, selected, states, archivedOpen, queueViews, folded]);
+  }), [agents, chats, listReady, selected, states, archivedOpen, queueViews, folded, looks, portraitIcons]);
 
   const onAction = useCallback((action: SidebarAction, host: SidebarHostMenuPresenter) => {
     if (action.type === "sectionAction" && action.id === "new-chat") newChat();
@@ -1035,6 +1041,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
   } : undefined;
 
   return (
+    <LooksContext.Provider value={looks}>
     <div className="comp-agent-chat-app @container relative flex h-full min-h-0 w-full min-w-0 overflow-hidden" style={APP_TEXT_SIZE}>
       {!hostSidebar && (
         <>
@@ -1231,6 +1238,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
         </form>
       </Modal>
     </div>
+    </LooksContext.Provider>
   );
 }
 

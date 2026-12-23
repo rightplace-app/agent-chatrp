@@ -15,10 +15,16 @@ export interface CallsView {
 }
 export const CallsContext = createContext<CallsView>({ profile: () => undefined, open: () => null });
 
-export function AgentFace({ profile, size = 20 }: { profile: Pick<AgentProfile, "name" | "color">; size?: number }) {
+/** How each agent of the project looks now, by its Resource; a chat keeps only the name and colour it was called with. */
+export interface AgentLook { color: string | null; portrait: string | null }
+export const LooksContext = createContext<ReadonlyMap<string, AgentLook>>(new Map());
+
+export function AgentFace({ profile, size = 20 }: { profile: Pick<AgentProfile, "name" | "color"> & { id?: string }; size?: number }) {
+  const look = useContext(LooksContext).get(profile.id ?? "");
+  if (look?.portrait) return <img className="comp-agent-face comp-agent-face--portrait shrink-0 rounded-md object-cover" src={look.portrait} alt="" draggable={false} style={{ width: size, height: size }} />;
   return (
     <span className="comp-agent-face flex shrink-0 items-center justify-center rounded-md font-semibold text-white" aria-hidden
-      style={{ background: profile.color || "#64748b", width: size, height: size, fontSize: Math.round(size * 0.6), lineHeight: 1 }}>
+      style={{ background: look?.color || profile.color || "#64748b", width: size, height: size, fontSize: Math.round(size * 0.6), lineHeight: 1 }}>
       {[...profile.name.trim()][0]?.toUpperCase() ?? "?"}
     </span>
   );

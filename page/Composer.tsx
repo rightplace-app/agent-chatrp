@@ -556,7 +556,7 @@ function ComposerMenu({ rows, kind, active, providerName, loading, emptyText, on
                 className={`comp-agent-chat-composer__menu-row flex cursor-default items-center gap-2 rounded-lg px-2 py-1.5 ${index === active ? "comp-agent-chat-composer__menu-row--active bg-foreground/10" : ""}`}
                 data-rp-id={row.key} data-rp-type="agent" data-rp-label={row.name}
                 onMouseMove={() => { if (index !== active) onHover(index); }} onClick={() => onChoose(index)}>
-                <AgentFace profile={{ name: row.name, color: row.color }} size={18} />
+                <AgentFace profile={{ id: row.resourceId, name: row.name, color: row.color }} size={18} />
                 <span className="comp-agent-chat-composer__menu-name max-w-full min-w-0 shrink-0 truncate font-medium">{row.name}</span>
                 <span className="comp-agent-chat-composer__menu-desc min-w-0 truncate opacity-70">{row.role}</span>
               </div>

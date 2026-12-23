@@ -149,7 +149,7 @@ export function AgentTip({ areaRef }: { areaRef: RefObject<HTMLElement | null> }
   return (
     <div role="tooltip" className="comp-agent-tip pointer-events-none absolute z-30 flex items-start gap-2 rounded-lg border border-border bg-popover px-2.5 py-2 text-popover-foreground shadow-lg"
       style={{ left: tip.left, bottom: tip.bottom, maxWidth: tip.width }}>
-      <AgentFace profile={{ name: agent.name, color: colorOf(agent) }} />
+      <AgentFace profile={{ id: agent.resourceId, name: agent.name, color: colorOf(agent) }} />
       <span className="comp-agent-tip__text min-w-0">
         <span className="comp-agent-tip__name block truncate font-medium">{agent.name}</span>
         <span className="comp-agent-tip__kind block truncate opacity-70">{agent.providerName ? `Agent on ${agent.providerName}` : "Agent"}</span>

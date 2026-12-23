@@ -390,7 +390,8 @@ opening an agent shows only the opener's own chats.
 
 | File | Content |
 |---|---|
-| `agent.json` | Name, picture, role, default provider id, model, mode, fallback provider id. Names only: no key, token or sign-in (rule 86) |
+| Database `agent`, table `portrait` | The portrait: a square of 256 pixels as a BLOB (owner, 2026-12-22). Not in the device-only database, so it goes with the agent when sharing is built |
+| `agent.json` | Name, role, default provider id, model, mode, fallback provider id. Names only: no key, token or sign-in (rule 86) |
 | `instructions.md` | The instructions |
 | `skills/` | The skill files themselves, not paths on one person's computer, so they exist for everyone the agent is shared with |
 | `memory.md` | The agent's own memory (below) |

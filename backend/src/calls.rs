@@ -13,7 +13,7 @@ const MAX_IN_ONE_MESSAGE: usize = 8;
 /// The agents of the project; none when the Agents Applet is not there.
 pub fn list_saved_agents(ctx: &Ctx, params: Value) -> R {
     let project = text(&params, "projectId")?;
-    match ctx.op("methods.invoke", json!({ "name": format!("{AGENTS}.list"), "params": { "projectId": project } })) {
+    match ctx.op("methods.invoke", json!({ "name": format!("{AGENTS}.list"), "params": { "projectId": project, "portraits": true } })) {
         Ok(listed) => Ok(json!({ "available": true, "agents": listed["agents"] })),
         Err(_) => Ok(json!({ "available": false, "agents": [] })),
     }
