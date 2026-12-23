@@ -12,9 +12,22 @@ const look = JSON.stringify({ textSize: Number(q.get("size") ?? 120), width: q.g
 // queue=1: messages wait, paused with the longest reason; git=1: the folder is in a repository with worktrees.
 const queued = (n: number, text: string, state = "queued", files = 0) => ({ id: "q" + n, state, createdAt: Date.now(), claimedAt: Date.now(), requestId: 1, startSeq: 1, message: { text, typed: text, attachments: Array.from({ length: files }, (_, i) => ({ id: "a" + i, name: "a.png" })) } });
 const queue = { paused: "turn:max_turn_requests", rows: [queued(1, "Sending this one", "sending"), queued(2, "Then run every test in the repository and fix what fails, one by one", "queued", 3), queued(3, "https://example.com/" + "a-long-address-without-a-break".repeat(6))] };
+// calls=: agents called from the chat: working, round (they have answered and the person looks), confirm, steps or done (a team).
+const calls = q.get("calls");
+const LONG = "averyveryveryverylongunbrokenidentifierwithoutanyspacesinitatallthatneverends_0123456789";
+const NAMES = ["Kai with a rather long name of an agent", "Mira", "Noor"];
+const answer = `I would keep the old export and add a second one beside it, since ${LONG} is read elsewhere.\n\n- one\n- two`;
+const step = (name: string, ...agents: string[]) => ({ name, readings: 1, agents: agents.map((agent) => ({ agent, part: `Look at ${LONG} and say what is wrong with it` })) });
+const plan = { id: "p", name: "Build, check and only then write it down", when: "New work", steps: [step("Make it, in small tested changes", "a0", "a1"), step(LONG, "a2")] };
+const run = calls && ["confirm", "steps", "done"].includes(calls) ? { token: "t", team: "k/team", name: "The team for features of the second kind", leader: "k/a2", members: NAMES.map((name, i) => ({ id: "a" + i, name, role: null })), plans: [plan, { ...plan, id: "p2", name: "Look only" }], phase: calls, plan, isNew: calls !== "steps", why: `None of the plans fits ${LONG}.`, judged: calls === "done" ? ["useful, and it found the hole in the old export before it was built", LONG] : undefined, result: "It works." } : null;
+const calling = (i: number, state: string, more: object = {}) => ({ id: "call" + i, groupId: "g", parentChatId: "c1", chatId: "k" + (i % 3), agent: "k/a" + (i % 3), madeBy: "person", request: "Look at it", text: `@Kai with a rather long name of an agent look at ${LONG}`, state, report: state === "reported" ? answer : null, createdAt: Date.now() - 90000, claimedAt: Date.now() - 90000, stage: 1, readings: 2, decider: "person", team: run, step: 0, ...more });
+const rows = !calls ? [] : run ? [calling(2, "reported"), ...(calls === "confirm" ? [] : [calling(0, "reported", { step: 1 }), calling(1, calls === "done" ? "reported" : "failed", { step: 1, report: "Error: " + LONG }), calling(5, calls === "done" ? "reported" : "running", { step: 2 })])].map((c) => ({ ...c, delivered: calls === "done" }))
+  : [0, 1, 2].map((i) => calling(i, calls === "round" ? "reported" : "running", calls === "round" ? { stage: 3 } : {}));
+if (calls) chats.push(...NAMES.map((name, i) => ({ ...chats[0]!, id: "k" + i, title: "Look at it", parentChatId: "c1", profile: { id: "k/a" + i, name, color: "#0d9488" } }) as (typeof chats)[0]));
 const extra: Record<string, () => Promise<unknown>> = {
   [A + "listQueue"]: async () => (q.get("queue") ? queue : { rows: [], paused: null }),
   [A + "gitState"]: async () => ({ repository: null }),
+  ...(calls ? { [A + "listCalls"]: async () => ({ calls: rows, used: [] }) } : {}),
   // mention=1: the project has agents, and the pointer is on the first one named in the box.
   ...(q.get("mention") ? { [A + "listSavedAgents"]: async () => ({ available: true, agents: [
     { resourceId: "k", name: "Kai", role: "Builds. Small, tested changes, one after the other, with a check for each.", color: "#0d9488", provider: "claude" },
@@ -82,6 +95,8 @@ const sleep = (n: number) => new Promise((r) => setTimeout(r, n));
   // How far a reopened chat is from its end, and whether it offers to go there.
   const away = q.get("reopen") && sc ? Math.round(sc.scrollHeight - sc.scrollTop - sc.clientHeight) + (document.querySelector(".comp-agent-chat-thread__new") ? 1e6 : 0) : 0; const wide: any[] = [];
   if (sc && sc.scrollWidth > sc.clientWidth + 1) for (const e of sc.querySelectorAll("*")) if (!clipped(e, sc) && e.getBoundingClientRect().right > sc.getBoundingClientRect().left + sc.clientWidth + 1) wide.push(names(e) + "<" + names(e.parentElement!));
+  // calls= and temp=1 must have drawn what they are for.
+  for (const [asked, drawn] of [[run, ".comp-team-block"], [calls && !run, ".comp-agent-call"], [q.get("temp"), "[data-rp-type='agent-chat.temporary-agent']"]] as const) if (asked && !document.querySelector(drawn)) out.push(["not drawn: " + drawn, 0, 0]);
   // click=context must have opened the gauge's popup.
   if (click === "context" && !document.querySelector(".comp-agent-chat-context__popup")) out.push(["no context popup", 0, 0]);
   parent.postMessage({ q: location.search, wide: wide.slice(0, 6), w: W, box: box && [Math.round(box.left), Math.round(box.right)], row: row && [row.scrollWidth, row.clientWidth], n: out.length, out: out.slice(0, 5), hid, away }, "*");

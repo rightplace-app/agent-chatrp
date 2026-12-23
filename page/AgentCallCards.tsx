@@ -46,10 +46,15 @@ export function callStatus(call: Pick<AgentCall, "state">, state: SessionState |
 
 export function Status({ text, tone }: { text: string; tone: "run" | "wait" | "ok" | "bad" }) {
   return (
-    <span className={`comp-agent-call__status comp-agent-call__status--${tone} flex shrink-0 items-center gap-1.5 ${tone === "wait" ? "font-medium text-amber-600 dark:text-amber-400" : "opacity-70"}`}>
-      {tone === "run" ? <Spinner size={12} /> : <span className={`size-2 rounded-full ${tone === "ok" ? "bg-green-600" : tone === "wait" ? "bg-amber-500" : "bg-foreground/40"}`} />}{text}
+    <span className={`comp-agent-call__status comp-agent-call__status--${tone} flex min-w-0 max-w-full items-center gap-1.5 ${tone === "wait" ? "font-medium text-amber-600 dark:text-amber-400" : "opacity-70"}`}>
+      {tone === "run" ? <Spinner size={12} /> : <span className={`size-2 shrink-0 rounded-full ${tone === "ok" ? "bg-green-600" : tone === "wait" ? "bg-amber-500" : "bg-foreground/40"}`} />}<span className="truncate">{text}</span>
     </span>
   );
+}
+
+/** A name with what is said of it at the right; in a narrow pane that goes to a line of its own. */
+export function HeadLine({ name, children }: { name: string; children?: ReactNode }) {
+  return <span className="comp-agent-call__line flex min-w-0 flex-1 flex-wrap items-center gap-x-2"><span className="comp-agent-call__name min-w-0 grow basis-20 truncate font-medium">{name}</span>{children}</span>;
 }
 
 function Card({ chatId, name, status, children }: { chatId: string; name: string; status: ReactNode; children?: ReactNode }) {
@@ -61,9 +66,7 @@ function Card({ chatId, name, status, children }: { chatId: string; name: string
       <button type="button" className="comp-agent-call__head flex w-full min-w-0 items-center gap-2 rounded text-left hover:bg-foreground/5 disabled:hover:bg-transparent"
         disabled={!open} title={open ? `Open ${name}'s chat` : undefined} onClick={() => open?.()}>
         <AgentFace profile={profile} />
-        <span className="comp-agent-call__name min-w-0 truncate font-medium">{name}</span>
-        <span className="ml-auto" />
-        {status}
+        <HeadLine name={name}>{status}</HeadLine>
         {open && <ChevronRight size={14} className="shrink-0 opacity-70" />}
       </button>
       {children}
@@ -86,10 +89,10 @@ export function tempStatus(transcript: Pick<Transcript, "steps"> | undefined, it
 
 export function TempStatus({ transcript, item }: { transcript: Pick<Transcript, "steps"> | undefined; item: AgentItem }) {
   const status = tempStatus(transcript, item);
-  return <span title={status.text === "Started" ? "The provider does not say when it ends" : undefined}><Status {...status} /></span>;
+  return <span className="flex min-w-0 max-w-full" title={status.text === "Started" ? "The provider does not say when it ends" : undefined}><Status {...status} /></span>;
 }
 
-export const Temporary = () => <span className="comp-temp-agent__tag shrink-0 rounded border border-border px-1 opacity-70" title="Started by the provider itself, for this chat only">Temporary</span>;
+export const Temporary = () => <span className="comp-temp-agent__tag min-w-0 truncate rounded border border-border px-1 opacity-70" title="Started by the provider itself, for this chat only">Temporary</span>;
 
 const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
 /** What the provider tells about a temporary agent, in one line. */
@@ -109,10 +112,7 @@ export function TempCard({ item }: { item: AgentItem }) {
       <button type="button" className="comp-agent-call__head flex w-full min-w-0 items-center gap-2 rounded text-left hover:bg-foreground/5 disabled:hover:bg-transparent"
         disabled={!view} title={view ? `See what ${item.agent.name} did` : undefined} onClick={() => view?.open(item.toolCallId)}>
         <AgentFace profile={tempProfile(item)} />
-        <span className="comp-agent-call__name min-w-0 truncate font-medium">{item.agent.name}</span>
-        <Temporary />
-        <span className="ml-auto" />
-        <TempStatus transcript={view?.transcript} item={item} />
+        <HeadLine name={item.agent.name}><Temporary /><TempStatus transcript={view?.transcript} item={item} /></HeadLine>
         {view && <ChevronRight size={14} className="shrink-0 opacity-70" />}
       </button>
       {facts && <p className="comp-agent-call__facts mt-1 truncate opacity-70">{facts}</p>}

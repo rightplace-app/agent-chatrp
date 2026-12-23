@@ -1,6 +1,7 @@
 // A provider session with fixed content (long names, unbroken words) for the pane width check.
 export * from "../../page/acp/session.js";
 import { emptyTranscript } from "../../page/acp/transcript.js";
+import { newAgent } from "../../page/acp/tempAgents.js";
 const q = new URLSearchParams(location.search);
 const long = q.get("mode") !== "short";
 const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
@@ -27,6 +28,9 @@ export class AgentSession {
       { id: "n1", kind: "notice", text: "Error: " + W, tone: "error" },
     ];
     if (q.get("usage")) t.items.push({ id: "u9", kind: "user", text: "/context" }, { id: "a9", kind: "agent", at: Date.now() - 300000, text: "## Context Usage\n\n**Tokens:** 497.9k / 1m (50%)\n\n| Category | Tokens | Percentage |\n|---|---|---|\n| Messages | 440k | 44% |\n| MCP server instructions with a long name | 30k | 3% |\n| System tools | 27.9k | 2.8% |\n| Free space | 469.1k | 46.9% |\n| Autocompact buffer | 33k | 3.3% |\n" });
+    // temp=1: the provider's own sub-agents, one of them with a step.
+    if (q.get("temp")) t.items.push(...(["working", "done", "failed"] as const).map((state, i) => ({ id: "s" + i, kind: "tool", toolCallId: "s" + i, title: "Agent", toolKind: "think", status: "completed", text: "", diffs: [], locations: [],
+      agent: { ...newAgent("Look for every use of " + W, state), task: "Look at " + W + " and say what is wrong", type: "general-purpose", model: "a-model-with-a-rather-long-name", tokens: 123456, report: state === "working" ? null : "Found " + W } })));
     if (q.get("actions")) t.items.push({ id: "a2", kind: "agent", text: "The last answer.", at: Date.now() - 300000 });
     this.state = { phase: p, transcript: t, sessionId: "s", modes: [{ id: "m1", name: long ? "Bypass all permission requests" : "Plan" }, { id: "m2", name: "Manual" }],
       permissions: q.get("perm") ? [{ id: 1, title: "Run " + W, toolKind: "execute", options: [{ optionId: "a", name: "Yes, and don't ask again for " + W, kind: "allow_always" }, { optionId: "b", name: "No", kind: "reject_once" }] }] : [],

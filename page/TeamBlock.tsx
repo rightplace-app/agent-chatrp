@@ -5,7 +5,7 @@ import type { AgentCall } from "./acp/calls.js";
 import { isOpen } from "./acp/calls.js";
 import type { SessionState } from "./acp/session.js";
 import { addressIn, answersOf, memberName, stepName, type Plan, type TeamRun } from "./acp/team.js";
-import { AgentFace, CallsContext, callStatus, Status, type RoundChoice } from "./AgentCallCards.js";
+import { AgentFace, CallsContext, callStatus, HeadLine, Status, type RoundChoice } from "./AgentCallCards.js";
 
 export interface TeamActions {
   onStart(plan: Plan, isNew: boolean): void;
@@ -31,7 +31,7 @@ export function TeamBlock({ group, states, onStart, onNote, onChoose, onDismiss 
         <div className="comp-team-block__head flex min-w-0 flex-wrap items-center gap-2">
           <span className="min-w-0 truncate font-semibold">{run.name}</span>
           {plan && <span className="min-w-0 truncate opacity-70">{plan.name}{run.isNew ? " (new plan)" : ""}</span>}
-          <span className={`ml-auto shrink-0 ${phase === "confirm" && !held ? "font-medium text-amber-600 dark:text-amber-400" : "opacity-70"}`} role="status">{where}</span>
+          <span className={`ml-auto min-w-0 wrap-anywhere ${phase === "confirm" && !held ? "font-medium text-amber-600 dark:text-amber-400" : "opacity-70"}`} role="status">{where}</span>
         </div>
         <div className="comp-team-block__leader flex flex-col gap-1">
           <Row chatId={lead?.chatId ?? ""} name={leader} id={run.leader} note="leads">{lead && isOpen(lead) && <Status {...callStatus(lead, states[lead.chatId])} />}</Row>
@@ -57,7 +57,7 @@ export function TeamBlock({ group, states, onStart, onNote, onChoose, onDismiss 
                 {done && (
                   <div className="comp-team-block__judge flex flex-wrap items-center gap-x-3 gap-y-1">
                     {run.judged?.[i] && <span className="min-w-0 wrap-anywhere opacity-70">{leader}: {run.judged[i]}</span>}
-                    {delivered && <span className="ml-auto flex shrink-0 gap-1" role="group" aria-label={`How was ${stepName(step, i)}?`}>
+                    {delivered && <span className="ml-auto flex min-w-0 flex-wrap gap-1" role="group" aria-label={`How was ${stepName(step, i)}?`}>
                       {([["Good", true], ["Not good", false]] as const).map(([label, value]) => (
                         <button key={label} type="button" aria-pressed={run.good?.[i] === value} className={`rounded px-2 ${run.good?.[i] === value ? "bg-foreground/10 font-medium" : "hover:bg-foreground/5"}`}
                           onClick={() => onNote({ good: plan.steps.map((_, n) => (n === i ? (run.good?.[i] === value ? null : value) : run.good?.[n] ?? null)) })}>{label}</button>
@@ -71,7 +71,7 @@ export function TeamBlock({ group, states, onStart, onNote, onChoose, onDismiss 
         {phase === "confirm" && !held && (
           <div className="comp-team-block__confirm flex flex-wrap items-center gap-2">
             {plan && <Button size="sm" onClick={() => onStart(plan, true)}>Start</Button>}
-            {run.plans.map((p) => <Button key={p.id} size="sm" variant="outline" title={p.when || undefined} onClick={() => onStart(p, false)}>Use {p.name}</Button>)}
+            {run.plans.map((p) => <Button key={p.id} size="sm" variant="outline" className="max-w-full min-w-0" title={p.when || undefined} onClick={() => onStart(p, false)}><span className="truncate">Use {p.name}</span></Button>)}
             <Button size="sm" variant="ghost" onClick={onDismiss}>Cancel</Button>
           </div>
         )}
@@ -82,8 +82,8 @@ export function TeamBlock({ group, states, onStart, onNote, onChoose, onDismiss 
         )}
         {delivered && (
           <div className="comp-team-block__end flex flex-wrap items-center gap-2">
-            {run.isNew ? <><Button size="sm" onClick={() => onNote({ keep: true })}>Keep this plan</Button><span className="opacity-70">New plans stay in the team only when you keep them.</span></> : <span className="opacity-70">{leader} reads this the next time a plan is chosen.</span>}
-            <Button size="sm" variant="ghost" className="ml-auto" onClick={() => onNote({ closed: true })}>Put away</Button>
+            {run.isNew ? <><Button size="sm" className="max-w-full min-w-0" onClick={() => onNote({ keep: true })}><span className="truncate">Keep this plan</span></Button><span className="opacity-70">New plans stay in the team only when you keep them.</span></> : <span className="opacity-70">{leader} reads this the next time a plan is chosen.</span>}
+            <Button size="sm" variant="ghost" className="ml-auto max-w-full min-w-0" onClick={() => onNote({ closed: true })}><span className="truncate">Put away</span></Button>
           </div>
         )}
         {held && !delivered && <div className="flex items-center gap-2"><span className="opacity-70">You stopped the team, so nothing was sent on.</span><Button size="sm" variant="ghost" onClick={onDismiss}>Dismiss</Button></div>}
@@ -99,7 +99,7 @@ function Row({ chatId, name, id, note, children }: { chatId: string; name: strin
   return (
     <button type="button" disabled={!open} title={open ? `Open ${name}'s chat` : undefined} onClick={() => open?.()} data-rp-id={chatId || id} data-rp-type="agent-chat.called-agent" data-rp-label={name}
       className="flex w-full min-w-0 items-center gap-2 rounded text-left hover:bg-foreground/5 disabled:hover:bg-transparent">
-      <AgentFace profile={view.profile(chatId) ?? { id, name, color: "#64748b" }} /><span className="min-w-0 truncate font-medium">{name}</span>{note && <span className="opacity-70">{note}</span>}<span className="ml-auto" />{children}
+      <AgentFace profile={view.profile(chatId) ?? { id, name, color: "#64748b" }} /><HeadLine name={name}>{note && <span className="min-w-0 truncate opacity-70">{note}</span>}{children}</HeadLine>
     </button>
   );
 }

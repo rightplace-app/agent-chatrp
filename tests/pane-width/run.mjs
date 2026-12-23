@@ -4,12 +4,12 @@
 import http from "node:http"; import fs from "node:fs"; import path from "node:path"; import os from "node:os"; import { createRequire } from "node:module"; import { pathToFileURL } from "node:url"; import { spawn } from "node:child_process";
 const [png, ...only] = process.argv.slice(2);
 const here = import.meta.dirname, applet = path.resolve(here, "../.."), core = path.resolve(applet, "../../rightplace-project/apps/rightplace-core");
-const work = fs.mkdtempSync(path.join(os.tmpdir(), "agent-chat-widths-")), D = path.join(work, "dist"), prof = path.join(work, "profile");
+const work = fs.mkdtempSync(path.join(os.tmpdir(), "agent-chat-widths-")), D = process.env.DIST ?? path.join(work, "dist"), prof = path.join(work, "profile");
 const chromePath = process.env.CHROME ?? { darwin: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", win32: "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe" }[process.platform] ?? "google-chrome";
 const req = createRequire(path.join(core, "package.json")), load = async (name) => import(pathToFileURL(req.resolve(name)).href);
 const { build } = await load("vite"), tailwind = (await load("@tailwindcss/vite")).default;
 const mod = (name) => path.join(applet, "node_modules", name);
-await build({ configFile: false, root: here, base: "./", cacheDir: path.join(work, "cache"), logLevel: "silent", esbuild: { jsx: "automatic" },
+if (!fs.existsSync(path.join(D, "frame.html"))) await build({ configFile: false, root: here, base: "./", cacheDir: path.join(work, "cache"), logLevel: "silent", esbuild: { jsx: "automatic" },
   plugins: [{ name: "fake-session", enforce: "pre", resolveId: (id, from) => (/acp\/session\.js$/.test(id) && from && !from.includes("pane-width") ? path.join(here, "fake-session.ts") : undefined) }, tailwind()],
   resolve: { dedupe: ["react", "react-dom"], alias: [
     { find: /^react$/, replacement: mod("react") }, { find: /^react\/(.*)$/, replacement: mod("react") + "/$1" },
@@ -17,8 +17,9 @@ await build({ configFile: false, root: here, base: "./", cacheDir: path.join(wor
     { find: /^tailwindcss$/, replacement: path.join(core, "node_modules/tailwindcss/index.css") }] },
   build: { outDir: D, minify: false, rollupOptions: { input: path.join(here, "frame.html"), external: [/^@rightplace\/code-editor/], onwarn: () => {} } } });
 const widths = [120, 180, 240, 280, 320, 360, 420, 480, 600, 760, 1000];
-const kinds = only.length ? only : ["", "phase=starting", "phase=failed", "phase=turn", "phase=ready", "phase=ready&mode=short", "chat=1", "chat=1&open=1", "chat=1&perm=1&phase=turn", "chat=1&phase=auth", "click=list", "phase=ready&click=model", "phase=ready&click=folder", "phase=ready&click=folder&step=trust", "phase=ready&click=folder&step=outside", "chat=1&click=model", "phase=ready&text=/", "phase=ready&mention=1&text=@Kai+and+@Mira+check+this", "none=1", "chat=1&open=1&size=160", "chat=1&perm=1&phase=turn&size=160&width=full", "phase=ready&size=160", "settings=1&font=No+such+font", "chat=1&queue=1&phase=turn&git=1", "chat=1&queue=1&git=1&size=160", "phase=ready&git=1", "chat=1&image=1", "chat=1&actions=1", "chat=1&actions=side", "chat=1&reopen=1", "chat=1&reopen=2", "chat=1&usage=1", "chat=1&phase=turn&usage=1&click=context", "chat=1&usage=1&click=context"].flatMap((k) => ["0", "1"].map((l) => k + "&list=" + l));
-// PART=1/3 runs a third of the cases, so that parts can run side by side.
+const kinds = only.length ? only : ["", "phase=starting", "phase=failed", "phase=turn", "phase=ready", "phase=ready&mode=short", "chat=1", "chat=1&open=1", "chat=1&perm=1&phase=turn", "chat=1&phase=auth", "click=list", "phase=ready&click=model", "phase=ready&click=folder", "phase=ready&click=folder&step=trust", "phase=ready&click=folder&step=outside", "chat=1&click=model", "phase=ready&text=/", "phase=ready&mention=1&text=@Kai+and+@Mira+check+this", "none=1", "chat=1&open=1&size=160", "chat=1&perm=1&phase=turn&size=160&width=full", "phase=ready&size=160", "settings=1&font=No+such+font", "chat=1&queue=1&phase=turn&git=1", "chat=1&queue=1&git=1&size=160", "phase=ready&git=1", "chat=1&image=1", "chat=1&actions=1", "chat=1&actions=side", "chat=1&reopen=1", "chat=1&reopen=2", "chat=1&usage=1", "chat=1&phase=turn&usage=1&click=context", "chat=1&usage=1&click=context", "chat=1&temp=1", "chat=1&temp=1&open=1", ...["working", "round", "confirm", "steps", "done"].map((c) => "chat=1&calls=" + c), "chat=1&calls=done&size=160"].flatMap((k) => ["0", "1"].map((l) => k + "&list=" + l));
+// PART=1/3 runs a third of the cases, so that parts can run side by side. DIST=<folder> keeps the built page there and
+// uses it when it is already built, so that parts share one build; empty the folder after a change to the page.
 const [part, parts] = (process.env.PART ?? "1/1").split("/").map(Number);
 const cases = kinds.flatMap((k) => (/w=/.test(k) ? [k] : widths.map((w) => k + "&w=" + w))).filter((_, i) => i % parts === part - 1);
 const page = `<!doctype html><body style="margin:0;background:#888;display:flex;flex-wrap:wrap;gap:12px;align-items:flex-start"><script>

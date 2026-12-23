@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { AppletCtx } from "@rightplace/applet-sdk/v2";
 import { QueueList } from "../page/Queue.js";
 import { reportMessage } from "../page/acp/calls.js";
+import { asDeclared } from "./declared.js";
 
 vi.mock("../page/Composer.js", () => ({
   Elapsed: () => null,
@@ -125,7 +126,7 @@ function core(answer: (agentId: string, text: string, message: Json, emit: (line
   const seeds: Json[] = [];
   const ctx = (state: Json = {}) => ({
     resourceId: "ac", projectId: "p", signal: new AbortController().signal,
-    methods: new Proxy({}, { get: (_, name: string) => async (p: Json) => structuredClone((db[name.replace(A, "")] ?? (() => ({})))(structuredClone(p ?? {})) ?? {}) }),
+    methods: new Proxy({}, { get: (_, name: string) => async (p: Json) => structuredClone(db[name.replace(A, "")]?.(asDeclared(name, p)) ?? {}) }),
     sdk: {
       workspaces: { takeSeed: async () => seeds.shift() ?? null },
       events: { listen: async (event: string, handler: (p: unknown) => void) => { const l = { event, handler }; listeners.add(l); return () => listeners.delete(l); }, emit: async (event: string, p: object) => tell(event, p) },
