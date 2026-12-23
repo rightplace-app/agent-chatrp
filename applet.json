@@ -47,7 +47,8 @@
     "media:read",
     "methods:invoke",
     "agent:read",
-    "agent:write"
+    "agent:write",
+    "data_types:receive"
   ],
   "nativeCapabilities": {
     "isolatedMethods": [
@@ -1798,47 +1799,6 @@
       "scope": "global"
     },
     {
-      "name": "@rightplace/agent-chat.createSavedAgent",
-      "category": "agents",
-      "permission": "agentChat:write",
-      "defaultEnabled": true,
-      "description": "Make a new agent in the project. Only a person can.",
-      "handler": "backend",
-      "paramsSchema": {
-        "type": "object",
-        "properties": {
-          "resourceId": {
-            "type": "string",
-            "minLength": 1
-          },
-          "projectId": {
-            "type": "string",
-            "minLength": 1
-          },
-          "name": {
-            "type": "string",
-            "minLength": 1
-          }
-        },
-        "required": [
-          "projectId",
-          "name"
-        ],
-        "additionalProperties": false
-      },
-      "returnsSchema": {
-        "type": "object",
-        "properties": {},
-        "required": [],
-        "additionalProperties": true
-      },
-      "tags": [
-        "kind:action",
-        "safety:write"
-      ],
-      "scope": "global"
-    },
-    {
       "name": "@rightplace/agent-chat.noteForAgent",
       "category": "agents",
       "permission": "agentChat:write",
@@ -2439,9 +2399,16 @@
       "methods": [
         "list",
         "get",
-        "create",
         "remember"
       ]
     }
-  ]
+  ],
+  "dataTypes": {
+    "accepts": [
+      {
+        "type": "@rightplace/agent:agent",
+        "actions": []
+      }
+    ]
+  }
 }

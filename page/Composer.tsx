@@ -14,6 +14,7 @@ import { folderName, type FolderMemory } from "./folders.js";
 import { ModelPicker, selectOptions, splitModelName } from "./ModelPicker.js";
 import { mentionsInText, mentionToken, type Mention } from "./acp/prompt.js";
 import { AgentFace } from "./AgentCallCards.js";
+import type { AgentDrop } from "./agentDrop.js";
 import type { NativeDrops } from "./nativeDrop.js";
 import { gitText, type GitState } from "./git.js";
 import { shrinkImage } from "./shrinkImage.js";
@@ -64,6 +65,8 @@ export interface ComposerProps {
   listEntries?: (dir: string) => Promise<EntryList>;
   /** The agents that can be called from here with "@". */
   savedAgents?: { resourceId: string; name: string; role: string | null; color: string | null }[];
+  /** Makes the box a drop target for an agent; it is written into the message as "@Name". */
+  dropAgent?: AgentDrop;
   /** "/new": a new chat. */
   onNewChat?: () => void;
   /** "/rename": rename the chat (a saved chat only). */
@@ -89,7 +92,7 @@ export interface ComposerProps {
  * and its model are chips in the box. While the provider starts, its steps
  * show at the top of the box and typing stays open; a turn turns send into stop.
  */
-export function Composer({ agents, agentId, onPickProvider, state, session, text, onText, onTyping, onSend, onStop, waitProblem, git, onReview, place, startsOnSend, attachRef, dropContext, nativeDrops, listEntries, savedAgents, onNewChat, onRename, autoFocus, focusKey, folder = "", onPickFolder, listFolders, pickOutside, folderMemory, rootName = "Project folder" }: ComposerProps) {
+export function Composer({ agents, agentId, onPickProvider, state, session, text, onText, onTyping, onSend, onStop, waitProblem, git, onReview, place, startsOnSend, attachRef, dropContext, nativeDrops, listEntries, savedAgents, dropAgent, onNewChat, onRename, autoFocus, focusKey, folder = "", onPickFolder, listFolders, pickOutside, folderMemory, rootName = "Project folder" }: ComposerProps) {
   const [choosingFolder, setChoosingFolder] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const mdRef = useRef<MarkdownInputRef>(null);
@@ -237,6 +240,19 @@ export function Composer({ agents, agentId, onPickProvider, state, session, text
     setCaret(at);
     requestAnimationFrame(() => { inputRef.current?.focus(); inputRef.current?.setSelectionRange(at, at); });
   }, [text, caret, onText, onTyping]);
+
+  const mentionRef = useRef<(name: string) => void>(() => {});
+  mentionRef.current = (name) => {
+    const at = Math.min(caret, text.length);
+    replaceAtCaret(at, `${at > 0 && !/\s$/.test(text.slice(0, at)) ? " " : ""}${mentionToken(name)} `);
+    focusInput();
+  };
+  useEffect(() => {
+    const el = boxRef.current;
+    if (!dropAgent || !el) return;
+    const remove = dropAgent(el, { onOver: setContextOver, onAgent: (name) => mentionRef.current(name) });
+    return () => { remove(); setContextOver(false); };
+  }, [dropAgent]);
 
   const runCommand = (item: CommandItem) => {
     if (item.source === "provider") {

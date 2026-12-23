@@ -128,7 +128,6 @@ rp_applet_guest::methods! {
     forgetChat => forget_chat,
     listSavedAgents => list_saved_agents,
     getSavedAgent => get_saved_agent,
-    createSavedAgent => create_saved_agent,
     noteForAgent => note_for_agent,
     setCalled => set_called,
     setIdentity => set_identity,
@@ -141,7 +140,7 @@ rp_applet_guest::methods! {
     listOptions => list_options,
 }
 
-use calls::{add_calls, create_saved_agent, dismiss_calls, get_saved_agent, list_calls, list_options, list_saved_agents, note_for_agent, save_options, send_reports, set_called, set_identity, settle_call};
+use calls::{add_calls, dismiss_calls, get_saved_agent, list_calls, list_options, list_saved_agents, note_for_agent, save_options, send_reports, set_called, set_identity, settle_call};
 
 fn bad(message: &str) -> MethodError {
     MethodError::coded("invalid_argument", message)

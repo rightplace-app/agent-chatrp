@@ -6,8 +6,8 @@ Builds: Agents Applet build, Agent Chat Applet build (Dev mode on 라코인).
 
 ## 1. What the person can do after it
 
-1. Add an agent (sidebar "+" in Agent Chat, or Add Applet), give it a role, instructions, skills, provider and model.
-2. Type `@Name` in a chat. The agent works in a chat of its own under that chat, on its own provider.
+1. Add an agent (Add Applet, as any Resource; Agent Chat has no list of agents, owner 2026-12-22), give it a role, instructions, skills, provider and model.
+2. Type `@Name` in a chat, or drag the picture on the agent's page onto the message box, which writes `@Name`. The agent works in a chat of its own under that chat, on its own provider.
 3. See it as a card in the calling chat and as a row under it in the sidebar; answer its permission requests there;
    open its chat and write to it.
 4. Its report comes back into the calling chat, whose own model then goes on with it.
@@ -38,13 +38,15 @@ reads as the defaults; a missing file as empty. Device notes: database `device` 
 |---|---|---|
 | `list {projectId}` | `agent:read`, global | Each agent of the project: id, name, role, color, provider, model |
 | `get {resourceId}` | `agent:read` | All of one agent, skills with their absolute paths, memory and notes |
-| `create {projectId,name}` | `agent:write`, global | A new Resource; `{resourceId}` |
 | `save`, `setMemory`, `saveSkill`, `deleteSkill` | `agent:write`, person only (P8) | |
 | `remember {text,chatId?,chatTitle?}`, `deleteNote` | `agent:write` | Device notes; at most 200, 1,000 characters each |
 | `listProviders {projectId}` | `agent:read`, global | Providers, and the models and modes Agent Chat has seen for each |
 | `listChats {projectId,agentId}` | `agent:read`, global | This computer's chats of the agent, from every Agent Chat of the project |
 
-Data type `@rightplace/agent:agent` (`defines`, `provides`): `{resourceId,name}`.
+Data type `@rightplace/agent:agent` (`defines`, `provides`): `{resourceId,name}`. The source is the picture on the
+agent's page. Agent Chat `accepts` it with no `actions`: a drop on the message box is the page's own `onDrop`. The name
+written is the one this project lists for that Resource, not the one handed over; an agent of another project is refused
+in words.
 
 ## 4. Agent Chat
 
@@ -65,7 +67,7 @@ answers whether this caller won).
 | The person stopped it | `stopped` |
 | All calls of a group settled | At least one report: one message to this chat (its text, then each report). None: nothing is sent; the cards say why |
 | App closed in the middle | On opening, chats with a `running` call are opened again; the journal says what happened, by the same table |
-| Agents Applet absent | No Agents section, `@` lists files only |
+| Agents Applet absent | `@` lists files only |
 
 Identity (`page/acp/identity.ts`, pure): one text from `get`. Way A `systemPrompt` append on `session/new` and
 `session/load` when `sessionCapabilities.systemPrompt` is announced; way B `_meta.antigravity.systemPrompt.append`
@@ -110,4 +112,10 @@ was called as it was before when another window sent the message; the thread lef
 Not a defect: OpenCode starts with the model used last, which was a very small local one, and could not hold the
 conversation. An agent with a model of its own is not affected.
 
-Not built: sharing an agent, `accepts` of the data type (dragging an agent onto a chat), stopping by a token budget.
+Not built: sharing an agent, stopping by a token budget.
+
+### After the owner's two decisions of 2026-12-22
+
+The Agents list left the sidebar (seen in the app); `@` lists the agents as before. The data type is known to Core with
+`@rightplace/agent` as its owner. The drag from an agent's page to a chat: built, tested apart (`tests/agentDrop.test.ts`),
+**not yet done in the app**; it waits for the person to allow "hand over items" and "receive items" for the two Applets.

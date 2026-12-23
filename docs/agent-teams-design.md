@@ -34,7 +34,11 @@ where an older sentence disagrees, this wins:
   A round is one block inside a chat.
 - Sub-agents that a provider starts by itself are temporary agents. They show in the same places as called agents
   (under the chat, in the chat), marked as temporary and read-only. They come after our own agents work well.
-- The interface has no screens to switch between: one sidebar (Agents, Chats) and one pane.
+- The interface has no screens to switch between: one sidebar and one pane.
+- **An agent is made and edited in one place only (owner, 2026-12-22, on seeing it built):** as a Resource of
+  `@rightplace/agent`. Agent Chat's sidebar lists chats, not agents, so an agent does not look like something that
+  lives inside a chat. Agents reach a chat by `@name`, or handed over by data type. This wins over section 6 and
+  the mockup where they show an Agents list in the sidebar.
 - The agent is not kept inside Agent Chat. It is a Resource of a new Applet, and "agent" is an Applet Data Type
   (section 5.7, owner 2026-12-22). Section 5.7 replaces "Agent file" and "Notes" of 5.1 and decision E.
 - A review round is decided by the chat that asked. The person can step in at any point: answer in place of an agent,
@@ -400,8 +404,8 @@ cannot carry old instructions.
 
 | Use | How |
 |---|---|
-| `@name` in Agent Chat, and its Agents list | Agent Chat calls `@rightplace/agent.list` (the agents of this project) and `@rightplace/agent.get` (one agent's identity text and settings). The data-type design has no query of another Applet's data by type yet (its scope B), so the list comes from the method |
-| Drag or right-click an agent onto a chat | The data type: Agent Chat `accepts` `@rightplace/agent:agent` with the action "Call in this chat" |
+| `@name` in Agent Chat | Agent Chat calls `@rightplace/agent.list` (the agents of this project) and `@rightplace/agent.get` (one agent's identity text and settings). The data-type design has no query of another Applet's data by type yet (its scope B), so the list comes from the method |
+| Drag or right-click an agent onto a chat | The data type: Agent Chat `accepts` `@rightplace/agent:agent`; the agent dropped on the message box is written into the message as `@Name` |
 | Other Applets | Any Applet can accept the type, for example a ticket given to an agent. Not designed here |
 | Opening an agent | The Agent Applet's page calls `@rightplace/agent-chat.listChats` with the agent's Resource id and shows the result under "Chats on this computer". Another person who opens the same agent sees their own chats, never these |
 
@@ -434,8 +438,8 @@ and a person without that provider is asked which of theirs to use, kept as a de
 
 **What changes elsewhere in this document**
 
-- Agent Chat's sidebar section "Agents" lists the project's agent Resources and its "+" opens the Agent Applet's add
-  form. The agent pane of the mockup is the Agent Applet's page.
+- Agent Chat has no list of agents; they are Resources of the project like any other. The agent pane of the mockup is
+  the Agent Applet's page.
 - Phase 1 now contains the Agent Applet (Resource type, add form, page, `list` / `get` / `remember`, the data type's
   definition) besides calling from Agent Chat. Hand-over by drag and right-click follows whichever phase of the
   data-type work carries Applet-defined types; `@name` does not wait for it.
@@ -449,9 +453,8 @@ no screens to switch between.
 
 | Place | What it shows |
 |---|---|
-| Sidebar, Agents | The person's saved agents, with "+" to add one. Clicking one opens it in the pane for editing. Temporary agents are never listed here |
 | Sidebar, Chats | Every chat, with "+" for a new one. A chat in which agents were called has them indented under it: called agents with their picture, temporary agents with a dashed outline, each with a state mark. A count on the chat's row says how many requests wait for the person |
-| Pane: an agent | Name, picture, role; instructions (one text box) and a line saying how this provider receives them; default provider, model, mode. Skills, notes and the fallback provider are folded |
+| An agent's own page (Agent Applet) | Name, picture, role; instructions (one text box) and a line saying how this provider receives them; default provider, model, mode. Skills, notes and the fallback provider are folded |
 | Pane: a chat | The chat as today. `@name` in the composer (or the "@" button, or the menu) calls an agent. A called agent appears in the conversation as a card: who, what for, state, tokens, and its report when it comes. A temporary agent appears as the same card with a dashed outline and "Started by <provider>" |
 | Top of a chat with agents | One line: pictures, "3 agents, 2 temporary", and how many wait for the person. Requests from every agent of the chat are answered right under it. Opening the line lists the agents with state and tokens, the budget, and Stop all |
 | Pane: a called agent's chat | An ordinary chat with the agent's picture and name, a link back to the chat that called it, the brief, and a composer. Its menu has "Continue with another provider" and "Edit" |
@@ -473,7 +476,7 @@ Each phase is useful alone. "Check" is through the real app on 라코인, in Dev
 
 | # | After it, the person can | Applet work | Core work | Check |
 |---|---|---|---|---|
-| **1. Agents, called by the person** | Make and edit agents in the sidebar; call one from any chat with `@name`; see it under the chat and as a card in it; open its chat and write to it; get its report back in the calling chat; answer its permission requests on the calling chat; a writing agent works in its own worktree; export and import an agent file | Agent records in the Applet's state; the agent pane; identity text and the three ways (5.2); `agentProfileId` and `parentChatId` on a chat; the message table and `startChild` / `report` from the page; quiet sessions for called chats; the tree, the card, the line at the top; skills as paths; the word "provider" in the interface | None | From a Claude Code chat, call an Antigravity agent and an OpenCode agent in a test repository: each answers with its name, reports back, a permission request is answered on the calling chat, two worktrees; edit the instructions and call again; close and reopen the app in the middle |
+| **1. Agents, called by the person** | Make and edit agents as Resources; call one from any chat with `@name`; see it under the chat and as a card in it; open its chat and write to it; get its report back in the calling chat; answer its permission requests on the calling chat; a writing agent works in its own worktree; export and import an agent file | Agent records in the Applet's state; the agent pane; identity text and the three ways (5.2); `agentProfileId` and `parentChatId` on a chat; the message table and `startChild` / `report` from the page; quiet sessions for called chats; the tree, the card, the line at the top; skills as paths; the word "provider" in the interface | None | From a Claude Code chat, call an Antigravity agent and an OpenCode agent in a test repository: each answers with its name, reports back, a permission request is answered on the calling chat, two worktrees; edit the instructions and call again; close and reopen the app in the middle |
 | **2. The chat's model calls agents** | Let the chat's own model call agents and exchange messages with them, inside limits; see cost and budget; stop everything | The methods as `tools[]`, `mcp: ["rightplace"]` at start, a skill that teaches them, caller check, limits and pause, cost sums | None expected; verify that `caller().agent.conversation` is the chat id | A chat told "split this into two parts and give them to Kai and Noor": the agents appear, limits pause at a low test budget, Stop all ends every process, a called agent's attempt to call another is refused |
 | **3. Temporary agents** | See the sub-agents a provider starts by itself in the same list and the same cards, read-only | Group Claude Code's nested steps by `parentToolUseId`; read Codex's `subagent_update`; one row for an opaque call; the read-only pane | None | Tell Claude Code to start three sub-agents: three temporary rows with their steps and tokens, finished rows stay; the same request on Codex and on Antigravity shows what each reports and nothing more |
 | **4. Review rounds and teams** | Put one question to several agents and get a decision, inside a chat; save a set of agents as a team and call it by one name | Round state machine (independent, cross-reading, decision), the round block; team records, `@team` | None | A round of three providers on a real design question decided by the person; then decided by the chat; stop at the turn limit |

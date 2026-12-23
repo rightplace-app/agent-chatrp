@@ -66,9 +66,10 @@ export function useAgentCalls(env: AgentCallsEnv) {
   const [tick, setTick] = useState(0);
 
   const loadSaved = useCallback(async () => {
-    if (!projectId) return;
+    if (!projectId) return null;
     const listed = (await wide("listSavedAgents", { projectId }).catch(() => null)) as typeof saved | null;
     if (listed) setSaved((prev) => (JSON.stringify(prev) === JSON.stringify(listed) ? prev : { available: listed.available === true, agents: listed.agents ?? [] }));
+    return listed?.agents ?? null;
   }, [wide, projectId]);
   useEffect(() => {
     void loadSaved();
@@ -225,14 +226,16 @@ export function useAgentCalls(env: AgentCallsEnv) {
   const dismiss = useCallback((groupId: string) => {
     void call("dismissCalls", { groupId }).then(changed).catch((cause) => latest.current.onError(cause));
   }, [call, changed]);
-  const create = useCallback(async (name: string): Promise<string | null> => {
-    const made = (await wide("createSavedAgent", { projectId, name })) as { resourceId?: string } | null;
-    await loadSaved();
-    return made?.resourceId ?? null;
-  }, [wide, projectId, loadSaved]);
+  const savedRef = useRef(saved.agents);
+  savedRef.current = saved.agents;
+  /** An agent of this project by its Resource, also one made since the list was read. */
+  const find = useCallback(async (resourceId: string): Promise<SavedAgentRow | null> => {
+    const known = () => savedRef.current.find((a) => a.resourceId === resourceId) ?? null;
+    return known() ?? (await loadSaved())?.find((a) => a.resourceId === resourceId) ?? null;
+  }, [loadSaved]);
 
-  return useMemo(() => ({ available: saved.available, saved: saved.agents, calls, prepare, send, identityOf, beforeSending, dismiss, create, reload: changed }),
-    [saved, calls, prepare, send, identityOf, beforeSending, dismiss, create, changed]);
+  return useMemo(() => ({ saved: saved.agents, find, calls, prepare, send, identityOf, beforeSending, dismiss, reload: changed }),
+    [saved, find, calls, prepare, send, identityOf, beforeSending, dismiss, changed]);
 }
 export type AgentCalls = ReturnType<typeof useAgentCalls>;
 

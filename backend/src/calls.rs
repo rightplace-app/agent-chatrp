@@ -35,10 +35,6 @@ pub fn note_for_agent(ctx: &Ctx, params: Value) -> R {
     ask_agent(ctx, "remember", &params, json!({ "text": text(&params, "text")?, "chatId": params["chatId"], "chatTitle": params["chatTitle"] }))
 }
 
-pub fn create_saved_agent(ctx: &Ctx, params: Value) -> R {
-    Ok(ctx.op("methods.invoke", json!({ "name": format!("{AGENTS}.create"), "params": { "projectId": text(&params, "projectId")?, "name": text(&params, "name")? } }))?)
-}
-
 /// Makes a saved chat the chat of an agent called from another chat.
 pub fn set_called(ctx: &Ctx, params: Value) -> R {
     let id = text(&params, "id")?;
