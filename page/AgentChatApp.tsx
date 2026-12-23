@@ -852,8 +852,9 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
 
   // An agent's chat is listed under the chat that called it, while that one is there.
   const [folded, setFolded] = useState<ReadonlySet<string>>(new Set());
+  const [foldsRead, setFoldsRead] = useState(false);
   useEffect(() => {
-    void viewState?.get<string[]>(FOLDED_KEY).then((ids) => { if (Array.isArray(ids)) setFolded(new Set(ids)); }).catch(() => {});
+    void viewState?.get<string[]>(FOLDED_KEY).then((ids) => { if (Array.isArray(ids)) setFolded(new Set(ids)); }).catch(() => {}).finally(() => setFoldsRead(true));
   }, [viewState]);
   const fold = useCallback((id: string, open: boolean) => {
     setFolded((prev) => {
@@ -863,6 +864,13 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
       return next;
     });
   }, [viewState]);
+  // An agent's chat that opens is seen in the list, also when its caller was folded.
+  const openParent = chats.find((c) => c.id === selected)?.parentChatId ?? null;
+  useEffect(() => {
+    if (openParent && folded.has(openParent)) fold(openParent, true);
+  // Only when another chat opens: the person may fold it again while it is open.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selected, openParent, foldsRead]);
   const childrenOf = useMemo(() => {
     const byParent = new Map<string, ChatRecord[]>();
     const ids = new Set(chats.map((c) => c.id));
@@ -935,10 +943,15 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
     }
     if (action.type === "select" && chatList) {
       const chat = chats.find((c) => c.id === action.id);
-      if (chat) { touchedRef.current = true; open(chat); }
+      if (chat) {
+        touchedRef.current = true;
+        open(chat);
+        // The row is the large target, the arrow a small one: a folded chat shows its agents when it is opened.
+        if (action.blockId === "chats-list" && folded.has(chat.id)) fold(chat.id, true);
+      }
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chats, open, newChat, states, archive, toggleArchived, askDelete, fold]);
+  }, [chats, open, newChat, states, archive, toggleArchived, askDelete, fold, folded]);
   const { hostSidebar } = useSidebarHost({ ctx, model, onAction });
 
   // In a narrow pane the page's own chat list (hosts without a sidebar) opens over the chat instead of beside it.
