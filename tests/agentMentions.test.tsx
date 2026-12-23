@@ -8,13 +8,13 @@ import { agentMentions } from "../page/acp/calls";
 
 afterEach(() => cleanup());
 
-const kai = { resourceId: "r-kai", name: "Kai", role: "Reviews code", color: "#0d9488", providerName: "Antigravity" };
-const long = { resourceId: "r-long", name: "Kai Lee", role: null, color: null };
+const kai = { id: "r/kai", name: "Kai", role: "Reviews code", color: "#0d9488", providerName: "Antigravity" };
+const long = { id: "r/long", name: "Kai Lee", role: null, color: null };
 
 it("says where each agent is named, quoted names and particles included", () => {
   const text = "@Kai가 보고 @\"Kai Lee\" 도, mail@Kai @Kaito";
-  expect(agentMentions(text, [kai, long]).map(({ from, to, agent }) => [text.slice(from, to), agent.resourceId])).toEqual([
-    ["@Kai", "r-kai"], ["@\"Kai Lee\"", "r-long"],
+  expect(agentMentions(text, [kai, long]).map(({ from, to, agent }) => [text.slice(from, to), agent.id])).toEqual([
+    ["@Kai", "r/kai"], ["@\"Kai Lee\"", "r/long"],
   ]);
 });
 
@@ -37,10 +37,10 @@ it("marks a sent agent and shows what it is under the pointer", () => {
 });
 
 it("draws an agent as it looks now: its portrait, else its colour, else what the chat kept", () => {
-  const kept = { id: "r-kai", name: "Kai", color: "#7c3aed" };
+  const kept = { id: "r/kai", name: "Kai", color: "#7c3aed" };
   const face = (look?: { color: string | null; portrait: string | null }) => {
     cleanup();
-    return render(<LooksContext.Provider value={new Map(look ? [["r-kai", look]] : [])}><AgentFace profile={kept} /></LooksContext.Provider>).container.querySelector<HTMLElement>(".comp-agent-face")!;
+    return render(<LooksContext.Provider value={new Map(look ? [["r/kai", look]] : [])}><AgentFace profile={kept} /></LooksContext.Provider>).container.querySelector<HTMLElement>(".comp-agent-face")!;
   };
   expect(face({ color: "#0d9488", portrait: "data:image/jpeg;base64,QUJD" }).getAttribute("src")).toBe("data:image/jpeg;base64,QUJD");
   expect(face({ color: "#0d9488", portrait: null }).style.background).toBe("rgb(13, 148, 136)");

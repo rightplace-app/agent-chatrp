@@ -5,9 +5,9 @@
  * draws as one folded line. Pure.
  */
 
-/** One agent, as `@rightplace/agent.get` answers. */
+/** One agent, as `@rightplace/agent.get` answers; `id` is its address. */
 export interface SavedAgent {
-  resourceId: string; name: string; role: string | null; color: string;
+  id: string; name: string; role: string | null; color: string;
   provider: string | null; model: string | null; mode: string | null; worktree: boolean;
   instructions: string;
   /** Its own, which belong to the agent. */

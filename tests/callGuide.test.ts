@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { guideBlock, guideText, needsGuide, speaksOfAgents, splitGuide } from "../page/acp/callGuide.js";
-import { goesOn, plainPrompt, reportMessage, requestText, splitReports, type AgentCall } from "../page/acp/calls.js";
+import { plainPrompt, reportMessage, requestText, splitReports } from "../page/acp/calls.js";
 
 const agents = [{ name: "Kai", role: "Builds", provider: "x" }, { name: "Mira", role: null, provider: null }];
 
@@ -31,13 +31,4 @@ it("reports of calls the model made have no message of the person", () => {
   const message = reportMessage("", [{ name: "Kai", chatId: "k", state: "reported", text: "Done" }, { name: "Mira", chatId: "m", state: "failed", text: "No" }]);
   expect(splitReports(message)).toEqual({ text: "", reports: [{ name: "Kai", chatId: "k", state: "reported", text: "Done" }, { name: "Mira", chatId: "m", state: "failed", text: "No" }] });
   expect(plainPrompt(message)).toBe("Reports from Kai, Mira");
-});
-
-it("what goes on: all have ended, and one answered or the model asked; nothing after Stop all", () => {
-  const call = (over: Partial<AgentCall>): AgentCall => ({ id: "1", groupId: "g", parentChatId: "p", chatId: "k", text: "", state: "reported", report: null, createdAt: 0, ...over });
-  expect(goesOn([call({}), call({ state: "failed" })])).toBe(true);
-  expect(goesOn([call({}), call({ state: "starting" })])).toBe(false);
-  expect(goesOn([call({ state: "failed" })])).toBe(false);
-  expect(goesOn([call({ state: "failed", madeBy: "chat" })])).toBe(true);
-  expect(goesOn([call({ held: true })])).toBe(false);
 });

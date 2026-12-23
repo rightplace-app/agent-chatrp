@@ -139,16 +139,17 @@ fn a_provider_keeps_the_last_models_it_listed() {
 fn agents_are_asked_through_the_agents_applet_after_listing_them() {
     let listed = std::cell::Cell::new(false);
     set_op_handler(move |name, params| Ok(match name {
-        "resources.listByType" => { assert_eq!(params["resourceType"], "rightplace.agent.agent"); listed.set(true); json!([]) }
+        "resources.listByType" => { assert_eq!(params["resourceType"], "rightplace.agent.agents"); listed.set(true); json!([]) }
         "methods.invoke" => match params["name"].as_str().unwrap() {
-            "@rightplace/agent.get" => { assert!(listed.get()); assert_eq!(params["params"], json!({ "resourceId": "a-1" })); json!({ "name": "Kai" }) }
+            "@rightplace/agent.get" => { assert!(listed.get()); assert_eq!(params["params"], json!({ "resourceId": "r-1", "agentId": "kai" })); json!({ "name": "Kai" }) }
             "@rightplace/agent.list" => return Err(("not_found".into(), "not installed".into())),
             other => panic!("{other}"),
         },
         other => panic!("{other}"),
     }));
-    assert_eq!(get_saved_agent(&ctx(), json!({ "agent": "a-1" })).unwrap()["name"], "Kai");
-    assert_eq!(list_saved_agents(&ctx(), json!({ "projectId": "p" })).unwrap(), json!({ "available": false, "agents": [] }));
+    assert_eq!(get_saved_agent(&ctx(), json!({ "agent": "r-1/kai" })).unwrap()["name"], "Kai");
+    assert!(get_saved_agent(&ctx(), json!({ "agent": "r-1" })).is_err());
+    assert_eq!(list_saved_agents(&ctx(), json!({ "projectId": "p" })).unwrap(), json!({ "available": false, "agents": [], "teams": [] }));
 }
 
 /// The program of a chat, as Core names it: its own conversation, not the chat's id.
@@ -304,4 +305,134 @@ fn a_called_agent_reaches_the_picked_silos_or_none() {
     OLD_CORE.with(|old| old.set(true));
     assert_eq!(start("k", json!({ "silos": ["s-1"] })), [(json!(["s-1"]), json!(["rightplace"])), (Value::Null, Value::Null)]);
     OLD_CORE.with(|old| old.set(false));
+}
+
+#[test]
+fn agents_read_each_others_answers_as_often_as_asked_and_then_the_chat_decides() {
+    serve();
+    call_two();
+    let next = || next_stage(&ctx(), json!({ "groupId": "g" })).unwrap()["calls"].as_array().unwrap().clone();
+    let settle = |id: &str, state: &str| assert_eq!(settle_call(&ctx(), json!({ "id": id, "state": state, "report": id, "tokens": 5 })).unwrap()["settled"], true, "{id}");
+    assert_eq!(set_round(&ctx(), json!({ "groupId": "g", "readings": 1 })).unwrap()["changed"], true);
+    settle("c1", "reported");
+    assert!(next().is_empty(), "one still works");
+    settle("c2", "reported");
+    assert!(!send("q0"), "they read first");
+    let second = next();
+    assert_eq!(second.iter().map(|call| (call["id"].clone(), call["chatId"].clone(), call["stage"].clone(), call["state"].clone())).collect::<Vec<_>>(), [(json!("c1-2"), json!("k"), json!(2), json!("running")), (json!("c2-2"), json!("n"), json!(2), json!("running"))]);
+    assert!(next().is_empty(), "another page does not ask them too");
+    settle("c1-2", "reported");
+    settle("c2-2", "failed");
+    assert!(next().is_empty(), "read once, as asked");
+    // The person decides, then leaves it to the chat after all.
+    set_round(&ctx(), json!({ "groupId": "g", "decider": "person" })).unwrap();
+    assert!(!send("q1"));
+    set_round(&ctx(), json!({ "groupId": "g", "decider": "chat" })).unwrap();
+    assert_eq!(open_calls().len(), 4, "every answer is still there");
+    assert!(send("q2"));
+    assert!(open_calls().is_empty());
+    assert_eq!(set_round(&ctx(), json!({ "groupId": "g", "readings": 2 })).unwrap()["changed"], false, "it has gone on");
+}
+
+#[test]
+fn a_round_goes_to_its_decision_when_there_is_nobody_to_read_or_nothing_left_to_use() {
+    for (second, tokens) in [("failed", 0), ("reported", 3_000_000)] {
+        serve();
+        call_two();
+        set_round(&ctx(), json!({ "groupId": "g", "readings": 2 })).unwrap();
+        settle_call(&ctx(), json!({ "id": "c1", "state": "reported", "report": "a", "tokens": tokens })).unwrap();
+        settle_call(&ctx(), json!({ "id": "c2", "state": second, "report": "b" })).unwrap();
+        assert!(next_stage(&ctx(), json!({ "groupId": "g" })).unwrap()["calls"].as_array().unwrap().is_empty());
+        assert!(send("q"));
+    }
+    serve();
+    call_two();
+    set_round(&ctx(), json!({ "groupId": "g", "readings": 2 })).unwrap();
+    stop_calls(&ctx(), json!({ "id": "p" })).unwrap();
+    assert!(next_stage(&ctx(), json!({ "groupId": "g" })).unwrap()["calls"].as_array().unwrap().is_empty(), "Stop all ends it");
+    for bad in [json!(3), json!(-1), json!("1")] {
+        assert!(set_round(&ctx(), json!({ "groupId": "g", "readings": bad })).is_err());
+    }
+}
+
+#[test]
+fn a_chats_model_can_ask_for_a_round_and_an_agent_cannot_change_one() {
+    serve();
+    let key = key("p");
+    as_program("core-1");
+    call_agents(&ctx(), json!({ "key": key, "readings": 1, "calls": [{ "agent": "A", "request": "x" }, { "agent": "B", "request": "x" }] })).unwrap();
+    let group = open_calls()[0]["groupId"].clone();
+    assert!(set_round(&ctx(), json!({ "groupId": group, "readings": 2 })).is_err());
+    set_caller(None);
+    for (call, chat) in open_calls().iter().zip(["k", "n"]) {
+        claim_call(&ctx(), json!({ "id": call["id"] })).unwrap();
+        start_call(&ctx(), json!({ "id": call["id"], "chatId": chat })).unwrap();
+        settle_call(&ctx(), json!({ "id": call["id"], "state": "reported", "report": "r" })).unwrap();
+    }
+    assert_eq!(next_stage(&ctx(), json!({ "groupId": group })).unwrap()["calls"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn a_team_moves_on_once_from_each_state_and_goes_to_its_chat_when_done() {
+    serve();
+    let run = |token: &str, phase: &str| json!({ "token": token, "phase": phase, "name": "Feature team" });
+    let member = |agent: &str, readings: i64| json!({ "agent": agent, "request": "Do it", "readings": readings });
+    start_team(&ctx(), json!({ "groupId": "g", "parentChatId": "p", "text": "@Feature team go", "team": run("a", "choose"), "calls": [member("r/mira", 0)] })).unwrap();
+    let step = |n: i64| open_calls().into_iter().filter(|call| call["step"] == n).collect::<Vec<_>>();
+    let finish_all = |n: i64| for (call, chat) in step(n).iter().zip(["k", "n"]) {
+        if call["state"] == "requested" {
+            claim_call(&ctx(), json!({ "id": call["id"] })).unwrap();
+            start_call(&ctx(), json!({ "id": call["id"], "chatId": chat })).unwrap();
+        }
+        settle_call(&ctx(), json!({ "id": call["id"], "state": "reported", "report": "r", "tokens": 5 })).unwrap();
+    };
+    let go = |from: &str, to: &str, phase: &str, n: i64, calls: Value| advance_team(&ctx(), json!({ "groupId": "g", "from": from, "team": run(to, phase), "step": n, "calls": calls })).unwrap()["advanced"] == true;
+    assert_eq!((&step(0)[0]["agent"], &step(0)[0]["madeBy"], &step(0)[0]["team"]["phase"]), (&json!("r/mira"), &json!("team"), &json!("choose")));
+    assert!(!go("a", "b", "steps", 1, json!([member("r/kai", 0)])), "the leader still thinks");
+    finish_all(0);
+    assert!(!send("q0"), "a team that has not finished says nothing to its chat");
+    assert!(go("a", "b", "steps", 1, json!([member("r/kai", 1), member("r/noor", 1)])));
+    assert!(!go("a", "c", "steps", 1, json!([member("r/kai", 0)])), "another page is too late");
+    assert_eq!(step(1).len(), 2);
+    finish_all(1);
+    // Reading each other is the step's own, and asks nobody of an earlier step.
+    let read = next_stage(&ctx(), json!({ "groupId": "g" })).unwrap()["calls"].as_array().unwrap().clone();
+    assert_eq!(read.iter().map(|call| (call["step"].clone(), call["stage"].clone())).collect::<Vec<_>>(), [(json!(1), json!(2)), (json!(1), json!(2))]);
+    for call in &read {
+        settle_call(&ctx(), json!({ "id": call["id"], "state": "reported", "report": "r" })).unwrap();
+    }
+    assert!(go("b", "d", "judge", 2, json!([member("r/mira", 0)])));
+    finish_all(2);
+    assert!(go("d", "e", "done", 2, json!([])));
+    assert!(open_calls().iter().all(|call| call["team"]["phase"] == "done"), "one state for the whole message");
+    assert!(send("q1"));
+    assert_eq!(open_calls().len(), 6, "it stays to be judged by the person");
+    assert!(open_calls().iter().all(|call| call["delivered"] == true));
+    note_team(&ctx(), json!({ "groupId": "g", "team": { "token": "e", "phase": "done", "closed": true } })).unwrap();
+    assert!(open_calls().is_empty());
+}
+
+#[test]
+fn a_team_stops_before_a_step_its_chat_may_not_pay_for_and_after_stop_all() {
+    serve();
+    let run = |token: &str| json!({ "token": token, "phase": "steps" });
+    let start = |tokens: i64| {
+        start_team(&ctx(), json!({ "groupId": "g", "parentChatId": "p", "text": "go", "team": run("a"), "calls": [{ "agent": "r/mira", "request": "x" }] })).unwrap();
+        let id = open_calls()[0]["id"].clone();
+        claim_call(&ctx(), json!({ "id": id })).unwrap();
+        start_call(&ctx(), json!({ "id": id, "chatId": "k" })).unwrap();
+        settle_call(&ctx(), json!({ "id": id, "state": "reported", "report": "r", "tokens": tokens })).unwrap();
+    };
+    let go = || advance_team(&ctx(), json!({ "groupId": "g", "from": "a", "team": run("b"), "step": 1, "calls": [{ "agent": "r/kai", "request": "x" }] })).unwrap();
+    start(3_000_000);
+    assert_eq!(go(), json!({ "advanced": false, "over": true }));
+    allow_more(&ctx(), json!({ "id": "p" })).unwrap();
+    assert_eq!(go()["advanced"], true);
+    serve();
+    start(1);
+    stop_calls(&ctx(), json!({ "id": "p" })).unwrap();
+    assert_eq!(go()["advanced"], false);
+    assert_eq!(open_calls().len(), 1);
+    dismiss_calls(&ctx(), json!({ "groupId": "g" })).unwrap();
+    assert!(open_calls().is_empty(), "a run that was not finished leaves nothing behind");
 }

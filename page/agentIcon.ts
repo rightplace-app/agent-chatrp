@@ -36,13 +36,13 @@ function draw(letter: string, color: string): string | null {
 }
 
 /** The portraits as small pictures for sidebar rows, by agent; each appears once it is decoded. */
-export function usePortraitIcons(agents: readonly { resourceId: string; portrait?: string | null }[]): ReadonlyMap<string, string> {
+export function usePortraitIcons(agents: readonly { id: string; portrait?: string | null }[]): ReadonlyMap<string, string> {
   const [icons, setIcons] = useState<ReadonlyMap<string, string>>(new Map());
   useEffect(() => {
     let live = true;
-    void Promise.all(agents.map(async ({ resourceId, portrait }) => {
+    void Promise.all(agents.map(async ({ id, portrait }) => {
       const icon = portrait ? await small(portrait) : null;
-      return icon ? [[resourceId, icon] as const] : [];
+      return icon ? [[id, icon] as const] : [];
     })).then((found) => { if (live) setIcons((prev) => (prev.size || found.some((f) => f.length) ? new Map(found.flat()) : prev)); });
     return () => { live = false; };
   }, [agents]);

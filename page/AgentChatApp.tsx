@@ -31,6 +31,7 @@ import { AgentTip, MentionsContext, type MentionedAgent } from "./AgentMentions.
 import { AgentFace, AgentStrip, CallsContext, LooksContext, PendingCalls, TempContext, type AgentLook, type CallsView, type ChatAgent } from "./AgentCallCards.js";
 import { calledAs, profileOf, useAgentCalls, type CallChat, type Prepared, type SavedAgentRow } from "./useAgentCalls.js";
 import { TempAgentView } from "./TempAgentView.js";
+import { TeamBlock } from "./TeamBlock.js";
 import { agentsNow, agentsOf } from "./acp/transcript.js";
 import { groupsOf, isOpen, type AgentProfile } from "./acp/calls.js";
 import type { SavedAgent } from "./acp/identity.js";
@@ -86,6 +87,9 @@ interface Draft { key: string; agentId: string; started: boolean; cwd: string }
  * Design: rightplace-project docs/proposals/2026-12-19-acp-client-design.md §4.1;
  * look: mockups/chat-composer.html (owner approved 2026-12-21).
  */
+/** An agent as the message box names it: its key there is still called `resourceId`, and holds the address. */
+type ComposerAgent = SavedAgentRow & { resourceId: string };
+
 export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
   const resourceId = ctx.resourceId ?? undefined;
   const methods = methodsOf(ctx);
@@ -485,23 +489,25 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
    * Sends a message. With no turn running it goes at once, also past a paused
    * queue; while the provider starts, or a turn runs, it waits in the queue.
    */
-  const deliver = useCallback(async (key: string, text: string, mentions: Mention[] = [], attachments: PendingAttachment[] = [], typed?: string) => {
+  const deliver = useCallback(async (key: string, text: string, mentions: Mention[] = [], attachments: PendingAttachment[] = [], typed?: string): Promise<boolean> => {
     const session = sessions.current.get(key);
     const queue = queues.current.get(key);
-    if (!session || !queue) return;
+    if (!session || !queue) return false;
     const { phase } = session.snapshot;
     const { rows, paused } = queue.view;
     const first = !rows.some((row) => row.state === "sending") && (!rows.length || paused !== null);
-    if (phase === "auth" || (phase === "ready" && first)) { void promptWith(key, { text, mentions, attachments }); return; }
+    if (phase === "auth" || (phase === "ready" && first)) { void promptWith(key, { text, mentions, attachments }); return true; }
     const message: QueuedMessage = { text, typed: typed ?? text, mentions, attachments: attachments.map(({ data: _data, ...info }) => info) };
     writing.current += 1;
     try {
       await queue.add(message, attachments.map((a) => a.data), phase !== "turn" && phase !== "ready");
       // A provider that ended (idle limit, a crash) starts again for the message.
       if (phase === "ended" || phase === "failed") void session.restart();
+      return true;
     } catch (cause) {
       setTexts((prev) => ({ ...prev, [key]: prev[key] || (typed ?? text) }));
       setError(messageOf(cause));
+      return false;
     } finally {
       writing.current -= 1;
     }
@@ -534,7 +540,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
   });
   identityRef.current = agentCalls.identityOf;
   beforeSendingRef.current = agentCalls.beforeSending;
-  const { prepare: prepareCalls, send: sendCalls, reload: reloadCalls, find: findAgent } = agentCalls;
+  const { prepare: prepareCalls, send: sendCalls, reload: reloadCalls, find: findAgent, withAnswers } = agentCalls;
   /** An agent dragged here from its own page is called by its name in the message. */
   const dropAgent = useMemo(() => agentDrop(ctx, findAgent, (problem) => setError(problem)), [ctx, findAgent]);
   /** Gives a message to the agents it calls; false when it calls none, so it goes to this chat's own provider. */
@@ -550,9 +556,15 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
   const sendInChat = useCallback((key: string, text: string, mentions: Mention[], attachments: PendingAttachment[], typed?: string) => {
     setTexts((prev) => ({ ...prev, [key]: "" }));
     void callAgents(key, text, mentions, attachments, typed)
-      .then((called) => { setError(null); if (!called) return deliver(key, text, mentions, attachments, typed); })
+      .then(async (called) => {
+        setError(null);
+        if (called) return;
+        // The person's decision after a round goes with the agents' answers.
+        const answers = withAnswers(key, text);
+        if (await deliver(key, answers?.text ?? text, mentions, attachments, typed ?? (answers ? text : undefined))) answers?.sent();
+      })
       .catch((cause) => { setTexts((prev) => ({ ...prev, [key]: prev[key] || (typed ?? text) })); setError(messageOf(cause)); });
-  }, [callAgents, deliver]);
+  }, [callAgents, deliver, withAnswers]);
   const sendFromDraft = useCallback(async (text: string, mentions: Mention[] = [], attachments: PendingAttachment[] = [], typed?: string) => {
     const agentId = draftAgentId;
     if (!agentId || !agentOf(agentId)) return;
@@ -885,7 +897,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
   const activeChats = chats.filter((c) => !c.archivedAt && !isChild(c));
   const archivedChats = chats.filter((c) => c.archivedAt);
   const waitingIn = (c: ChatRecord) => queueViews[c.id]?.rows.length ?? c.waiting ?? 0;
-  const looks = useMemo<ReadonlyMap<string, AgentLook>>(() => new Map(agentCalls.saved.map((a) => [a.resourceId, { color: a.color, portrait: a.portrait ?? null }])), [agentCalls.saved]);
+  const looks = useMemo<ReadonlyMap<string, AgentLook>>(() => new Map(agentCalls.saved.map((a) => [a.id, { color: a.color, portrait: a.portrait ?? null }])), [agentCalls.saved]);
   const portraitIcons = usePortraitIcons(agentCalls.saved);
   const iconOf = (profile: AgentProfile) => {
     const portrait = portraitIcons.get(profile.id);
@@ -996,7 +1008,12 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
     open: (id) => { const target = chats.find((c) => c.id === id); return target ? () => { touchedRef.current = true; open(target); } : null; },
   }), [chats, open]);
   const bodyRef = useRef<HTMLDivElement>(null);
-  const mentioned = useMemo<MentionedAgent[]>(() => agentCalls.saved.map((a) => ({ ...a, providerName: agents?.find((p) => p.id === a.provider)?.name ?? null })), [agentCalls.saved, agents]);
+  const run = (work: Promise<unknown>) => { void work.catch((cause) => setError(messageOf(cause))); };
+  const composerAgents = useMemo<ComposerAgent[]>(() => [
+    ...agentCalls.saved.map((a) => ({ ...a, resourceId: a.id })),
+    ...agentCalls.teams.map((t) => ({ id: t.id, resourceId: t.id, name: t.name, role: "Team", color: null, provider: null })),
+  ], [agentCalls.saved, agentCalls.teams]);
+  const mentioned = useMemo<MentionedAgent[]>(() => composerAgents.map((a) => ({ ...a, providerName: agents?.find((p) => p.id === a.provider)?.name ?? null })), [composerAgents, agents]);
   const chatAgents: ChatAgent[] = chat ? (childrenOf.get(chat.id) ?? []).filter((c) => c.profile).map((c) => ({
     chatId: c.id, profile: c.profile!, state: states[c.id], call: agentCalls.calls.filter((x) => x.chatId === c.id && isOpen(x)).pop(),
     used: agentCalls.used.find((u) => u.id === chat.id && u.chatId === c.id)?.used ?? 0,
@@ -1123,8 +1140,12 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
             openLink={openLink}
             resolveImage={resolveImage}
             onSend={(t, mentions, attachments, typed) => { sendInChat(session.key, t, mentions, attachments, typed); touch(session.key, true, true); }}
-            savedAgents={chat?.parentChatId ? undefined : agentCalls.saved} dropAgent={chat?.parentChatId ? undefined : dropAgent}
-            pending={pending.length > 0 ? pending.map((group) => <PendingCalls key={group[0]!.groupId} group={group} states={states} onDismiss={() => agentCalls.dismiss(group[0]!.groupId)} />) : undefined}
+            savedAgents={chat?.parentChatId ? undefined : composerAgents} dropAgent={chat?.parentChatId ? undefined : dropAgent}
+            pending={pending.length > 0 ? pending.map((group) => group[0]!.team
+              ? <TeamBlock key={group[0]!.groupId} group={group} states={states} onDismiss={() => agentCalls.dismiss(group[0]!.groupId)}
+                  onChoose={(choice) => run(agentCalls.setRound(group[0]!.groupId, choice))} onStart={(plan, isNew) => run(agentCalls.startPlan(group, plan, isNew))} onNote={(note) => run(agentCalls.noteTeam(group, note))} />
+              : <PendingCalls key={group[0]!.groupId} group={group} states={states} onDismiss={() => agentCalls.dismiss(group[0]!.groupId)}
+              onChoose={(choice) => void agentCalls.setRound(group[0]!.groupId, choice).catch((cause) => setError(messageOf(cause)))} onGoOn={() => void agentCalls.goOnNow(group).catch((cause) => setError(messageOf(cause)))} />) : undefined}
             git={git.state} onReview={review}
             queue={queues.current.get(session.key)} queueView={queueViews[session.key]} onError={(cause) => setError(messageOf(cause))}
             listEntries={isOutside(chat?.cwd ?? relFolders.current.get(session.key)) ? undefined : (dir) => listEntriesIn(chat?.cwd ?? relFolders.current.get(session.key) ?? "", dir)}
@@ -1181,7 +1202,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
                 rootName={projectFolderName}
                 onSend={(t, mentions, attachments, typed) => void sendFromDraft(t, mentions, attachments, typed)}
                 listEntries={isOutside(draftCwd) ? undefined : (dir) => listEntriesIn(draftCwd, dir)}
-                savedAgents={agentCalls.saved} dropAgent={dropAgent}
+                savedAgents={composerAgents} dropAgent={dropAgent}
                 git={git.state} onReview={review} place={placeMenu} startsOnSend={freshWorktree}
                 onNewChat={newChat}
                 attachRef={draftAttachRef}
@@ -1265,7 +1286,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
 }
 
 function ChatView({ viewing, onView, session, state, git, onReview, queue, queueView, onError, dropContext, nativeDrops, text, onText, onSend, agents, openLink, resolveImage, listEntries, onNewChat, onRename, actions, chapters, savedAgents, dropAgent, pending }: {
-  savedAgents?: SavedAgentRow[]; dropAgent?: AgentDrop; pending?: ReactNode;
+  savedAgents?: ComposerAgent[]; dropAgent?: AgentDrop; pending?: ReactNode;
   /** The provider's own sub-agent that is open over this chat; kept here when the page does not keep it. */
   viewing?: string | null; onView?: (toolCallId: string | null) => void;
   actions?: AnswerActions; chapters?: Chapters | null;

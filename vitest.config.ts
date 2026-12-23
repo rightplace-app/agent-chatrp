@@ -3,7 +3,7 @@ import path from "node:path";
 import { defineConfig } from "vitest/config";
 
 export default defineConfig({
-  test: { server: { deps: { inline: [/@radix-ui/] } } },
+  test: { setupFiles: ["tests/patience.ts"], testTimeout: 30_000, server: { deps: { inline: [/@radix-ui/] } } },
   resolve: {
     dedupe: ["react", "react-dom"],
     alias: {

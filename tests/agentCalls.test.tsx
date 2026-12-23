@@ -22,11 +22,11 @@ const A = "@rightplace/agent-chat.";
 function core(answer: (agentId: string, text: string, message: Json, emit: (line: object) => void) => string | null, capabilities: Json = {}) {
   const chats: Json[] = [], calls: Json[] = [], queue: Json[] = [], notes: Json[] = [], prompts: { agentId: string; text: string; key: string }[] = [], opened: Json[] = [], chosen: string[] = [];
   const agents: Json[] = [
-    { resourceId: "a-kai", name: "Kai", role: "Builds", color: "#0d9488", provider: "antigravity", model: null, mode: null, worktree: false, instructions: "Small changes.", notes: [], skills: [], deviceNotes: [] },
-    { resourceId: "a-noor", name: "Noor", role: null, color: "#db2777", provider: "opencode", model: null, mode: null, worktree: false, instructions: "", notes: [], skills: [], deviceNotes: [] },
-    { resourceId: "a-new", name: "Newbie", role: null, color: "#000000", provider: null, model: null, mode: null, worktree: false, instructions: "", notes: [], skills: [], deviceNotes: [] },
+    { id: "a/kai", name: "Kai", role: "Builds", color: "#0d9488", provider: "antigravity", model: null, mode: null, worktree: false, instructions: "Small changes.", notes: [], skills: [], deviceNotes: [] },
+    { id: "a/noor", name: "Noor", role: null, color: "#db2777", provider: "opencode", model: null, mode: null, worktree: false, instructions: "", notes: [], skills: [], deviceNotes: [] },
+    { id: "a/new", name: "Newbie", role: null, color: "#000000", provider: null, model: null, mode: null, worktree: false, instructions: "", notes: [], skills: [], deviceNotes: [] },
   ];
-  const budget = { may: 2_000_000 };
+  const budget = { may: 2_000_000 }, savedTeams: Json[] = [], judged: Json[] = [];
   /** The chat's own model calls agents, as the backend writes it down. */
   const modelCalls = (key: string, wanted: [string, string][]) => {
     const groupId = `g-${calls.length}`;
@@ -50,10 +50,22 @@ function core(answer: (agentId: string, text: string, message: Json, emit: (line
     },
     setCalled: ({ id, parentChatId, profile }) => Object.assign(chats.find((c) => c.id === id)!, { parentChatId, profile }),
     setIdentity: ({ id, hash }) => Object.assign(chats.find((c) => c.id === id)!, { identity: hash }),
-    listSavedAgents: () => ({ available: true, agents }),
-    getSavedAgent: ({ agent }) => agents.find((a) => a.resourceId === agent),
+    listSavedAgents: () => ({ available: true, agents, teams: savedTeams.map((t) => ({ id: `a/${t.id}`, resourceId: "a", name: t.name, resourceName: "Agents", leader: t.leader, members: ["kai", "noor"] })) }),
+    getSavedTeam: ({ team }) => savedTeams.find((t) => `a/${t.id}` === team),
+    keepPlan: ({ team, plan }) => { savedTeams.find((t) => `a/${t.id}` === team)!.plans.push(plan); return { ok: true }; },
+    judgePlan: (p) => { judged.push(p); return { ok: true }; },
+    startTeam: (p) => { for (const c of p.calls) calls.push({ ...c, id: `t-${calls.length}`, groupId: p.groupId, parentChatId: p.parentChatId, chatId: "", text: p.text, team: p.team, state: "requested", report: null, createdAt: Date.now(), madeBy: "team", step: 0, stage: 1 }); return { ok: true }; },
+    advanceTeam: ({ groupId, from, team, step, calls: more }) => {
+      const g = group(groupId);
+      if (g[0]!.team.token !== from || g.some((c) => ["requested", "starting", "running"].includes(c.state) || c.held || c.delivered)) return { advanced: false, over: false };
+      for (const c of g) c.team = team;
+      for (const c of more) calls.push({ ...c, id: `t-${calls.length}`, groupId, parentChatId: g[0]!.parentChatId, chatId: "", text: g[0]!.text, team, state: "requested", report: null, createdAt: Date.now() + calls.length, madeBy: "team", step, stage: 1, decider: g[0]!.decider });
+      return { advanced: true, over: false };
+    },
+    noteTeam: ({ groupId, team }) => { for (const c of group(groupId)) c.team = team; return { changed: true }; },
+    getSavedAgent: ({ agent }) => agents.find((a) => a.id === agent),
     noteForAgent: (p) => { notes.push(p); return {}; },
-    listCalls: () => ({ calls: calls.filter((c) => !c.delivered).map((c) => ({ ...c })), used: calls.filter((c) => c.tokens).map((c) => ({ id: c.parentChatId, chatId: c.chatId, used: c.tokens, budget: budget.may })) }),
+    listCalls: () => ({ calls: calls.filter((c) => !c.delivered || (c.team?.phase === "done" && !c.team.closed)).map((c) => ({ ...c })), used: calls.filter((c) => c.tokens).map((c) => ({ id: c.parentChatId, chatId: c.chatId, used: c.tokens, budget: budget.may })) }),
     callKey: ({ id }) => ({ key: `key-${id}` }),
     claimCall: ({ id }) => { const c = calls.find((x) => x.id === id)!; if (c.state !== "requested") return { claimed: false }; Object.assign(c, { state: "starting", claimedAt: Date.now() }); return { claimed: true }; },
     startCall: ({ id, chatId }) => { const c = calls.find((x) => x.id === id)!; if (c.state !== "starting") return { started: false }; Object.assign(c, { state: "running", chatId, claimedAt: Date.now() }); return { started: true }; },
@@ -63,10 +75,18 @@ function core(answer: (agentId: string, text: string, message: Json, emit: (line
     settleCall: ({ id, state, report, tokens }) => { const c = calls.find((x) => x.id === id)!; if (!["starting", "running"].includes(c.state)) return { settled: false }; Object.assign(c, { state, report, tokens }); return { settled: true }; },
     sendReports: ({ groupId, queuedId, message }) => {
       const g = group(groupId);
-      if (g.some((c) => ["requested", "starting", "running"].includes(c.state) || c.held || c.delivered) || !g.some((c) => c.state === "reported" || c.madeBy === "chat")) return { sent: false };
+      if ((g[0]!.team && g[0]!.team.phase !== "done") || g.some((c) => ["requested", "starting", "running"].includes(c.state) || c.held || c.delivered) || !g.some((c) => c.state === "reported" || c.madeBy === "chat")) return { sent: false };
       for (const c of g) c.delivered = true;
       queue.push({ id: queuedId, chatId: g[0]!.parentChatId, state: "queued", message, createdAt: Date.now() });
       return { sent: true };
+    },
+    setRound: ({ groupId, readings, decider }) => { for (const c of group(groupId)) Object.assign(c, { ...(readings !== undefined ? { readings } : {}), ...(decider ? { decider } : {}) }); return { changed: true }; },
+    nextStage: ({ groupId }) => {
+      const g = group(groupId), stage = Math.max(...g.map((c) => c.stage ?? 1)), last = g.filter((c) => (c.stage ?? 1) === stage && c.state === "reported");
+      if (g.some((c) => ["requested", "starting", "running"].includes(c.state) || c.held || c.delivered) || stage > (g[0]!.readings ?? 0) || last.length < 2) return { calls: [] };
+      const made = last.map((c) => ({ ...c, id: `${c.id}-${stage + 1}`, stage: stage + 1, state: "running", report: null, createdAt: Date.now() + 1 }));
+      calls.push(...made);
+      return { calls: made };
     },
     dismissCalls: ({ groupId }) => { for (const c of group(groupId)) c.delivered = true; return { dismissed: true }; },
     listQueue: ({ id }) => ({ rows: queue.filter((q) => q.chatId === id).map((q) => ({ claimedAt: null, requestId: null, startSeq: null, ...q })), paused: null }),
@@ -112,7 +132,7 @@ function core(answer: (agentId: string, text: string, message: Json, emit: (line
       viewState: { get: async (k: string) => state[k] ?? null, set: async (k: string, v: unknown) => { state[k] = v; }, delete: async (k: string) => { delete state[k]; } },
     },
   }) as unknown as AppletCtx;
-  return { ctx, budget, modelCalls, chats, calls, queue, notes, prompts, opened, agents, finish, runs, chosen, seeds };
+  return { ctx, budget, savedTeams, judged, modelCalls, chats, calls, queue, notes, prompts, opened, agents, finish, runs, chosen, seeds };
 }
 
 const write = async (text: string, page: HTMLElement = document.body) => {
@@ -139,7 +159,7 @@ it("two agents are called, work with their own providers, and their reports go o
   expect(went[0]!.text).toContain("Built it.");
   expect(went[0]!.text).not.toContain("Remember");
   expect(went[0]!.text).toContain("Two problems.");
-  expect(c.notes).toEqual([expect.objectContaining({ agent: "a-kai", text: "tests need Node 22" })]);
+  expect(c.notes).toEqual([expect.objectContaining({ agent: "a/kai", text: "tests need Node 22" })]);
   await waitFor(() => expect(screen.getByText("I will fix both.")).toBeTruthy());
   expect(screen.getByText("Two problems.")).toBeTruthy();
   expect(document.body.textContent).not.toContain("<agent-");
@@ -256,7 +276,7 @@ it("a chat's own model is told how to call agents where they are spoken of, call
   const c = core((agentId, text, message) => {
     const key = GUIDE.exec(text)?.[1];
     if (key) c.modelCalls(key, [["kai", "Build the form"], ["Nobody", "x"]]);
-    if (agentId === "antigravity") { setTimeout(() => c.finish(c.prompts.find((p) => p.agentId === "antigravity")!.key, message.id, "Built it.", "end_turn", { totalTokens: 2_500_000, cachedReadTokens: 400_000 })); return null; }
+    if (agentId === "antigravity") { setTimeout(() => c.finish(c.prompts.find((p) => p.agentId === "antigravity")!.key, message.id, "Built it.\nRemember: forms live in web/", "end_turn", { totalTokens: 2_500_000, cachedReadTokens: 400_000 })); return null; }
     return text.startsWith("<agent-reports>") ? "Kai built it." : key ? "I asked Kai." : "Hello.";
   });
   render(<AgentChatApp ctx={c.ctx()} />);
@@ -276,6 +296,9 @@ it("a chat's own model is told how to call agents where they are spoken of, call
   expect(kai).toHaveLength(1);
   expect(kai[0]!.text).toContain("Build the form\n</agent-request>");
   expect(kai[0]!.text).not.toContain("<agent-guide>");
+  // A note is kept also when the chat's model made the call, and is no part of the report.
+  expect(c.notes).toEqual([expect.objectContaining({ agent: "a/kai", text: "forms live in web/" })]);
+  expect(own[2]!.text).not.toContain("Remember");
   expect(document.body.textContent).not.toContain("<agent-");
   // What it used, without what the provider read again from its cache, is over what the agents may use.
   await waitFor(() => expect(screen.getByText("2.1M of 2M tokens")).toBeTruthy());
@@ -336,6 +359,56 @@ it("two windows start a call of the chat's model once", async () => {
   expect(c.prompts.filter((p) => p.agentId === "claude-code")).toHaveLength(2);
 }, 20_000);
 
+it("agents read each other's answers once, then the chat decides", async () => {
+  const c = core((agentId, text) => {
+    if (agentId === "claude-code") return text.includes("Decide now") ? "Decided: files." : "?";
+    const me = agentId === "antigravity" ? "Kai" : "Noor";
+    return text.includes("--- end of") ? `${me} second` : null;
+  });
+  render(<AgentChatApp ctx={c.ctx()} />);
+  await ready();
+  await write("@Kai @Noor where do we store it?");
+  await waitFor(() => expect(c.prompts).toHaveLength(2), { timeout: 5000 });
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Once" })); });
+  for (const p of [...c.prompts]) c.finish(p.key, JSON.parse(c.runs.get(p.key)!.entries.find((e) => e.text.includes("session/prompt"))!.text).id, p.agentId === "antigravity" ? "Files." : "A table.");
+  await waitFor(() => expect(screen.getByText("Decided: files.")).toBeTruthy(), { timeout: 8000 });
+  const kai = c.prompts.filter((p) => p.agentId === "antigravity"), own = c.prompts.filter((p) => p.agentId === "claude-code");
+  expect(kai).toHaveLength(2);
+  expect(kai[1]!.text).toContain("--- Noor ---\nA table.\n--- end of Noor ---");
+  expect(kai[1]!.text).not.toContain("--- Kai ---");
+  expect(kai[1]!.text).toContain("where do we store it?");
+  expect(own).toHaveLength(1);
+  expect(own[0]!.text).toMatch(/state="reported" stage="1">\nFiles\.[\s\S]*stage="2">\nKai second/);
+  expect(c.chats.filter((x) => x.parentChatId)).toHaveLength(2);
+  // The last answer of each is shown; the first one is folded.
+  expect(screen.getByText("Kai second")).toBeTruthy();
+  expect(screen.queryByText("Files.")).toBeNull();
+}, 20_000);
+
+it("the person decides: nothing goes on by itself, and the answers go with the person's words", async () => {
+  const c = core((agentId) => (agentId === "claude-code" ? "Understood." : null));
+  render(<AgentChatApp ctx={c.ctx()} />);
+  await ready();
+  await write("@Kai @Noor which one?");
+  await waitFor(() => expect(c.prompts).toHaveLength(2), { timeout: 5000 });
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "I decide" })); });
+  const kai = c.prompts.find((p) => p.agentId === "antigravity")!;
+  c.finish(kai.key, JSON.parse(c.runs.get(kai.key)!.entries.find((e) => e.text.includes("session/prompt"))!.text).id, "The first.");
+  await waitFor(() => expect(screen.getByRole("button", { name: "Go on now" })).toBeTruthy(), { timeout: 5000 });
+  // Noor is not waited for.
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Go on now" })); });
+  await waitFor(() => expect(screen.getByText(/Your decision: write it/)).toBeTruthy());
+  await act(async () => { await new Promise((r) => setTimeout(r, 300)); });
+  expect(c.prompts.filter((p) => p.agentId === "claude-code")).toHaveLength(0);
+  await write("We take the first.");
+  await waitFor(() => expect(screen.getByText("Understood.")).toBeTruthy(), { timeout: 5000 });
+  const own = c.prompts.find((p) => p.agentId === "claude-code")!.text;
+  expect(own).toMatch(/^We take the first\.\n\n<agent-reports>/);
+  expect(own).toContain("The first.");
+  expect(own).toContain("the person's decision");
+  expect(screen.queryByText(/Your decision: write it/)).toBeNull();
+}, 20_000);
+
 it("reports that wait show by their words, and are not edited", () => {
   const row = (id: string, text: string) => ({ id, state: "queued" as const, message: { text, typed: text }, claimedAt: null, requestId: null, startSeq: null, createdAt: 1 });
   const report = [{ name: "Kai", chatId: "k", state: "reported" as const, text: "Done" }];
@@ -344,4 +417,69 @@ it("reports that wait show by their words, and are not edited", () => {
     onResume={none} onSendNow={none} onRemove={none} onMove={none} onEditing={none} onEdit={none} />);
   expect(screen.getAllByRole("listitem").map((el) => el.getAttribute("data-rp-label"))).toEqual(["Reports from Kai", "@Kai build it", "my own"]);
   expect(screen.getAllByRole("button", { name: "Edit" })).toHaveLength(1);
+});
+
+const plan = { id: "p1", name: "Build", when: "New work", steps: [{ name: "Make", agents: [{ agent: "kai", part: "Build it" }], readings: 0 }, { name: "Check", agents: [{ agent: "noor", part: "Find holes" }], readings: 0 }], runs: [] };
+const block = (v: unknown) => `\n\`\`\`json\n${JSON.stringify(v)}\n\`\`\``;
+
+it("a team: the leader picks a plan, its steps run in order, and the result goes to the chat and stays to be judged", async () => {
+  const order: string[] = [];
+  const c = core((agentId, text) => {
+    if (agentId === "claude-code") return "Good, it is done.";
+    if (text.includes("Choose how the team works")) { order.push("lead"); return `New work, so the usual plan.${block({ plan: "p1" })}`; }
+    if (text.includes("judge every step")) { order.push("judge"); return `The export works.${block({ steps: ["useful", "too late"] })}`; }
+    order.push(agentId === "antigravity" ? "kai" : "noor");
+    return agentId === "antigravity" ? "Built the export." : "One hole.";
+  });
+  c.savedTeams.push({ id: "ft", name: "Feature team", leader: "noor", plans: [plan] });
+  render(<AgentChatApp ctx={c.ctx()} />);
+  await ready();
+  await write("@Feature team add an export");
+  await waitFor(() => expect(screen.getByText("Good, it is done.")).toBeTruthy(), { timeout: 15_000 });
+  expect(order).toEqual(["lead", "kai", "noor", "judge"]);
+  const step = c.prompts.filter((p) => p.agentId === "opencode")[1]!.text;
+  expect(step).toContain("Your part: Find holes");
+  expect(step).toContain("--- Kai ---\nBuilt the export.\n--- end of Kai ---");
+  const own = c.prompts.filter((p) => p.agentId === "claude-code");
+  expect(own).toHaveLength(1);
+  expect(own[0]!.text).toMatch(/^@Feature team add an export\n\n<agent-reports>[\s\S]*The export works\.[\s\S]*One hole\./);
+  expect(own[0]!.text).not.toContain("too late");
+  expect(document.body.textContent).not.toContain("```");
+  expect(c.judged.at(-1)).toMatchObject({ team: "a/ft", planId: "p1", steps: [{ leader: "useful", good: null }, { leader: "too late", good: null }] });
+  await act(async () => { fireEvent.click(within(screen.getByRole("group", { name: "How was Check?" })).getByRole("button", { name: "Not good" })); });
+  await waitFor(() => expect(c.judged.at(-1)!.steps[1]).toEqual({ leader: "too late", good: false }));
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Put away" })); });
+  await waitFor(() => expect(screen.queryByRole("group", { name: "How was Check?" })).toBeNull());
+}, 30_000);
+
+it("a plan the leader writes waits for Start and is kept only when the person keeps it, with two windows open", async () => {
+  const made = { new: { name: "Move data", steps: [{ name: "Copy", agents: [{ agent: "kai", part: "Copy" }] }] } };
+  const c = core((agentId, text) => (agentId === "claude-code" ? "ok" : text.includes("Choose how") ? `None fits.${block(made)}` : text.includes("judge every") ? `Moved.${block({ steps: ["good"] })}` : "Copied."));
+  c.savedTeams.push({ id: "ft", name: "Feature team", leader: "noor", plans: [] });
+  const one = render(<AgentChatApp ctx={c.ctx()} />).container, two = render(<AgentChatApp ctx={c.ctx()} />).container;
+  await ready(one); await ready(two);
+  await write("@Feature team move it", one);
+  await waitFor(() => expect(within(one).getByRole("button", { name: "Start" })).toBeTruthy(), { timeout: 10_000 });
+  await act(async () => { await new Promise((r) => setTimeout(r, 400)); });
+  expect(c.prompts.filter((p) => p.agentId === "antigravity")).toHaveLength(0);
+  await act(async () => { fireEvent.click(within(one).getByRole("button", { name: "Start" })); });
+  await waitFor(() => expect(within(one).getByRole("button", { name: "Keep this plan" })).toBeTruthy(), { timeout: 15_000 });
+  await waitFor(() => expect(c.prompts.map((p) => p.agentId).sort()).toEqual(["antigravity", "claude-code", "opencode", "opencode"]), { timeout: 5000 });
+  expect(c.savedTeams[0]!.plans).toHaveLength(0);
+  expect(c.judged).toHaveLength(0);
+  await act(async () => { fireEvent.click(within(one).getByRole("button", { name: "Keep this plan" })); });
+  await waitFor(() => expect(c.savedTeams[0]!.plans).toMatchObject([{ name: "Move data" }]));
+  expect(c.judged).toHaveLength(1);
+}, 40_000);
+
+it("a team without a leader, or called beside an agent, is not called, and says why", async () => {
+  const c = core(() => "ok");
+  c.savedTeams.push({ id: "ft", name: "Feature team", leader: null, plans: [] });
+  render(<AgentChatApp ctx={c.ctx()} />);
+  await ready();
+  await write("@Feature team go");
+  await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("has no leader yet"));
+  await write("@Feature team and @Kai go");
+  await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("Call Feature team alone"));
+  expect(c.prompts).toHaveLength(0);
 });

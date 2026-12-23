@@ -5,6 +5,7 @@ use rp_applet_guest::{Ctx, MethodError};
 use serde_json::{json, Value};
 
 mod calls;
+mod team_runs;
 
 type R<T = Value> = Result<T, MethodError>;
 
@@ -100,6 +101,16 @@ const CALLS_OF_CHATS: [&str; 6] = [
     "ALTER TABLE calls ADD COLUMN held INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE calls ADD COLUMN claimed_at INTEGER",
 ];
+/// Calls whose agents read each other's answers: which time this is (1: each
+/// alone), how often they are to read, and who decides (`chat` or `person`).
+const ROUNDS_OF_CALLS: [&str; 5] = [
+    "ALTER TABLE calls ADD COLUMN stage INTEGER NOT NULL DEFAULT 1",
+    "ALTER TABLE calls ADD COLUMN readings INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE calls ADD COLUMN decider TEXT NOT NULL DEFAULT 'chat'",
+    // A team's run: where it stands (JSON, the same on every call of the message), and the step a call is of.
+    "ALTER TABLE calls ADD COLUMN team TEXT",
+    "ALTER TABLE calls ADD COLUMN step INTEGER NOT NULL DEFAULT 0",
+];
 const CHAT_BY_ID: &str = "SELECT chats.*, (SELECT COUNT(*) FROM queue WHERE queue.chat_id = chats.id) AS waiting FROM chats WHERE id = ?1";
 const MAX_QUEUED: i64 = 20;
 /// A provider takes at most 1 MiB in one message (Core's `agents.write`).
@@ -164,9 +175,18 @@ rp_applet_guest::methods! {
     startCall => start_call,
     stopCalls => stop_calls,
     allowMore => allow_more,
+    setRound => set_round,
+    nextStage => next_stage,
+    startTeam => start_team,
+    advanceTeam => advance_team,
+    noteTeam => note_team,
+    getSavedTeam => get_saved_team,
+    keepPlan => keep_plan,
+    judgePlan => judge_plan,
 }
 
-use calls::{add_calls, allow_more, call_agents, call_key, claim_call, dismiss_calls, get_saved_agent, list_calls, list_options, list_saved_agents, note_for_agent, save_options, send_reports, set_called, set_identity, settle_call, start_call, stop_calls};
+use team_runs::{advance_team, get_saved_team, judge_plan, keep_plan, note_team, start_team};
+use calls::{add_calls, allow_more, call_agents, call_key, claim_call, dismiss_calls, get_saved_agent, list_calls, next_stage, list_options, list_saved_agents, note_for_agent, save_options, send_reports, set_called, set_identity, set_round, settle_call, start_call, stop_calls};
 
 fn bad(message: &str) -> MethodError {
     MethodError::coded("invalid_argument", message)
@@ -188,7 +208,9 @@ fn migrate(ctx: &Ctx) -> Result<(), MethodError> {
     ctx.op("resourceDb.migrate", json!({ "database": DB, "migrations": [{ "id": "001", "sql": SCHEMA }, { "id": "002", "sql": TITLE_BY_COLUMN }, { "id": "003", "sql": ARCHIVED_COLUMN }, { "id": "004", "sql": CWD_COLUMN }, { "id": "005", "sql": SEEN_COLUMN }, { "id": "006", "sql": SEEN_BACKFILL }, { "id": "007", "sql": QUEUE_TABLE }, { "id": "008", "sql": QUEUE_INDEX }, { "id": "009", "sql": PAUSED_COLUMN }, { "id": "010", "sql": PARENT_COLUMN }, { "id": "011", "sql": PROFILE_COLUMN }, { "id": "012", "sql": IDENTITY_COLUMN }, { "id": "013", "sql": CALLS_TABLE }, { "id": "014", "sql": CALLS_INDEX }, { "id": "015", "sql": OPTIONS_TABLE },
         { "id": "016", "sql": CALL_KEY_COLUMN }, { "id": "017", "sql": CALL_CONVERSATION_COLUMN }, { "id": "018", "sql": CALL_BUDGET_COLUMN }, { "id": "019", "sql": PERSON_AT_COLUMN },
         { "id": "020", "sql": CALLS_OF_CHATS[0] }, { "id": "021", "sql": CALLS_OF_CHATS[1] }, { "id": "022", "sql": CALLS_OF_CHATS[2] },
-        { "id": "023", "sql": CALLS_OF_CHATS[3] }, { "id": "024", "sql": CALLS_OF_CHATS[4] }, { "id": "025", "sql": CALLS_OF_CHATS[5] }] }))?;
+        { "id": "023", "sql": CALLS_OF_CHATS[3] }, { "id": "024", "sql": CALLS_OF_CHATS[4] }, { "id": "025", "sql": CALLS_OF_CHATS[5] },
+        { "id": "026", "sql": ROUNDS_OF_CALLS[0] }, { "id": "027", "sql": ROUNDS_OF_CALLS[1] }, { "id": "028", "sql": ROUNDS_OF_CALLS[2] },
+        { "id": "029", "sql": ROUNDS_OF_CALLS[3] }, { "id": "030", "sql": ROUNDS_OF_CALLS[4] }] }))?;
     Ok(())
 }
 

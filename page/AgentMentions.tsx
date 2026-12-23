@@ -3,7 +3,9 @@ import { createContext, useContext, useEffect, useMemo, useRef, useState, type R
 import { AgentFace } from "./AgentCallCards.js";
 import { agentMentions } from "./acp/calls.js";
 
-export interface MentionedAgent { resourceId: string; name: string; role: string | null; color: string | null; providerName?: string | null }
+/** What marking a name needs of an agent. */
+type Painted = Pick<MentionedAgent, "name" | "color">;
+export interface MentionedAgent { id: string; name: string; role: string | null; color: string | null; providerName?: string | null }
 /** The agents a chat can name; empty where none can be called. */
 export const MentionsContext = createContext<readonly MentionedAgent[]>([]);
 
@@ -26,7 +28,7 @@ export function MentionText({ text }: { text: string }) {
         return (
           <span key={from}>
             {before}
-            <span className="comp-agent-mention rounded px-0.5 font-medium" data-rp-id={agent.resourceId} data-rp-type="agent" data-rp-label={agent.name}
+            <span className="comp-agent-mention rounded px-0.5 font-medium" data-rp-id={agent.id} data-rp-type="agent" data-rp-label={agent.name}
               style={{ color: `color-mix(in srgb, ${color} 70%, currentColor)`, backgroundColor: `color-mix(in srgb, ${color} 16%, transparent)` }}>{text.slice(from, to)}</span>
           </span>
         );
@@ -36,7 +38,7 @@ export function MentionText({ text }: { text: string }) {
   );
 }
 
-interface Hit { range: Range; agent: MentionedAgent }
+interface Hit { range: Range; agent: Painted }
 /** The agents written in each message box now, by the box's element. */
 const written = new Map<HTMLElement, Hit[]>();
 
@@ -60,13 +62,13 @@ function rangeOf(el: Element, from: number, to: number): Range | null {
  * whose elements are its own, so the marks are CSS highlights over its text;
  * a web view without them shows the names plain.
  */
-export function useMentionHighlight(boxRef: RefObject<HTMLElement | null>, styleRef: RefObject<HTMLStyleElement | null>, agents: readonly MentionedAgent[]) {
+export function useMentionHighlight(boxRef: RefObject<HTMLElement | null>, styleRef: RefObject<HTMLStyleElement | null>, agents: readonly Painted[]) {
   useEffect(() => {
     const box = boxRef.current;
     const content = box?.querySelector(".cm-content");
     if (!box || !content || !agents.length) return;
     const registry = typeof CSS !== "undefined" && "highlights" in CSS && typeof Highlight !== "undefined" ? CSS.highlights : null;
-    const nameOf = (agent: MentionedAgent) => `comp-agent-mention-${colorOf(agent).slice(1)}`;
+    const nameOf = (agent: Painted) => `comp-agent-mention-${colorOf(agent).slice(1)}`;
     const clear = () => {
       for (const { range, agent } of written.get(box) ?? []) registry?.get(nameOf(agent))?.delete(range);
       written.delete(box);
@@ -112,8 +114,8 @@ export function AgentTip({ areaRef }: { areaRef: RefObject<HTMLElement | null> }
     if (!area) return;
     let shown: string | null = null;
     const show = (id: string | undefined, rect?: DOMRect) => {
-      const agent = agentsRef.current.find((a) => a.resourceId === id);
-      const key = agent && rect ? `${agent.resourceId}:${Math.round(rect.left)}:${Math.round(rect.top)}` : null;
+      const agent = agentsRef.current.find((a) => a.id === id);
+      const key = agent && rect ? `${agent.id}:${Math.round(rect.left)}:${Math.round(rect.top)}` : null;
       if (key === shown) return;
       shown = key;
       if (!agent || !rect) { setTip(null); return; }
@@ -128,7 +130,7 @@ export function AgentTip({ areaRef }: { areaRef: RefObject<HTMLElement | null> }
       const box = target?.closest<HTMLElement>(".comp-agent-chat-composer__box");
       for (const { range, agent } of (box && written.get(box)) || []) {
         const rect = [...range.getClientRects()].find((r) => e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom);
-        if (rect) { show(agent.resourceId, rect); return; }
+        if (rect) { show(agentsRef.current.find((a) => a.name === agent.name)?.id, rect); return; }
       }
       show(undefined);
     };
@@ -149,7 +151,7 @@ export function AgentTip({ areaRef }: { areaRef: RefObject<HTMLElement | null> }
   return (
     <div role="tooltip" className="comp-agent-tip pointer-events-none absolute z-30 flex items-start gap-2 rounded-lg border border-border bg-popover px-2.5 py-2 text-popover-foreground shadow-lg"
       style={{ left: tip.left, bottom: tip.bottom, maxWidth: tip.width }}>
-      <AgentFace profile={{ id: agent.resourceId, name: agent.name, color: colorOf(agent) }} />
+      <AgentFace profile={{ id: agent.id, name: agent.name, color: colorOf(agent) }} />
       <span className="comp-agent-tip__text min-w-0">
         <span className="comp-agent-tip__name block truncate font-medium">{agent.name}</span>
         <span className="comp-agent-tip__kind block truncate opacity-70">{agent.providerName ? `Agent on ${agent.providerName}` : "Agent"}</span>

@@ -2381,6 +2381,12 @@
               ],
               "additionalProperties": false
             }
+          },
+          "readings": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2,
+            "description": "How often the agents then read each other's answers and answer again. 0 unless the person asked them to discuss."
           }
         },
         "required": [
@@ -2611,6 +2617,393 @@
         "kind:action",
         "safety:write"
       ]
+    },
+    {
+      "name": "@rightplace/agent-chat.setRound",
+      "category": "agents",
+      "permission": "agentChat:write",
+      "defaultEnabled": true,
+      "description": "How often the agents of a message read each other's answers, and who decides. A person's choice.",
+      "handler": "backend",
+      "paramsSchema": {
+        "type": "object",
+        "properties": {
+          "resourceId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "groupId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "readings": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2
+          },
+          "decider": {
+            "type": "string",
+            "enum": [
+              "chat",
+              "person"
+            ]
+          }
+        },
+        "required": [
+          "groupId"
+        ],
+        "additionalProperties": false
+      },
+      "returnsSchema": {
+        "type": "object",
+        "properties": {
+          "changed": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "changed"
+        ],
+        "additionalProperties": false
+      },
+      "tags": [
+        "kind:action",
+        "safety:write"
+      ]
+    },
+    {
+      "name": "@rightplace/agent-chat.nextStage",
+      "category": "agents",
+      "permission": "agentChat:write",
+      "defaultEnabled": true,
+      "description": "Ask the agents of a message again, once, now that each has answered.",
+      "handler": "backend",
+      "paramsSchema": {
+        "type": "object",
+        "properties": {
+          "resourceId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "groupId": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "groupId"
+        ],
+        "additionalProperties": false
+      },
+      "returnsSchema": {
+        "type": "object",
+        "properties": {
+          "calls": {
+            "type": "array",
+            "items": {}
+          }
+        },
+        "required": [
+          "calls"
+        ],
+        "additionalProperties": false
+      },
+      "tags": [
+        "kind:action",
+        "safety:write"
+      ]
+    },
+    {
+      "name": "@rightplace/agent-chat.startTeam",
+      "category": "agents",
+      "permission": "agentChat:write",
+      "defaultEnabled": true,
+      "description": "A team is called from a chat: its leader is asked which plan to use.",
+      "handler": "backend",
+      "paramsSchema": {
+        "type": "object",
+        "properties": {
+          "resourceId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "groupId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "parentChatId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1
+          },
+          "team": {
+            "type": "object",
+            "properties": {},
+            "required": [],
+            "additionalProperties": true
+          },
+          "calls": {
+            "type": "array",
+            "maxItems": 4,
+            "items": {
+              "type": "object",
+              "properties": {},
+              "required": [],
+              "additionalProperties": true
+            }
+          }
+        },
+        "required": [
+          "groupId",
+          "parentChatId",
+          "text",
+          "team",
+          "calls"
+        ],
+        "additionalProperties": false
+      },
+      "returnsSchema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": true
+      },
+      "tags": [
+        "kind:action",
+        "safety:write"
+      ]
+    },
+    {
+      "name": "@rightplace/agent-chat.advanceTeam",
+      "category": "agents",
+      "permission": "agentChat:write",
+      "defaultEnabled": true,
+      "description": "A team's run goes on to its next step, once.",
+      "handler": "backend",
+      "paramsSchema": {
+        "type": "object",
+        "properties": {
+          "resourceId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "groupId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "from": {
+            "type": "string",
+            "minLength": 1
+          },
+          "team": {
+            "type": "object",
+            "properties": {},
+            "required": [],
+            "additionalProperties": true
+          },
+          "step": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "calls": {
+            "type": "array",
+            "maxItems": 4,
+            "items": {
+              "type": "object",
+              "properties": {},
+              "required": [],
+              "additionalProperties": true
+            }
+          }
+        },
+        "required": [
+          "groupId",
+          "from",
+          "team"
+        ],
+        "additionalProperties": false
+      },
+      "returnsSchema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": true
+      },
+      "tags": [
+        "kind:action",
+        "safety:write"
+      ]
+    },
+    {
+      "name": "@rightplace/agent-chat.noteTeam",
+      "category": "agents",
+      "permission": "agentChat:write",
+      "defaultEnabled": true,
+      "description": "What the person thought of a finished run of a team.",
+      "handler": "backend",
+      "paramsSchema": {
+        "type": "object",
+        "properties": {
+          "resourceId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "groupId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "team": {
+            "type": "object",
+            "properties": {},
+            "required": [],
+            "additionalProperties": true
+          }
+        },
+        "required": [
+          "groupId",
+          "team"
+        ],
+        "additionalProperties": false
+      },
+      "returnsSchema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": true
+      },
+      "tags": [
+        "kind:action",
+        "safety:write"
+      ]
+    },
+    {
+      "name": "@rightplace/agent-chat.getSavedTeam",
+      "category": "agents",
+      "permission": "agentChat:read",
+      "defaultEnabled": true,
+      "description": "One team, as the Agents Applet keeps it.",
+      "handler": "backend",
+      "paramsSchema": {
+        "type": "object",
+        "properties": {
+          "team": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "team"
+        ],
+        "additionalProperties": false
+      },
+      "returnsSchema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": true
+      },
+      "tags": [
+        "kind:getter",
+        "safety:read-only"
+      ],
+      "scope": "global"
+    },
+    {
+      "name": "@rightplace/agent-chat.keepPlan",
+      "category": "agents",
+      "permission": "agentChat:write",
+      "defaultEnabled": true,
+      "description": "Keep a plan that a leader wrote in its team. A person's choice.",
+      "handler": "backend",
+      "paramsSchema": {
+        "type": "object",
+        "properties": {
+          "team": {
+            "type": "string",
+            "minLength": 1
+          },
+          "plan": {
+            "type": "object",
+            "properties": {},
+            "required": [],
+            "additionalProperties": true
+          }
+        },
+        "required": [
+          "team",
+          "plan"
+        ],
+        "additionalProperties": false
+      },
+      "returnsSchema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": true
+      },
+      "tags": [
+        "kind:action",
+        "safety:write"
+      ],
+      "scope": "global"
+    },
+    {
+      "name": "@rightplace/agent-chat.judgePlan",
+      "category": "agents",
+      "permission": "agentChat:write",
+      "defaultEnabled": true,
+      "description": "Keep what was thought of each step of a team's plan.",
+      "handler": "backend",
+      "paramsSchema": {
+        "type": "object",
+        "properties": {
+          "team": {
+            "type": "string",
+            "minLength": 1
+          },
+          "planId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "run": {
+            "type": "string",
+            "minLength": 1
+          },
+          "for": {
+            "type": "string"
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {},
+              "required": [],
+              "additionalProperties": true
+            }
+          }
+        },
+        "required": [
+          "team",
+          "planId",
+          "run",
+          "steps"
+        ],
+        "additionalProperties": false
+      },
+      "returnsSchema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": true
+      },
+      "tags": [
+        "kind:action",
+        "safety:write"
+      ],
+      "scope": "global"
     }
   ],
   "tools": [
@@ -2691,7 +3084,10 @@
       "methods": [
         "list",
         "get",
-        "remember"
+        "remember",
+        "getTeam",
+        "saveTeam",
+        "judgePlan"
       ]
     }
   ],

@@ -28,6 +28,7 @@ export function guideText(agents: readonly GuideAgent[], resourceId: string, key
     "- After the call, tell the person in a sentence what you asked for and end your turn. The reports come to you as the next message. Do not wait, poll or do their work meanwhile.",
     "- Agents that work at the same time share this folder. Do not give two of them the same files to change.",
     "- When the reports are in, check them, then go on, call again, or tell the person the result.",
+    "- Only if the person wants the agents to discuss or compare: add \"readings\": 1 (at most 2) to args. Each then reads the others' answers and answers again before you hear from them, and you decide.",
     "- The key belongs to this chat. Do not show it or pass it on.",
   ].join("\n");
 }

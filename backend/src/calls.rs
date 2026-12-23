@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 use crate::{bad, execute, migrate, now, query, text, R};
 
 const AGENTS: &str = "@rightplace/agent";
-const AGENT_TYPE: &str = "rightplace.agent.agent";
+const AGENTS_TYPE: &str = "rightplace.agent.agents";
 const MAX_IN_ONE_MESSAGE: usize = 8;
 const CALLS_EVENT: &str = "@rightplace/agent-chat.calls";
 /// Agents that work at once for one chat.
@@ -15,25 +15,29 @@ const MAX_WORKING: usize = 4;
 /// Rounds of calls a chat's own model makes before the person writes again.
 const MAX_ROUNDS: i64 = 10;
 const MAX_REQUEST: usize = 20_000;
+/// How often the agents of one message read each other's answers, at most.
+const MAX_READINGS: i64 = 2;
 /// What "Go on" adds to the tokens a chat's agents may use.
 const MORE_TOKENS: i64 = 2_000_000;
 /// A call taken by a page that did not start it in this long is free again.
 const CLAIM_MS: i64 = 30_000;
 
-/// The agents of the project; none when the Agents Applet is not there.
+/// The agents and teams of the project; none when the Agents Applet is not there.
 pub fn list_saved_agents(ctx: &Ctx, params: Value) -> R {
     let project = text(&params, "projectId")?;
     match ctx.op("methods.invoke", json!({ "name": format!("{AGENTS}.list"), "params": { "projectId": project, "portraits": true } })) {
-        Ok(listed) => Ok(json!({ "available": true, "agents": listed["agents"] })),
-        Err(_) => Ok(json!({ "available": false, "agents": [] })),
+        Ok(listed) => Ok(json!({ "available": true, "agents": listed["agents"], "teams": listed["teams"] })),
+        Err(_) => Ok(json!({ "available": false, "agents": [], "teams": [] })),
     }
 }
 
 /// A method of one agent. A global method names only a Resource it has listed.
-fn ask_agent(ctx: &Ctx, verb: &str, params: &Value, mut rest: Value) -> R {
-    let agent = text(params, "agent")?;
-    ctx.op("resources.listByType", json!({ "resourceType": AGENT_TYPE }))?;
-    rest["resourceId"] = json!(agent);
+pub fn ask_agent(ctx: &Ctx, verb: &str, params: &Value, mut rest: Value) -> R {
+    // An agent's address: its Resource and its own id there.
+    let (resource, agent) = text(params, "agent")?.split_once('/').ok_or_else(|| bad("agent is <resourceId>/<agentId>"))?;
+    ctx.op("resources.listByType", json!({ "resourceType": AGENTS_TYPE }))?;
+    rest["resourceId"] = json!(resource);
+    rest["agentId"] = json!(agent);
     Ok(ctx.op("methods.invoke", json!({ "name": format!("{AGENTS}.{verb}"), "params": rest }))?)
 }
 
@@ -72,11 +76,13 @@ pub fn set_identity(ctx: &Ctx, params: Value) -> R {
     Ok(json!({ "ok": true }))
 }
 
-fn call_json(row: &Value) -> Value {
+pub fn call_json(row: &Value) -> Value {
     json!({
         "id": row["id"], "groupId": row["group_id"], "parentChatId": row["parent_chat_id"], "chatId": row["chat_id"],
         "text": row["text"], "state": row["state"], "report": row["report"], "createdAt": row["created_at"], "claimedAt": row["claimed_at"],
         "madeBy": row["made_by"], "agent": row["agent"], "request": row["request"], "held": row["held"] == 1,
+        "stage": row["stage"], "readings": row["readings"], "decider": row["decider"], "step": row["step"],
+        "team": row["team"].as_str().and_then(|raw| serde_json::from_str::<Value>(raw).ok()), "delivered": !row["delivered_at"].is_null(),
     })
 }
 
@@ -85,7 +91,7 @@ fn call_json(row: &Value) -> Value {
 pub fn list_calls(ctx: &Ctx, _params: Value) -> R {
     migrate(ctx)?;
     let used = query(ctx, "SELECT c.parent_chat_id AS id, c.chat_id AS chatId, SUM(c.tokens) AS used, MAX(p.call_budget) AS budget FROM calls c JOIN chats p ON p.id = c.parent_chat_id GROUP BY c.parent_chat_id, c.chat_id", json!([]))?;
-    let rows = query(ctx, "SELECT * FROM calls WHERE delivered_at IS NULL ORDER BY created_at, id", json!([]))?;
+    let rows = query(ctx, "SELECT * FROM calls WHERE delivered_at IS NULL OR (json_extract(team, '$.phase') = 'done' AND json_extract(team, '$.closed') IS NULL) ORDER BY created_at, id", json!([]))?;
     Ok(json!({ "calls": rows.iter().map(call_json).collect::<Vec<_>>(), "used": used }))
 }
 
@@ -116,11 +122,32 @@ pub fn settle_call(ctx: &Ctx, params: Value) -> R {
     Ok(json!({ "settled": changed > 0 }))
 }
 
-/// The message of a group may go on: nobody has taken it, it was not held, no
-/// agent of it works, and one answered. The chat's own model hears of its calls
-/// also when none did, so that it knows why.
+/// Nobody has taken the message of a group, it was not held, and no agent of it works.
+pub const RESTS: &str = "NOT EXISTS (SELECT 1 FROM calls c WHERE c.group_id = ?1 AND (c.state IN ('requested', 'starting', 'running') OR c.held = 1 OR c.delivered_at IS NOT NULL))";
+
+/// The agents of the chat that called this group may use more tokens.
+pub const MAY_USE: &str = "(SELECT COALESCE(SUM(u.tokens), 0) FROM calls u WHERE u.parent_chat_id = (SELECT c.parent_chat_id FROM calls c WHERE c.group_id = ?1 LIMIT 1))
+    < COALESCE((SELECT p.call_budget FROM chats p WHERE p.id = (SELECT c.parent_chat_id FROM calls c WHERE c.group_id = ?1 LIMIT 1)), 0)";
+
+/// The last calls of a group: those of its last step (a team has several), and there of the last stage.
+const LAST_STEP: &str = "(SELECT MAX(s.step) FROM calls s WHERE s.group_id = ?1)";
+const LAST_STAGE: &str = "(SELECT MAX(l.stage) FROM calls l WHERE l.group_id = ?1 AND l.step = (SELECT MAX(s.step) FROM calls s WHERE s.group_id = ?1))";
+
+/// The agents of a resting group read each other's answers next: they have not
+/// read them as often as asked, and two answered the last time.
+fn reads() -> String {
+    format!(
+        "(SELECT MAX(c.readings) FROM calls c WHERE c.group_id = ?1 AND c.step = {LAST_STEP}) >= {LAST_STAGE}
+         AND (SELECT COUNT(*) FROM calls c WHERE c.group_id = ?1 AND c.state = 'reported' AND c.step = {LAST_STEP} AND c.stage = {LAST_STAGE}) > 1
+         AND {MAY_USE}"
+    )
+}
+
+/// The message of a resting group goes on to its chat: one agent answered, there
+/// is nothing more to read, a team has finished, and the chat decides. The chat's own model hears of
+/// its calls also when none did, so that it knows why.
 const READY: &str = "EXISTS (SELECT 1 FROM calls c WHERE c.group_id = ?1 AND (c.state = 'reported' OR c.made_by = 'chat'))
-  AND NOT EXISTS (SELECT 1 FROM calls c WHERE c.group_id = ?1 AND (c.state IN ('requested', 'starting', 'running') OR c.held = 1 OR c.delivered_at IS NOT NULL))";
+  AND NOT EXISTS (SELECT 1 FROM calls c WHERE c.group_id = ?1 AND (c.decider = 'person' OR (c.team IS NOT NULL AND json_extract(c.team, '$.phase') <> 'done')))";
 
 /// Puts a message with its agents' reports last in the calling chat's queue and
 /// marks the calls as gone on, both or neither, once whichever page asks.
@@ -138,12 +165,61 @@ pub fn send_reports(ctx: &Ctx, params: Value) -> R {
             { "sql": format!("INSERT INTO queue (id, chat_id, position, payload, data, created_at)
                 SELECT ?2, (SELECT parent_chat_id FROM calls WHERE group_id = ?1 LIMIT 1),
                   COALESCE((SELECT MAX(position) FROM queue WHERE chat_id = (SELECT parent_chat_id FROM calls WHERE group_id = ?1 LIMIT 1)), 0) + 1, ?3, '[]', ?4
-                WHERE {READY}"), "params": [group, queued, message, now()] },
+                WHERE {RESTS} AND {READY} AND NOT ({})", reads()), "params": [group, queued, message, now()] },
             { "sql": "UPDATE calls SET delivered_at = ?2 WHERE group_id = ?1 AND EXISTS (SELECT 1 FROM queue WHERE id = ?3)", "params": [group, now(), queued] },
         ] }),
     )?;
     let sent = !query(ctx, "SELECT id FROM queue WHERE id = ?1", json!([queued]))?.is_empty();
     Ok(json!({ "sent": sent }))
+}
+
+/// The agents that answered the last time are asked again, all at once and by
+/// one page: `calls` are the new ones, empty when it is not time or another
+/// page did it. The page hands each its request.
+pub fn next_stage(ctx: &Ctx, params: Value) -> R {
+    let group = text(&params, "groupId")?;
+    migrate(ctx)?;
+    let made = execute(
+        ctx,
+        &format!(
+            "INSERT INTO calls (id, group_id, parent_chat_id, chat_id, text, state, created_at, claimed_at, made_by, agent, stage, readings, decider, team, step)
+             SELECT o.id || '-' || (o.stage + 1), o.group_id, o.parent_chat_id, o.chat_id, o.text, 'running', ?2, ?2, o.made_by, o.agent, o.stage + 1, o.readings, o.decider, o.team, o.step
+             FROM calls o WHERE o.group_id = ?1 AND o.state = 'reported' AND o.step = {LAST_STEP} AND o.stage = {LAST_STAGE} AND {RESTS} AND {}",
+            reads()
+        ),
+        json!([group, now()]),
+    )?;
+    let rows = if made == 0 { Vec::new() } else { query(ctx, "SELECT * FROM calls WHERE group_id = ?1 AND state = 'running' ORDER BY id", json!([group]))? };
+    Ok(json!({ "calls": rows.iter().map(call_json).collect::<Vec<_>>() }))
+}
+
+fn readings_of(params: &Value) -> R<Option<i64>> {
+    match params.get("readings") {
+        None | Some(Value::Null) => Ok(None),
+        Some(value) => value.as_i64().filter(|n| (0..=MAX_READINGS).contains(n)).map(Some).ok_or_else(|| bad("readings is 0, 1 or 2")),
+    }
+}
+
+/// How often the agents of a message read each other's answers, and who
+/// decides, as long as the message has not gone on. The person's choice.
+pub fn set_round(ctx: &Ctx, params: Value) -> R {
+    if rp_applet_guest::caller().is_some_and(|caller| caller.kind == "agent") {
+        return Err(refused("Only a person changes this."));
+    }
+    let group = text(&params, "groupId")?;
+    let decider = match params["decider"].as_str() {
+        None => None,
+        Some(who @ ("chat" | "person")) => Some(who),
+        Some(_) => return Err(bad("decider is chat or person")),
+    };
+    let readings = readings_of(&params)?;
+    migrate(ctx)?;
+    let changed = execute(
+        ctx,
+        "UPDATE calls SET readings = COALESCE(?2, readings), decider = COALESCE(?3, decider) WHERE group_id = ?1 AND delivered_at IS NULL",
+        json!([group, readings, decider]),
+    )?;
+    Ok(json!({ "changed": changed > 0 }))
 }
 
 /// Takes a message's calls away without sending anything on, when no agent of it works.
@@ -198,6 +274,7 @@ pub fn call_agents(ctx: &Ctx, params: Value) -> R {
     .ok_or_else(|| refused("Only the agent of a chat can call other agents, from that chat."))?;
     let key = text(&params, "key")?;
     let calls = params["calls"].as_array().filter(|calls| !calls.is_empty()).ok_or_else(|| bad("calls is a list of {agent, request}"))?;
+    let readings = readings_of(&params)?.unwrap_or(0);
     let mut wanted = Vec::new();
     for call in calls {
         let request = text(call, "request")?;
@@ -229,18 +306,18 @@ pub fn call_agents(ctx: &Ctx, params: Value) -> R {
     if used >= chat["call_budget"].as_i64().unwrap_or(0) {
         return Err(refused("The agents of this chat have used the tokens they may. Tell the person: they can press Go on above the chat."));
     }
-    let rounds = count("SELECT COUNT(DISTINCT group_id) AS n FROM calls WHERE parent_chat_id = ?1 AND made_by = 'chat' AND created_at > ?2", json!([id, chat["person_at"]]))?;
+    let rounds = count("SELECT COUNT(DISTINCT group_id || ':' || stage) AS n FROM calls WHERE parent_chat_id = ?1 AND made_by = 'chat' AND created_at > ?2", json!([id, chat["person_at"]]))?;
     if rounds >= MAX_ROUNDS {
         return Err(refused(format!("You have called agents {MAX_ROUNDS} times since the person last wrote. Tell the person where the work stands and ask how to go on.")));
     }
-    let mut values = vec![json!(rp_applet_guest::uuid_v4()), json!(id), json!(now())];
+    let mut values = vec![json!(rp_applet_guest::uuid_v4()), json!(id), json!(now()), json!(readings)];
     let mut rows = Vec::new();
     for (agent, request) in &wanted {
         values.extend([json!(format!("call-{}", rp_applet_guest::uuid_v4())), json!(agent), json!(request)]);
         let at = values.len();
-        rows.push(format!("(?{}, ?1, ?2, '', '', 'requested', ?3, 'chat', ?{}, ?{})", at - 2, at - 1, at));
+        rows.push(format!("(?{}, ?1, ?2, '', '', 'requested', ?3, 'chat', ?{}, ?{}, ?4)", at - 2, at - 1, at));
     }
-    execute(ctx, &format!("INSERT INTO calls (id, group_id, parent_chat_id, chat_id, text, state, created_at, made_by, agent, request) VALUES {}", rows.join(", ")), Value::Array(values))?;
+    execute(ctx, &format!("INSERT INTO calls (id, group_id, parent_chat_id, chat_id, text, state, created_at, made_by, agent, request, readings) VALUES {}", rows.join(", ")), Value::Array(values))?;
     // The page looks when the chat's turn ends as well, so a lost event only delays it.
     let _ = ctx.op("eventEmit", json!({ "name": CALLS_EVENT, "payload": { "resourceId": ctx.resource_id } }));
     Ok(json!({ "called": wanted.iter().map(|(agent, _)| agent).collect::<Vec<_>>(), "next": "They work now. Tell the person in a sentence what you asked for and end your turn. Their reports come to you as the next message; do not wait or ask for them." }))

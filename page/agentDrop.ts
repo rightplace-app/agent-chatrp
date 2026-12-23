@@ -8,9 +8,9 @@ export type AgentDrop = (el: HTMLElement, handlers: { onOver(over: boolean): voi
 
 /**
  * Agents handed over by data type (`ctx.sdk.dataTypes`). RightPlace has checked
- * the item; which agent it is comes from this project's own list, by Resource.
+ * the item; which agent it is comes from this project's own list, by its address.
  */
-export function agentDrop(ctx: AppletCtx, find: (resourceId: string) => Promise<{ name: string } | null>, onProblem: (text: string) => void): AgentDrop | undefined {
+export function agentDrop(ctx: AppletCtx, find: (address: string) => Promise<{ name: string } | null>, onProblem: (text: string) => void): AgentDrop | undefined {
   const types = ctx.sdk.dataTypes;
   if (!types) return undefined;
   return (el, { onOver, onAgent }) => {
@@ -24,8 +24,8 @@ export function agentDrop(ctx: AppletCtx, find: (resourceId: string) => Promise<
           onOver(false);
           void (async () => {
             for (const { value } of items) {
-              const { resourceId, name } = (value ?? {}) as { resourceId?: unknown; name?: unknown };
-              const agent = typeof resourceId === "string" ? await find(resourceId) : null;
+              const { resourceId, agentId, name } = (value ?? {}) as { resourceId?: unknown; agentId?: unknown; name?: unknown };
+              const agent = typeof resourceId === "string" && typeof agentId === "string" ? await find(`${resourceId}/${agentId}`) : null;
               if (!live) return;
               if (agent) onAgent(agent.name);
               else onProblem(`${typeof name === "string" && name ? name.slice(0, 60) : "This agent"} is not in this chat's project.`);

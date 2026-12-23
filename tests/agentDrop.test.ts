@@ -15,11 +15,11 @@ function box(find: (id: string) => Promise<{ name: string } | null>) {
 }
 
 it("an agent handed over is called by the name this project knows, not the one that came with it", async () => {
-  const b = box(async (id) => (id === "a-1" ? { name: "Kai" } : null));
+  const b = box(async (id) => (id === "a/1" ? { name: "Kai" } : null));
   expect(b.types).toEqual(["@rightplace/agent:agent"]);
-  await b.drop({ resourceId: "a-1", name: "Old name" });
+  await b.drop({ resourceId: "a", agentId: "1", name: "Old name" });
   expect(b.onAgent).toHaveBeenCalledWith("Kai");
-  await b.drop({ resourceId: "a-9", name: "Far" });
+  await b.drop({ resourceId: "a", agentId: "9", name: "Far" });
   await b.drop("nonsense");
   expect(b.onAgent).toHaveBeenCalledOnce();
   expect(b.onProblem.mock.calls).toEqual([["Far is not in this chat's project."], ["This agent is not in this chat's project."]]);

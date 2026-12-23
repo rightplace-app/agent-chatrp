@@ -2,9 +2,10 @@
 import { createContext, useContext, useState, type ReactNode } from "react";
 import { Button } from "@rightplace/ui";
 import { ChevronRight, X } from "lucide-react";
-import { goesOn, isOpen, type AgentCall, type AgentProfile, type CallState, type Report } from "./acp/calls.js";
+import { isOpen, type AgentCall, type AgentProfile, type CallState, type Report } from "./acp/calls.js";
 import type { PermissionAsk, SessionState } from "./acp/session.js";
 import { agentWorks, isAgent, type AgentItem, type Transcript } from "./acp/transcript.js";
+import { MAX_READINGS, membersOf, readingsOf, roundStep, stageOf } from "./acp/rounds.js";
 import { PermissionCard } from "./PermissionCard.js";
 import { Spinner } from "./Spinner.js";
 
@@ -43,7 +44,7 @@ export function callStatus(call: Pick<AgentCall, "state">, state: SessionState |
   return { text: SAYS.running, tone: "run" };
 }
 
-function Status({ text, tone }: { text: string; tone: "run" | "wait" | "ok" | "bad" }) {
+export function Status({ text, tone }: { text: string; tone: "run" | "wait" | "ok" | "bad" }) {
   return (
     <span className={`comp-agent-call__status comp-agent-call__status--${tone} flex shrink-0 items-center gap-1.5 ${tone === "wait" ? "font-medium text-amber-600 dark:text-amber-400" : "opacity-70"}`}>
       {tone === "run" ? <Spinner size={12} /> : <span className={`size-2 rounded-full ${tone === "ok" ? "bg-green-600" : tone === "wait" ? "bg-amber-500" : "bg-foreground/40"}`} />}{text}
@@ -122,13 +123,35 @@ export function TempCard({ item }: { item: AgentItem }) {
 
 /** The reports of a message that has gone on, read from the conversation. `text` draws Markdown. */
 export function ReportCards({ reports, text }: { reports: Report[]; text: (id: string, value: string) => ReactNode }) {
+  const agents = new Map<string, Report[]>();
+  reports.forEach((r, i) => { const key = r.chatId || String(i); agents.set(key, [...(agents.get(key) ?? []), r]); });
   return (
     <div className="comp-agent-calls mt-3 flex flex-col gap-2">
-      {reports.map((r, i) => (
-        <Card key={i} chatId={r.chatId} name={r.name} status={<Status {...callStatus({ state: r.state }, undefined)} />}>
-          <Fold>{text(`${r.chatId}:${i}`, r.text)}</Fold>
-        </Card>
-      ))}
+      {[...agents].map(([key, all]) => {
+        // The last answer counts; one that was not given leaves the one before it.
+        const shown = all.filter((r) => r.state === "reported").pop() ?? all[all.length - 1]!;
+        return (
+          <Card key={key} chatId={shown.chatId} name={shown.name} status={<Status {...callStatus({ state: all[all.length - 1]!.state }, undefined)} />}>
+            <Fold>{text(`${key}:${shown.stage ?? 1}`, shown.text)}</Fold>
+            {all.filter((r) => r !== shown).map((r) => <Earlier key={r.stage} label={stageName(r.stage ?? 1)}>{text(`${key}:${r.stage ?? 1}`, r.text)}</Earlier>)}
+          </Card>
+        );
+      })}
+    </div>
+  );
+}
+
+const stageName = (stage: number) => (stage === 1 ? "First answer, alone" : `Answer after reading ${stage === 2 ? "once" : "twice"}`);
+
+/** Another answer of the same agent, folded. */
+function Earlier({ label, children }: { label: string; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="comp-agent-call__earlier mt-1">
+      <button type="button" className="flex items-center gap-1 opacity-70 hover:opacity-100" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+        <ChevronRight size={14} className={`shrink-0 ${open ? "rotate-90" : ""}`} />{label}
+      </button>
+      {open && <div className="mt-1 border-l-2 border-border pl-3">{children}</div>}
     </div>
   );
 }
@@ -145,28 +168,66 @@ function Fold({ children }: { children: ReactNode }) {
   );
 }
 
-/** A message whose agents still work, or that nobody answered: it has not gone on yet. */
-export function PendingCalls({ group, states, onDismiss }: { group: AgentCall[]; states: Record<string, SessionState>; onDismiss: () => void }) {
+export interface RoundChoice { readings?: number; decider?: "chat" | "person" }
+
+/** A message whose agents still work, whose answers wait for the person, or that nobody answered: it has not gone on yet. */
+export function PendingCalls({ group, states, onDismiss, onChoose, onGoOn }: {
+  group: AgentCall[]; states: Record<string, SessionState>; onDismiss: () => void;
+  onChoose: (choice: RoundChoice) => void;
+  /** Goes on with the answers there are. */
+  onGoOn: () => void;
+}) {
   const view = useContext(CallsContext);
-  const over = !group.some(isOpen);
   const { groupId, text } = group[0]!;
+  const step = roundStep(group), stage = stageOf(group), members = membersOf(group);
+  const answered = group.some((c) => c.state === "reported");
   return (
     <div className="comp-agent-calls comp-agent-calls--pending" data-rp-id={groupId} data-rp-type="agent-chat.message" data-rp-label={(text || "Agents called by this chat").slice(0, 80)}>
       {text && <div className="flex justify-end"><div className="comp-agent-chat-item__text max-w-[80%] whitespace-pre-wrap wrap-anywhere rounded-2xl bg-foreground/5 px-3.5 py-2">{text}</div></div>}
+      {stage > 1 && step === "wait" && <p className="comp-agent-calls__stage mt-3 opacity-70" role="status">Reading each other&apos;s answers, {stage - 1} of {Math.max(readingsOf(group), stage - 1)}</p>}
       <div className="mt-3 flex flex-col gap-2">
-        {group.map((c) => (
-          <Card key={c.id} chatId={c.chatId} name={view.profile(c.chatId)?.name ?? c.agent ?? "Agent"} status={<Status {...callStatus(c, states[c.chatId])} />}>
-            {c.request && <p className="comp-agent-call__request mt-1 line-clamp-3 whitespace-pre-wrap wrap-anywhere opacity-70">{c.request}</p>}
-            {!isOpen(c) && c.report && <p className="comp-agent-call__report mt-2 line-clamp-4 whitespace-pre-wrap wrap-anywhere opacity-80">{c.report}</p>}
-          </Card>
-        ))}
+        {members.map((calls) => {
+          const now = calls[calls.length - 1]!;
+          const said = [...calls].reverse().filter((c) => !isOpen(c) && c.report);
+          return (
+            <Card key={now.chatId || now.id} chatId={now.chatId} name={view.profile(now.chatId)?.name ?? now.agent ?? "Agent"} status={<Status {...callStatus(now, states[now.chatId])} />}>
+              {calls[0]!.request && <p className="comp-agent-call__request mt-1 line-clamp-3 whitespace-pre-wrap wrap-anywhere opacity-70">{calls[0]!.request}</p>}
+              {said[0] && <p className={`comp-agent-call__report mt-2 whitespace-pre-wrap wrap-anywhere ${step === "person" ? "" : "line-clamp-4 opacity-80"}`}>{said[0].report}</p>}
+              {said.slice(1).map((c) => <Earlier key={c.id} label={stageName(c.stage ?? 1)}><p className="whitespace-pre-wrap wrap-anywhere">{c.report}</p></Earlier>)}
+            </Card>
+          );
+        })}
       </div>
-      {over && !goesOn(group) && (
+      {step === "over" ? (
         <div className="comp-agent-calls__over mt-2 flex items-center gap-2">
           <span className="opacity-70">{group.some((c) => c.held) ? "You stopped the agents, so nothing was sent on." : "No agent answered, so nothing was sent on."}</span>
           <Button variant="ghost" size="sm" onClick={onDismiss}><X />Dismiss</Button>
         </div>
+      ) : (
+        <div className="comp-agent-calls__round mt-2 flex flex-wrap items-center gap-x-4 gap-y-2">
+          {members.length > 1 && step === "wait" && (
+            <Choice label="Read each other's answers" value={Math.max(readingsOf(group), stage - 1)} onChange={(readings) => onChoose({ readings })}
+              options={["No", "Once", "Twice"].slice(0, MAX_READINGS + 1).map((name, value) => ({ name, value, off: value < stage - 1 }))} />
+          )}
+          <Choice label="Who decides" value={group[0]!.decider ?? "chat"} onChange={(decider) => onChoose({ decider })} options={[{ name: "This chat", value: "chat" as const }, { name: "I decide", value: "person" as const }]} />
+          {step === "wait" && answered && <Button variant="outline" size="sm" title="Goes on with the answers there are" onClick={onGoOn}>Go on now</Button>}
+          {step === "person" && <p className="comp-agent-calls__decide basis-full" role="status">Your decision: write it in the message box. The answers go with it.</p>}
+        </div>
       )}
+    </div>
+  );
+}
+
+/** One of a few. */
+function Choice<T extends string | number>({ label, value, options, onChange }: { label: string; value: T; options: { name: string; value: T; off?: boolean }[]; onChange: (value: T) => void }) {
+  return (
+    <div className="comp-agent-calls__choice flex flex-wrap items-center gap-1" role="group" aria-label={label}>
+      <span className="mr-1 opacity-70">{label}</span>
+      {options.map((option) => (
+        <button key={option.name} type="button" disabled={option.off} aria-pressed={option.value === value}
+          className={`rounded px-2 py-0.5 disabled:opacity-70 ${option.value === value ? "bg-foreground/10 font-medium" : "hover:bg-foreground/5 disabled:hover:bg-transparent"}`}
+          onClick={() => { if (option.value !== value) onChange(option.value); }}>{option.name}</button>
+      ))}
     </div>
   );
 }

@@ -4,7 +4,7 @@ import { identityBlock, identityText, notesThatFit, splitIdentity, systemPromptP
 import type { ChatItem } from "../page/acp/transcript.js";
 
 const agent: SavedAgent = {
-  resourceId: "a", name: "Mira", role: "Plans the work.", color: "#000", provider: "claude-code", model: null, mode: null, worktree: false,
+  id: "a", name: "Mira", role: "Plans the work.", color: "#000", provider: "claude-code", model: null, mode: null, worktree: false,
   instructions: "Be brief.", notes: ["Tests run with pnpm test."], deviceNotes: [{ text: "Staging is inv_stage." }],
   skills: [{ name: "Review", description: "How we review", path: "/p/SKILL.md" }, { name: "Lost", description: "", path: null }],
 };

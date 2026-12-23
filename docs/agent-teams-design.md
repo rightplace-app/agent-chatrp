@@ -263,7 +263,7 @@ working memory of one conversation is carried as a note, and some of it is lost.
 "switched".
 
 **Notes.** Like Hermes: loaded at the start of a chat, not changed under a running chat. An agent adds a note
-with a tool (`remember`); the person sees every note in the agent's page and can edit or delete it. A size limit
+with a "Remember:" line in its report, which Agent Chat stores (not with a tool: any connected agent could steer another); the person sees every note in the agent's page and can edit or delete it. A size limit
 (8,000 characters) keeps it from growing into every prompt. Search over older chats goes through Core's Memory and the
 RightPlace tools, not through the notes.
 
@@ -283,7 +283,7 @@ chat is calling (`caller().agent.conversation`), so an agent cannot pretend to b
 | `startChild` | The lead of a run, or a chat the person allowed to start agents | Makes a child chat for an agent from the roster with a brief; with `write: true` it gets its own worktree. Returns the child's id. Refused past the limits (5.4) |
 | `sendMessage` | Parent to child, child to parent; between equals only inside a round (5.5) | Puts a message in the other chat's queue with its sender |
 | `report` | A child | Its result to the parent; marks the child done |
-| `remember` | A chat of an agent | Adds a note to the agent |
+| `remember` | The person, and Agent Chat for a "Remember:" line | Adds a note to the agent |
 
 The person's delegations use the same methods from the page ("Delegate..." in a chat starts a child).
 
@@ -371,7 +371,7 @@ until phase 3.
 
 ### 5.7 The agent is its own Applet (owner, 2026-12-22)
 
-Decided by the owner: an agent is made in an Applet of its own, one agent is one Resource, "agent" is registered as an
+Decided by the owner: an agent is made in an Applet of its own, one agent is one Resource (since 2026-12-23: one Agents Resource holds many agents and teams, see the phase 4 plan), "agent" is registered as an
 Applet Data Type whose value is only the agent's address, the agent can be shared with other people while chats cannot,
 the notes an agent wrote on one device are a different thing from the agent's own notes, sign-ins are never shared, and
 opening an agent shows only the opener's own chats.
@@ -381,7 +381,7 @@ opening an agent shows only the opener's own chats.
 | | Agent Applet (new: `@rightplace/agent`, shown as "Agents") | Agent Chat (`@rightplace/agent-chat`) |
 |---|---|---|
 | Owns | The agent: name, picture, role, instructions, skills, the agent's own notes, default provider, model and mode, fallback provider | Chats, their journals, queues, worktrees, the messages between chats |
-| Unit | One agent = one Resource, type `rightplace.agent.agent` (rule 67) | One chat |
+| Unit | One Agents Resource, type `rightplace.agent.agents` (rule 67), holds many agents and teams; an agent's address is `<resourceId>/<agentId>` | One chat |
 | Kept | The Resource's folder in the project (relative path, rule 16) | `chats.db`, this device only |
 | Shared | Yes, as a Resource is shared | Never |
 | Page | The agent: edit it, see its notes, see the chats it took part in on this device | The chats |
@@ -435,7 +435,7 @@ Notes and silos never copy into each other by themselves.
 |---|---|---|
 | Where | `notes.md` in the Resource | The Agent Applet's device-only store, keyed by the Resource id |
 | Shared | Yes | Never: no sync, no export with the agent |
-| Who writes | A person, by an explicit act: editing it on the agent's page, or "Add to <name>'s notes" on one device note | The agent, with `remember`, in any chat on this device |
+| Who writes | A person, by an explicit act: editing it on the agent's page, or "Add to <name>'s notes" on one device note | The agent, by a "Remember:" line in its report; Agent Chat stores it. No agent can call `remember` itself (2026-12-23) |
 | Can an agent write it | No. No method writes it for a caller that is a chat | Yes |
 | Each entry shows | Who added it and when | Which chat wrote it and when |
 | Loaded at a call | First, under a heading that says these are notes from the people who share this agent | After it, under "your notes on this computer" |
@@ -507,7 +507,7 @@ Each phase is useful alone. "Check" is through the real app on 라코인, in Dev
 | B | "One agent across providers" means: same name, instructions, skills and notes, and the conversation is carried by a handover note, shown as "continued". Decided 2026-12-22 | Decided |
 | C | Debates only as a review round with a fixed number of turns and one decider; no open room, no swarm without a lead. Decided 2026-12-22: the chat that asked decides, and the person can step in | Decided |
 | D | Agents may start other agents only as the lead of a run the person started, from that run's roster, two levels, four at once; only the person answers permission requests. Decided 2026-12-22 | Decided |
-| E | Decided 2026-12-22: the agent is a Resource of its own Applet and a data type whose value is its address; shared as a Resource; two kinds of notes; chats and sign-ins never shared (5.7) | Decided |
+| E | Decided 2026-12-22, unit changed by the owner on 2026-12-23: the agents and teams of a project are held in one Resource of the Agents Applet, and an agent is a data type whose value is its address; shared as a Resource; two kinds of notes; chats and sign-ins never shared (5.7) | Decided |
 | F | Decided 2026-12-22: the new Applet is `@rightplace/agent`, shown as "Agents" | Decided |
 
 Not asked, because they follow from existing rules: credentials stay on the computer (rule 86); the new message table
