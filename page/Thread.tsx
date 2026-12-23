@@ -20,8 +20,8 @@ import {
   SquareTerminal, Trash2, Wrench, type LucideIcon,
 } from "lucide-react";
 import type { AgentInfo } from "./acp/session.js";
-import type { ChatItem, Cursor, ImageRef } from "./acp/transcript.js";
-import { cursorEnd, toolOpen } from "./acp/transcript.js";
+import type { AgentItem, ChatItem, Cursor, ImageRef, Transcript } from "./acp/transcript.js";
+import { cursorEnd, isAgent, toolOpen } from "./acp/transcript.js";
 import { groupSections, groupSteps, initialHidden, isStep, sameItems, stepSummary, type Block, type Section } from "./acp/sections.js";
 import { useAgo } from "./ago.js";
 import { Spinner } from "./Spinner.js";
@@ -30,7 +30,7 @@ import { ImageResolverContext, type ResolveImage } from "./remoteImages.js";
 import { chapterSections, promptTitle, toggleChapter, type Chapters } from "./chapters.js";
 import { ImageModal } from "./ImageModal.js";
 import { HtmlCard, KeptContext } from "./CodeCards.js";
-import { ReportCards } from "./AgentCallCards.js";
+import { ReportCards, TempCard } from "./AgentCallCards.js";
 import { plainPrompt, splitReports, splitRequest } from "./acp/calls.js";
 import { MentionText } from "./AgentMentions.js";
 import { splitIdentity } from "./acp/identity.js";
@@ -448,6 +448,19 @@ const RunView = memo(function RunView({ items, live, openLink }: { items: ChatIt
   );
 });
 
+/** What a provider's own sub-agent did, step by step, as far as its provider told. */
+export function AgentSteps({ item, transcript, openLink }: { item: AgentItem; transcript: Transcript; openLink: OpenLink }) {
+  const blocks = groupSteps(transcript.steps[item.toolCallId] ?? []);
+  if (!blocks.length) return null;
+  return (
+    <div className="comp-temp-agent__steps flex flex-col gap-2">
+      {blocks.map((block) => (block.type === "run"
+        ? <RunView key={block.id} items={block.items} live={false} openLink={openLink} />
+        : <StepView key={block.item.id} item={block.item} live={false} openLink={openLink} />))}
+    </div>
+  );
+}
+
 /** What the person or a calling chat wrote, apart from what was put around it: who the agent is, which chat asked, what agents reported. */
 function PromptBubble({ item, openLink }: { item: Extract<ChatItem, { kind: "user" }>; openLink: OpenLink }) {
   const { identity, guide, request, reported, text } = useMemo(() => {
@@ -591,6 +604,7 @@ const StepView = memo(function StepView({ item, live, openLink, bare = false }: 
     case "thought":
       return <ThoughtRow item={item} live={live} openLink={openLink} />;
     case "tool":
+      if (isAgent(item)) return <TempCard item={item} />;
       return (
         <>
           <ToolRow item={item} />

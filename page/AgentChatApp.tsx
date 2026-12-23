@@ -28,8 +28,10 @@ import { openGit, useGitState, type GitState } from "./git.js";
 import type { EntryList } from "./commands.js";
 import type { ContextDropTarget } from "./acp/contextChips.js";
 import { AgentTip, MentionsContext, type MentionedAgent } from "./AgentMentions.js";
-import { AgentFace, AgentStrip, CallsContext, LooksContext, PendingCalls, type AgentLook, type CallsView, type ChatAgent } from "./AgentCallCards.js";
+import { AgentFace, AgentStrip, CallsContext, LooksContext, PendingCalls, TempContext, type AgentLook, type CallsView, type ChatAgent } from "./AgentCallCards.js";
 import { calledAs, profileOf, useAgentCalls, type CallChat, type Prepared, type SavedAgentRow } from "./useAgentCalls.js";
+import { TempAgentView } from "./TempAgentView.js";
+import { agentsNow, agentsOf } from "./acp/transcript.js";
 import { groupsOf, isOpen, type AgentProfile } from "./acp/calls.js";
 import type { SavedAgent } from "./acp/identity.js";
 import { agentIcon, usePortraitIcons } from "./agentIcon.js";
@@ -999,11 +1001,13 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
     chatId: c.id, profile: c.profile!, state: states[c.id], call: agentCalls.calls.filter((x) => x.chatId === c.id && isOpen(x)).pop(),
     used: agentCalls.used.find((u) => u.id === chat.id && u.chatId === c.id)?.used ?? 0,
   })) : [];
+  const [viewing, setViewing] = useState<{ key: string; id: string } | null>(null);
   const usedHere = chat ? agentCalls.used.filter((u) => u.id === chat.id) : [];
   const pending = chat ? groupsOf(agentCalls.calls.filter((c) => c.parentChatId === chat.id)) : [];
   const parentChat = chat?.parentChatId ? chats.find((c) => c.id === chat.parentChatId) : undefined;
   const chapters = useChapters(viewState, chat ? chat.id : null);
   const current = selected ? states[selected] : undefined;
+  const temporary = useMemo(() => (current ? agentsNow(current.transcript) : []), [current?.transcript]);
   const session = selected ? sessions.current.get(selected) : undefined;
   const sideSession = side && side.of === selected ? sessions.current.get(side.key) : undefined;
   const sideState = side && side.of === selected ? states[side.key] : undefined;
@@ -1105,13 +1109,14 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
         <div ref={bodyRef} className="comp-agent-chat-app__body relative flex min-h-0 flex-1" style={chatStyle(appearance)}>
         <div className="comp-agent-chat-app__content flex min-h-0 min-w-0 flex-1 flex-col">
         {error && <p className="comp-agent-chat-app__error px-4 py-2 wrap-anywhere text-destructive" role="alert">{error}</p>}
-        <AgentStrip agents={chatAgents} turn={current?.phase === "turn"}
+        <AgentStrip agents={chatAgents} temporary={temporary} transcript={current?.transcript} onOpenTemporary={(id) => { if (selected) setViewing({ key: selected, id }); }} turn={current?.phase === "turn"}
           use={usedHere.length ? { used: usedHere.reduce((sum, u) => sum + u.used, 0), budget: usedHere[0]!.budget } : null}
           onMore={() => { if (chat) void agentCalls.allowMore(chat.id).catch((cause) => setError(messageOf(cause))); }}
           onAnswer={(id, ask, optionId) => sessions.current.get(id)?.answerPermission(ask.id, optionId)}
           onStop={() => { if (chat) void agentCalls.stopAll(chat.id).catch((cause) => setError(messageOf(cause))); }} />
         {selected && session && current ? (
           <ChatView
+            viewing={viewing?.key === session.key ? viewing.id : null} onView={(id) => setViewing(id ? { key: session.key, id } : null)}
             session={session} state={current} dropContext={dropContext} nativeDrops={nativeDrops}
             text={texts[session.key] ?? ""} onText={(t) => setTexts((prev) => ({ ...prev, [session.key]: t }))}
             agents={agents ?? []}
@@ -1259,8 +1264,10 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
   );
 }
 
-function ChatView({ session, state, git, onReview, queue, queueView, onError, dropContext, nativeDrops, text, onText, onSend, agents, openLink, resolveImage, listEntries, onNewChat, onRename, actions, chapters, savedAgents, dropAgent, pending }: {
+function ChatView({ viewing, onView, session, state, git, onReview, queue, queueView, onError, dropContext, nativeDrops, text, onText, onSend, agents, openLink, resolveImage, listEntries, onNewChat, onRename, actions, chapters, savedAgents, dropAgent, pending }: {
   savedAgents?: SavedAgentRow[]; dropAgent?: AgentDrop; pending?: ReactNode;
+  /** The provider's own sub-agent that is open over this chat; kept here when the page does not keep it. */
+  viewing?: string | null; onView?: (toolCallId: string | null) => void;
   actions?: AnswerActions; chapters?: Chapters | null;
   git: GitState | null; onReview?: () => void;
   queue?: ChatQueue; queueView?: QueueView; onError: (cause: unknown) => void;
@@ -1268,7 +1275,15 @@ function ChatView({ session, state, git, onReview, queue, queueView, onError, dr
   session: AgentSession; state: SessionState; text: string; onText: (t: string) => void; onSend: (t: string, mentions: Mention[], attachments: PendingAttachment[], typed?: string) => void; agents: AgentInfo[];
   openLink: (href: string) => void; resolveImage: ResolveImage | null; listEntries?: (dir: string) => Promise<EntryList>; onNewChat: () => void; onRename?: () => void;
 }) {
-  const items = state.transcript.items;
+  const { transcript } = state;
+  const items = transcript.items;
+  const [ownView, setOwnView] = useState<string | null>(null);
+  const view = onView ?? setOwnView;
+  const viewed = onView ? viewing : ownView;
+  const temp = viewed ? agentsOf(transcript).find((item) => item.toolCallId === viewed) : undefined;
+  const viewRef = useRef(view);
+  viewRef.current = view;
+  const temps = useMemo(() => ({ transcript, open: (id: string) => viewRef.current(id) }), [transcript]);
   const attachRef = useRef<((files: File[]) => void) | null>(null);
   // An opened chat loads its conversation first: message skeletons, no input.
   // A new chat whose first message waits for the provider shows that message instead.
@@ -1315,7 +1330,9 @@ function ChatView({ session, state, git, onReview, queue, queueView, onError, dr
     </>
   ) : null;
   return (
-    <div className="comp-agent-chat-view flex min-h-0 flex-1 flex-col" {...fileDrop(attachRef, !!nativeDrops)}>
+    <TempContext.Provider value={temps}>
+    <div className="comp-agent-chat-view relative flex min-h-0 flex-1 flex-col" {...fileDrop(attachRef, !!nativeDrops)}>
+      {temp && <TempAgentView item={temp} transcript={transcript} openLink={openLink} onBack={() => view(null)} />}
       <Thread key={session.key} items={items} agent={session.agent} live={state.phase === "turn"}
         followKey={`${state.phase}:${state.permissions.length}:${pending ? "called" : ""}`} footer={footer} openLink={openLink} resolveImage={resolveImage} actions={actions} chapters={chapters} cursors={state.transcript.cursors} />
       <div className="comp-agent-chat-view__dock shrink-0 px-4 pt-2 pb-4">
@@ -1346,6 +1363,7 @@ function ChatView({ session, state, git, onReview, queue, queueView, onError, dr
         </div>
       </div>
     </div>
+    </TempContext.Provider>
   );
 }
 

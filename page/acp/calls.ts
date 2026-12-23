@@ -122,6 +122,8 @@ export interface CallFacts {
   /** The request still waits in the agent's queue. */
   queued: boolean;
   error: string | null;
+  /** The provider's own sub-agents of this turn go on after it: the answer is still to come. */
+  goingOn?: boolean;
   age: number;
 }
 
@@ -151,6 +153,7 @@ export function callOutcome(callId: string, facts: CallFacts): { state: CallStat
   if (next >= 0) return report ? done("reported", report) : done("stopped", "It was stopped before it answered.");
   if (phase === "turn") return null;
   if (phase === "auth") return null;
+  if (facts.lastTurn === "end_turn" && facts.goingOn) return null;
   if (facts.lastTurn === "end_turn") return done("reported", report || silent(answer));
   if (facts.lastTurn === "cancelled") return done("stopped", "You stopped it.");
   const why = answer.filter((item) => item.kind === "notice" && item.tone === "error").pop() as Extract<ChatItem, { kind: "notice" }> | undefined;

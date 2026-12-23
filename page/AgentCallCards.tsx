@@ -4,6 +4,7 @@ import { Button } from "@rightplace/ui";
 import { ChevronRight, X } from "lucide-react";
 import { goesOn, isOpen, type AgentCall, type AgentProfile, type CallState, type Report } from "./acp/calls.js";
 import type { PermissionAsk, SessionState } from "./acp/session.js";
+import { agentWorks, isAgent, type AgentItem, type Transcript } from "./acp/transcript.js";
 import { PermissionCard } from "./PermissionCard.js";
 import { Spinner } from "./Spinner.js";
 
@@ -69,6 +70,56 @@ function Card({ chatId, name, status, children }: { chatId: string; name: string
   );
 }
 
+/** A conversation's own sub-agents: what they did, and how one is opened. Absent where none can be. */
+export const TempContext = createContext<{ transcript: Transcript; open(toolCallId: string): void } | null>(null);
+
+type Tone = "run" | "wait" | "ok" | "bad";
+const TEMP_SAYS: Record<AgentItem["agent"]["state"], { text: string; tone: Tone }> = {
+  working: { text: "Working", tone: "run" }, started: { text: "Started", tone: "bad" }, done: { text: "Done", tone: "ok" },
+  failed: { text: "Did not finish", tone: "bad" }, stopped: { text: "Stopped", tone: "bad" },
+};
+/** How a temporary agent is, as far as its provider says. */
+export function tempStatus(transcript: Pick<Transcript, "steps"> | undefined, item: AgentItem): { text: string; tone: Tone } {
+  return TEMP_SAYS[transcript && agentWorks(transcript, item) ? "working" : item.agent.state];
+}
+
+export function TempStatus({ transcript, item }: { transcript: Pick<Transcript, "steps"> | undefined; item: AgentItem }) {
+  const status = tempStatus(transcript, item);
+  return <span title={status.text === "Started" ? "The provider does not say when it ends" : undefined}><Status {...status} /></span>;
+}
+
+export const Temporary = () => <span className="comp-temp-agent__tag shrink-0 rounded border border-border px-1 opacity-70" title="Started by the provider itself, for this chat only">Temporary</span>;
+
+const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
+/** What the provider tells about a temporary agent, in one line. */
+export function tempFacts(transcript: Pick<Transcript, "steps"> | undefined, { agent, toolCallId }: AgentItem): string {
+  const steps = (transcript?.steps[toolCallId] ?? []).filter((step) => step.kind === "tool" && !isAgent(step)).length;
+  return [agent.type, agent.model, steps ? count(steps, "step") : null, agent.tokens ? `${tokensText(agent.tokens)} tokens` : null].filter(Boolean).join(" · ");
+}
+
+const tempProfile = (item: AgentItem) => ({ name: item.agent.name, color: "#64748b" });
+
+/** A sub-agent of the provider's, in the conversation that started it. */
+export function TempCard({ item }: { item: AgentItem }) {
+  const view = useContext(TempContext);
+  const facts = tempFacts(view?.transcript, item);
+  return (
+    <div className="comp-agent-call comp-agent-call--temporary rounded-xl border border-border px-3 py-2" data-rp-id={item.toolCallId} data-rp-type="agent-chat.temporary-agent" data-rp-label={item.agent.name}>
+      <button type="button" className="comp-agent-call__head flex w-full min-w-0 items-center gap-2 rounded text-left hover:bg-foreground/5 disabled:hover:bg-transparent"
+        disabled={!view} title={view ? `See what ${item.agent.name} did` : undefined} onClick={() => view?.open(item.toolCallId)}>
+        <AgentFace profile={tempProfile(item)} />
+        <span className="comp-agent-call__name min-w-0 truncate font-medium">{item.agent.name}</span>
+        <Temporary />
+        <span className="ml-auto" />
+        <TempStatus transcript={view?.transcript} item={item} />
+        {view && <ChevronRight size={14} className="shrink-0 opacity-70" />}
+      </button>
+      {facts && <p className="comp-agent-call__facts mt-1 truncate opacity-70">{facts}</p>}
+      {item.agent.report && <p className="comp-agent-call__report mt-1 line-clamp-4 whitespace-pre-wrap wrap-anywhere">{item.agent.report}</p>}
+    </div>
+  );
+}
+
 /** The reports of a message that has gone on, read from the conversation. `text` draws Markdown. */
 export function ReportCards({ reports, text }: { reports: Report[]; text: (id: string, value: string) => ReactNode }) {
   return (
@@ -129,8 +180,12 @@ const tokensText = (n: number) => (n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1
 const costText = (cost: { amount: number; currency: string } | undefined) => (cost && cost.amount > 0 ? `, ${cost.currency === "USD" ? "$" : `${cost.currency} `}${cost.amount.toFixed(2)}` : "");
 
 /** The agents of this chat at its top: who, how many wait for the person, and their requests, answered here. */
-export function AgentStrip({ agents, use, turn, onAnswer, onStop, onMore }: {
+export function AgentStrip({ agents, temporary, transcript, use, turn, onOpenTemporary, onAnswer, onStop, onMore }: {
   agents: ChatAgent[];
+  /** The provider's own sub-agents to show now. */
+  temporary: AgentItem[];
+  transcript: Transcript | undefined;
+  onOpenTemporary: (toolCallId: string) => void;
   use: AgentUse | null;
   /** The chat's own model works. */
   turn: boolean;
@@ -140,15 +195,17 @@ export function AgentStrip({ agents, use, turn, onAnswer, onStop, onMore }: {
 }) {
   const [open, setOpen] = useState(false);
   const view = useContext(CallsContext);
-  if (!agents.length) return null;
+  const faces = [...agents.map((a) => ({ key: a.chatId, profile: a.profile })), ...temporary.map((item) => ({ key: item.toolCallId, profile: tempProfile(item) }))];
+  if (!faces.length) return null;
   const asking = agents.filter((a) => a.state?.permissions.length);
   const working = agents.filter((a) => a.call || a.state?.phase === "turn");
+  const busy = working.length + temporary.filter((item) => transcript && agentWorks(transcript, item)).length;
   const spent = use !== null && use.used >= use.budget;
   return (
     <div className="comp-agent-strip flex max-h-[50%] shrink-0 flex-col border-b border-border/40">
       <button type="button" className="comp-agent-strip__bar flex w-full shrink-0 items-center gap-2 px-4 py-1.5 text-left hover:bg-foreground/5" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
-        <span className="flex shrink-0 -space-x-1">{agents.slice(0, 5).map((a) => <AgentFace key={a.chatId} profile={a.profile} />)}</span>
-        <span className="min-w-0 truncate">{agents.length === 1 ? agents[0]!.profile.name : `${agents.length} agents`}{working.length ? `, ${working.length} working` : ""}</span>
+        <span className="flex shrink-0 -space-x-1">{faces.slice(0, 5).map((face) => <AgentFace key={face.key} profile={face.profile} />)}</span>
+        <span className="min-w-0 truncate">{faces.length === 1 ? faces[0]!.profile.name : `${faces.length} agents`}{busy ? `, ${busy} working` : ""}</span>
         {use && use.used > 0 && <span className={`comp-agent-strip__use min-w-0 shrink truncate ${spent ? "font-medium text-amber-600 dark:text-amber-400" : "opacity-70"}`} title="Tokens the agents of this chat used, as their providers say, and what they may use">{tokensText(use.used)} of {tokensText(use.budget)} tokens</span>}
         {asking.length > 0 && <span className="comp-agent-strip__waiting ml-auto shrink-0 font-medium text-amber-600 dark:text-amber-400">{asking.length} waiting for you</span>}
         <ChevronRight size={14} className={`shrink-0 opacity-70 ${asking.length ? "" : "ml-auto"} ${open ? "rotate-90" : ""}`} />
@@ -174,7 +231,18 @@ export function AgentStrip({ agents, use, turn, onAnswer, onStop, onMore }: {
               {a.call ? <Status {...callStatus(a.call, a.state)} /> : <span className="opacity-70">{a.state?.phase === "turn" ? "Working" : "Idle"}</span>}
             </button>
           ))}
-          {open && (working.length > 0 || turn) && <Button variant="outline" size="sm" className="self-end text-destructive" title="Ends the agents and this chat's own turn. Nothing they found is sent on." onClick={onStop}>Stop all</Button>}
+          {open && temporary.map((item) => (
+            <button key={item.toolCallId} type="button" className="comp-agent-strip__row comp-agent-strip__row--temporary flex w-full items-center gap-2 rounded px-2 py-1 text-left hover:bg-foreground/5"
+              data-rp-id={item.toolCallId} data-rp-type="agent-chat.temporary-agent" data-rp-label={item.agent.name} onClick={() => onOpenTemporary(item.toolCallId)}>
+              <AgentFace profile={tempProfile(item)} />
+              <span className="min-w-0 truncate">{item.agent.name}</span>
+              <Temporary />
+              <span className="min-w-0 truncate opacity-70">{tempFacts(transcript, item)}</span>
+              <span className="ml-auto" />
+              <TempStatus transcript={transcript} item={item} />
+            </button>
+          ))}
+          {open && (busy > 0 || turn) && <Button variant="outline" size="sm" className="self-end text-destructive" title="Ends the agents and this chat's own turn. Nothing they found is sent on." onClick={onStop}>Stop all</Button>}
         </div>
       )}
     </div>

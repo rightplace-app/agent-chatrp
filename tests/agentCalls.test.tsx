@@ -86,7 +86,7 @@ function core(answer: (agentId: string, text: string, message: Json, emit: (line
       const m = JSON.parse(text), emit = out(key), { agentId } = runs.get(key)!;
       const reply = (result: object) => emit({ jsonrpc: "2.0", id: m.id, result });
       if (m.method === "initialize") reply({ protocolVersion: 1, agentCapabilities: { loadSession: false, ...(agentId === "antigravity" ? capabilities : {}) } });
-      else if (m.method === "session/new") { opened.push({ agentId, params: m.params }); reply({ sessionId: `s-${key}`, configOptions: [{ id: "model", name: "Model", category: "model", currentValue: "small", options: [{ value: "small", name: "S" }, { value: "big", name: "B" }] }] }); }
+      else if (m.method === "session/new") { opened.push({ agentId, params: m.params }); emit({ jsonrpc: "2.0", method: "session/update", params: { sessionId: `s-${key}`, update: { sessionUpdate: "available_commands_update", availableCommands: [{ name: "compact", description: "Shorter" }] } } }); reply({ sessionId: `s-${key}`, configOptions: [{ id: "model", name: "Model", category: "model", currentValue: "small", options: [{ value: "small", name: "S" }, { value: "big", name: "B" }] }] }); }
       else if (m.method === "session/set_config_option") { chosen.push(`${agentId}:${m.params.value}`); reply({ configOptions: [{ id: "model", name: "Model", category: "model", currentValue: m.params.value, options: [{ value: "small", name: "S" }, { value: "big", name: "B" }] }] }); }
       else if (m.method === "session/prompt") {
         const said = m.params.prompt.map((b: Json) => b.text).join("");
@@ -286,6 +286,20 @@ it("a chat's own model is told how to call agents where they are spoken of, call
   await waitFor(() => expect(c.prompts.filter((p) => p.agentId === "claude-code")).toHaveLength(4));
   expect(c.prompts.at(-1)!.text).toBe("thank Kai");
 }, 20_000);
+
+it("a provider's command goes out as it is, and the guide waits for the next message", async () => {
+  const c = core(() => "ok");
+  render(<AgentChatApp ctx={c.ctx()} />);
+  await ready();
+  await write("hello");
+  await waitFor(() => expect(c.prompts).toHaveLength(1));
+  await write("/compact keep what Kai said");
+  await waitFor(() => expect(c.prompts).toHaveLength(2));
+  expect(c.prompts[1]!.text).toBe("/compact keep what Kai said");
+  await write("go on");
+  await waitFor(() => expect(c.prompts).toHaveLength(3));
+  expect(c.prompts[2]!.text).toMatch(GUIDE);
+});
 
 it("Stop all ends the agents and the chat's own turn, and nothing goes on", async () => {
   const c = core((agentId, text) => {

@@ -11,6 +11,7 @@ import type { ChatQueue, QueuedMessage, QueueView } from "./acp/queue.js";
 import { calledAgents, callOutcome, cutReport, goesOn, groupsOf, isOpen, MAX_WORKING, reportMessage, requestText, splitRequest, takeNotes, type AgentCall, type AgentProfile } from "./acp/calls.js";
 import { identityText, type SavedAgent } from "./acp/identity.js";
 import { guideText, needsGuide } from "./acp/callGuide.js";
+import { agentsNow, agentWorks, type Transcript } from "./acp/transcript.js";
 
 export const CALLS_EVENT = "@rightplace/agent-chat.calls";
 /** How often a call that waits for something is looked at again. */
@@ -19,6 +20,8 @@ const LOOK_MS = 5_000;
 const RETRY_MS = 15_000;
 /** A call of a chat's model that no window started in this long is not started any more. */
 const STALE_MS = 600_000;
+/** An agent whose own sub-agents go on after its turn has answered when nothing more came for this long. */
+const QUIET_MS = 60_000;
 /** A page that took a call and did not hand it over in this long gave it up (backend CLAIM_MS). */
 const CLAIM_MS = 30_000;
 
@@ -56,6 +59,12 @@ export interface AgentCallsEnv {
 
 /** The tokens the agent of a chat used for the chat that calls it, and what all agents of that chat may use. */
 export interface Used { id: string; chatId: string; used: number; budget: number }
+
+/** Whether sub-agents of the last turn that outlive it still work, or may: one of their steps runs, or something came just now. */
+function goesOnAlone(transcript: Transcript, lastAt: number): boolean {
+  const agents = agentsNow(transcript).filter((item) => item.agent.outlives);
+  return agents.some((item) => agentWorks(transcript, item)) || (agents.length > 0 && Date.now() - lastAt < QUIET_MS);
+}
 
 /** What `prepare` found: the message calls these agents, all of them ready to be called. */
 export interface Prepared { agents: { agent: SavedAgent; provider: AgentInfo }[] }
@@ -227,6 +236,7 @@ export function useAgentCalls(env: AgentCallsEnv) {
       if (!waiting) continue;
       const outcome = callOutcome(item.id, {
         items: session.snapshot.transcript.items, phase: facts.phase, known: facts.known, lastTurn: session.lastTurn, error: session.snapshot.error,
+        goingOn: goesOnAlone(session.snapshot.transcript, facts.lastAt),
         queued: waiting.rows.some((row) => row.message.text.includes(`id="${item.id}"`)), age: Date.now() - Math.max(item.createdAt, item.claimedAt ?? 0),
       });
       if (outcome) void settle(item, outcome.state, outcome.report);

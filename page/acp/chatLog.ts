@@ -6,7 +6,7 @@
  * the open permission requests without talking to each other. Pure: no I/O.
  */
 import { errorText, type RpcError } from "./rpc.js";
-import { addNotice, addUserPrompt, addUserText, applyUpdate, emptyTranscript, interruptTools, keepTimes, type Attachment, type SessionModels, type Transcript } from "./transcript.js";
+import { addNotice, addUserPrompt, addUserText, applyUpdate, emptyTranscript, interruptTools, keepAgents, keepTimes, type Attachment, type SessionModels, type Transcript } from "./transcript.js";
 
 export interface LogEntry { seq: number; at: number; dir: "start" | "in" | "out" | "exit"; text: string; cut?: boolean }
 
@@ -154,7 +154,7 @@ export class ChatLog {
 
   private endReplay(complete: boolean): void {
     if (this.replay && (complete ? this.replay.items.length > 0 : !this.shown.items.length)) {
-      this.shown = { ...this.replay, items: keepTimes(this.replay.items, this.shown.items) };
+      this.shown = keepAgents({ ...this.replay, items: keepTimes(this.replay.items, this.shown.items) }, this.shown);
     }
     this.replay = null;
     // Reached only between processes and when a reload ends, so no call shown here is still running.
@@ -205,7 +205,9 @@ export class ChatLog {
       const update = (message.params as { update?: Json } | undefined)?.update;
       if (method === "session/update" && update) {
         const at = this.replay ? undefined : this.lastAt;
-        this.update((t) => applyUpdate(t, update, at));
+        const from = (message.params as Json).sessionId;
+        const other = typeof from === "string" && this.sessionId !== null && from !== this.sessionId ? from : undefined;
+        this.update((t) => applyUpdate(t, update, at, other));
       }
       return null;
     }

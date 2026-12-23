@@ -60,9 +60,9 @@ export type Block =
   | { type: "item"; item: ChatItem }
   | { type: "run"; id: string; items: ChatItem[] };
 
-/** Thinking and tool calls are steps; agent text, images, plans and notices stay apart. */
+/** Thinking and tool calls are steps; agent text, images, plans, notices and a provider's own agents stay apart. */
 export function isStep(item: ChatItem): boolean {
-  return item.kind === "tool" || item.kind === "thought";
+  return (item.kind === "tool" && !item.agent) || item.kind === "thought";
 }
 
 /** Folds every run of two or more consecutive steps into one block; everything else stays an item. */

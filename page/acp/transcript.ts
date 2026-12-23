@@ -2,6 +2,8 @@
  * Folds ACP `session/update` notifications into chat items. Pure: the view
  * reads items, never agent names (design §1.3: the UI reads capabilities).
  */
+import { agentOf, announced, handbackOf, newAgent, ownerOf, stateOf, type TempAgent } from "./tempAgents.js";
+
 /**
  * A file or image the person sent with a prompt, as the thread draws it.
  * `dataUrl` (images only) is the thumbnail source, `data:<mime>;base64,...`.
@@ -19,7 +21,7 @@ export type ChatItem =
   | { id: string; kind: "agent"; text: string; at?: number; messageId?: string }
   | { id: string; kind: "image"; images: ImageRef[] }
   | { id: string; kind: "thought"; text: string }
-  | { id: string; kind: "tool"; toolCallId: string; title: string; toolKind: string; status: string; text: string; diffs: DiffItem[]; locations: string[]; images?: ImageRef[] }
+  | { id: string; kind: "tool"; toolCallId: string; title: string; toolKind: string; status: string; text: string; diffs: DiffItem[]; locations: string[]; images?: ImageRef[]; agent?: TempAgent }
   | { id: string; kind: "plan"; entries: { content: string; status: string; priority?: string }[] }
   | { id: string; kind: "notice"; text: string; tone: "info" | "error" };
 
@@ -42,11 +44,17 @@ export interface Transcript {
   models: SessionModels | null;
   title: string | null;
   cursors: Cursor[];
+  /** What the provider's own sub-agents did, apart from the conversation, by the `toolCallId` of the agent's item. */
+  steps: Record<string, ChatItem[]>;
 }
+
+export type ToolItem = Extract<ChatItem, { kind: "tool" }>;
+/** A sub-agent of the provider's, as an item. */
+export type AgentItem = ToolItem & { agent: TempAgent };
 
 export interface SessionModels { availableModels: { modelId: string; name: string; description?: string | null }[]; currentModelId: string | null }
 
-export const emptyTranscript = (): Transcript => ({ items: [], usage: null, commands: [], currentModeId: null, configOptions: null, models: null, title: null, cursors: [] });
+export const emptyTranscript = (): Transcript => ({ items: [], usage: null, commands: [], currentModeId: null, configOptions: null, models: null, title: null, cursors: [], steps: {} });
 
 let counter = 0;
 const nextId = (prefix: string) => `${prefix}-${++counter}`;
@@ -153,6 +161,15 @@ function locationsOf(value: unknown): string[] {
 }
 
 function upsertTool(items: ChatItem[], update: Json, create: boolean): ChatItem[] {
+  const next = upsertCall(items, update, create);
+  if (next === items) return items;
+  const at = next.findIndex((item) => item.kind === "tool" && item.toolCallId === String(update.toolCallId ?? ""));
+  const item = next[at] as ToolItem | undefined;
+  const agent = item && agentOf(update, item.agent);
+  return agent ? [...next.slice(0, at), { ...item, agent }, ...next.slice(at + 1)] : next;
+}
+
+function upsertCall(items: ChatItem[], update: Json, create: boolean): ChatItem[] {
   const toolCallId = String(update.toolCallId ?? "");
   const index = items.findIndex((item) => item.kind === "tool" && item.toolCallId === toolCallId);
   const content = update.content !== undefined ? toolContent(update.content) : null;
@@ -188,8 +205,95 @@ export const toolOpen = (item: ChatItem): boolean => item.kind === "tool" && (it
  * still replaces it.
  */
 export function interruptTools(state: Transcript): Transcript {
-  if (!state.items.some(toolOpen)) return state;
-  return { ...state, items: state.items.map((item) => (toolOpen(item) ? { ...item, status: "interrupted" } as ChatItem : item)) };
+  const open = (item: ChatItem) => toolOpen(item) || (isAgent(item) && item.agent.state === "working");
+  const stop = (items: ChatItem[]) => (items.some(open) ? items.map((item): ChatItem => {
+    if (!open(item)) return item;
+    const tool = item as ToolItem;
+    return { ...tool, ...(toolOpen(tool) ? { status: "interrupted" } : {}), ...(tool.agent?.state === "working" ? { agent: { ...tool.agent, state: "stopped" as const } } : {}) };
+  }) : items);
+  const steps = Object.values(state.steps).some((items) => items.some(open)) ? Object.fromEntries(Object.entries(state.steps).map(([id, items]) => [id, stop(items)])) : state.steps;
+  const items = stop(state.items);
+  return items === state.items && steps === state.steps ? state : { ...state, items, steps };
+}
+
+export const isAgent = (item: ChatItem): item is AgentItem => item.kind === "tool" && item.agent !== undefined;
+
+/** Every sub-agent of the conversation with those they started, in the order they came. */
+export function agentsOf(state: Pick<Transcript, "items" | "steps">, items: readonly ChatItem[] = state.items): AgentItem[] {
+  return items.filter(isAgent).flatMap((item) => [item, ...agentsOf(state, state.steps[item.toolCallId] ?? [])]);
+}
+
+/** Whether the agent works, as far as its provider says: it says so, or one of its steps runs. */
+export function agentWorks(state: Pick<Transcript, "steps">, item: AgentItem): boolean {
+  return item.agent.state === "working" || (state.steps[item.toolCallId] ?? []).some((step) => toolOpen(step) || (isAgent(step) && agentWorks(state, step)));
+}
+
+/** The agents to show now: those of the last message, and earlier ones that still work. */
+export function agentsNow(state: Pick<Transcript, "items" | "steps">): AgentItem[] {
+  const last = state.items.map((item) => item.kind).lastIndexOf("user");
+  return [...agentsOf(state, state.items.slice(0, last + 1)).filter((item) => agentWorks(state, item)), ...agentsOf(state, state.items.slice(last + 1))];
+}
+
+/** Changes one item, wherever it stands. */
+function change(state: Transcript, toolCallId: string, fn: (item: ToolItem) => ToolItem): Transcript {
+  const has = (items: ChatItem[]) => items.some((item) => item.kind === "tool" && item.toolCallId === toolCallId);
+  const map = (items: ChatItem[]) => items.map((item) => (item.kind === "tool" && item.toolCallId === toolCallId ? fn(item) : item));
+  if (has(state.items)) return { ...state, items: map(state.items) };
+  const owner = Object.keys(state.steps).find((id) => has(state.steps[id]!));
+  return owner === undefined ? state : { ...state, steps: { ...state.steps, [owner]: map(state.steps[owner]!) } };
+}
+
+const agentItem = (toolCallId: string, agent: TempAgent): AgentItem =>
+  ({ id: nextId("tool"), kind: "tool", toolCallId, title: agent.name, toolKind: "think", status: "completed", text: "", diffs: [], locations: [], agent });
+
+/** The item of the agent that steps with this id belong to; made when the provider tells of the steps first. */
+function owning(state: Transcript, id: string, name: string | null): { state: Transcript; owner: string } {
+  const known = agentsOf(state).find((item) => item.toolCallId === id || item.agent.session === id);
+  if (known) return { state, owner: known.toolCallId };
+  const all = [state.items, ...Object.values(state.steps)];
+  // A call that starts no agent by its name, and has steps of its own.
+  const call = all.flat().find((item): item is ToolItem => item.kind === "tool" && item.toolCallId === id);
+  if (call) return { state: change(state, id, (item) => ({ ...item, agent: newAgent(item.title, toolOpen(item) ? "working" : "started") })), owner: id };
+  return { state: { ...state, items: [...state.items, agentItem(id, { ...newAgent(name ?? "Agent", "started"), session: id })] }, owner: id };
+}
+
+/** The call that started an agent named its session after the first steps came: they are one. */
+function joined(state: Transcript): Transcript {
+  const alone = state.items.find((item): item is AgentItem => isAgent(item) && item.agent.session === item.toolCallId);
+  const call = alone && agentsOf(state).find((item) => item !== alone && item.agent.session === alone.toolCallId);
+  if (!alone || !call) return state;
+  const { [alone.toolCallId]: steps = [], ...rest } = state.steps;
+  return { ...state, items: state.items.filter((item) => item !== alone), steps: { ...rest, [call.toolCallId]: [...steps, ...(rest[call.toolCallId] ?? [])] } };
+}
+
+/** An update of a sub-agent's own work. */
+function applyStep(state: Transcript, id: string, name: string | null, update: Json, at?: number): Transcript {
+  const { state: known, owner } = owning(state, id, name);
+  const back = handbackOf(update);
+  if (back) {
+    return change(known, owner, (item) => ({ ...item, agent: { ...item.agent!, report: back.report ?? item.agent!.report, state: back.ended ? "done" : item.agent!.state } }));
+  }
+  if (update.sessionUpdate === "state_update") return change(known, owner, (item) => ({ ...item, agent: { ...item.agent!, state: stateOf(update) } }));
+  const steps = applyItems(known.steps[owner] ?? [], update, at);
+  return steps ? { ...known, steps: { ...known.steps, [owner]: steps } } : known;
+}
+
+/**
+ * `next`, a conversation the provider told again, with what `previous` knew of
+ * its sub-agents: a provider tells their calls again, not what they did.
+ */
+export function keepAgents(next: Transcript, previous: Transcript): Transcript {
+  const known = new Map(previous.items.filter(isAgent).map((item) => [item.toolCallId, item]));
+  if (!known.size) return next;
+  const steps = { ...next.steps };
+  const items = next.items.map((item) => {
+    const old = item.kind === "tool" ? known.get(item.toolCallId) : undefined;
+    if (!old || steps[old.toolCallId]) return item;
+    const copy = (id: string) => { const own = previous.steps[id]; if (own) { steps[id] = own; own.filter(isAgent).forEach((step) => copy(step.toolCallId)); } };
+    copy(old.toolCallId);
+    return { ...item, agent: old.agent } as ChatItem;
+  });
+  return { ...next, items, steps };
 }
 
 /** Gives the last item its time, when it is agent text. */
@@ -241,7 +345,11 @@ function rewound(state: Transcript, cursorId: string): Transcript {
   if (end < 0) return state;
   const items = state.items.slice(0, end);
   const kept = new Set(items.map((item) => item.id));
-  return { ...state, items, cursors: state.cursors.filter((c) => kept.has((c.after ?? c.before)!)) };
+  const agents = new Set(agentsOf({ items, steps: state.steps }).map((item) => item.toolCallId));
+  return {
+    ...state, items, cursors: state.cursors.filter((c) => kept.has((c.after ?? c.before)!)),
+    steps: Object.fromEntries(Object.entries(state.steps).filter(([id]) => agents.has(id))),
+  };
 }
 
 /** `next` with the times `previous` had for the same prompts and answers, in order (a replay does not say when they came). */
@@ -258,23 +366,53 @@ export function keepTimes(next: ChatItem[], previous: readonly ChatItem[]): Chat
   });
 }
 
-/** Applies one `session/update` `update` object that came at `at` (ms). Unknown kinds are ignored (strict ACP, forward compatible). */
-export function applyUpdate(state: Transcript, update: Json, at?: number): Transcript {
+/** What an update does to a list of items: the chat's, or those of a sub-agent; null when it is of another kind. */
+function applyItems(items: ChatItem[], update: Json, at?: number): ChatItem[] | null {
   switch (update.sessionUpdate) {
     case "user_message_chunk":
-      return { ...state, items: appendUserChunk(state.items, update.content, typeof update.messageId === "string" ? update.messageId : undefined) };
+      return appendUserChunk(items, update.content, typeof update.messageId === "string" ? update.messageId : undefined);
     case "agent_message_chunk": {
       const image = imageOf(update.content);
-      if (image) return { ...state, items: appendImage(state.items, image) };
+      if (image) return appendImage(items, image);
       const text = textOf(update.content);
-      return text ? { ...state, items: named(timed(appendText(state.items, "agent", text), at), update.messageId) } : state;
+      if (!text) return items;
+      // Parts of one message carry one id. Another one is another message, as when a model goes on after its sub-agents.
+      const last = items[items.length - 1];
+      const other = typeof update.messageId === "string" && last?.kind === "agent" && last.messageId !== undefined && last.messageId !== update.messageId;
+      const next = other ? [...items, ...appendText([], "agent", text.trimStart() || text)] : appendText(items, "agent", text);
+      return named(timed(next, at), update.messageId);
     }
     case "agent_thought_chunk":
-      return { ...state, items: appendText(state.items, "thought", textOf(update.content)) };
+      return appendText(items, "thought", textOf(update.content));
     case "tool_call":
-      return { ...state, items: upsertTool(state.items, update, true) };
+      return upsertTool(items, update, true);
     case "tool_call_update":
-      return { ...state, items: upsertTool(state.items, update, false) };
+      return upsertTool(items, update, false);
+    default:
+      return null;
+  }
+}
+
+/**
+ * Applies one `session/update` `update` object that came at `at` (ms). Unknown
+ * kinds are ignored (strict ACP, forward compatible). `session` is the session
+ * it names when that is not the chat's own.
+ */
+export function applyUpdate(state: Transcript, update: Json, at?: number, session?: string): Transcript {
+  if (update.sessionUpdate === "subagent_update" && typeof update.sessionId === "string") {
+    const known = agentsOf(state).find((item) => item.agent.session === update.sessionId);
+    if (known) return change(state, known.toolCallId, (item) => ({ ...item, agent: announced(update, item.agent) }));
+    const item = agentItem(update.sessionId, announced(update, undefined));
+    // Of a sub-agent of a sub-agent, its own parent is named.
+    const parent = session === undefined ? undefined : agentsOf(state).find((other) => other.agent.session === session);
+    return parent ? { ...state, steps: { ...state.steps, [parent.toolCallId]: [...(state.steps[parent.toolCallId] ?? []), item] } } : { ...state, items: [...state.items, item] };
+  }
+  const child = session === undefined ? undefined : agentsOf(state).find((item) => item.agent.session === session);
+  const owner = child ? { id: child.toolCallId, name: null } : ownerOf(update);
+  if (owner) return applyStep(state, owner.id, owner.name, update, at);
+  const items = applyItems(state.items, update, at);
+  if (items) return items === state.items ? state : joined({ ...state, items });
+  switch (update.sessionUpdate) {
     case "plan": {
       const entries = ((update.entries as Json[]) ?? []).map((entry) => ({ content: String(entry.content ?? ""), status: String(entry.status ?? "pending"), priority: entry.priority as string | undefined }));
       const without = state.items.filter((item) => item.kind !== "plan");

@@ -493,9 +493,12 @@ export class AgentSession {
     const prompt: ContentBlock[] = blocks?.length ? [...blocks] : [{ type: "text", text }];
     // A provider without a system prompt of ours, or one that runs on with an
     // older text, is told in front of the message.
-    const tell = this.as !== null && this.as.given !== textHash(this.as.text);
-    const guide = this.toGuide;
-    this.toGuide = null;
+    // A command of the provider's is one only at the very start of a message, so
+    // what there is to tell waits for the next message.
+    const command = text.startsWith("/") && this.log.transcript.commands.some(({ name }) => name === text.slice(1).split(/\s/, 1)[0]);
+    const tell = !command && this.as !== null && this.as.given !== textHash(this.as.text);
+    const guide = command ? null : this.toGuide;
+    if (!command) this.toGuide = null;
     const who = tell ? identityBlock(this.as!.text, this.as!.given !== null) : guide ? guideBlock(guide.text, this.log.transcript.items.some((item) => item.kind === "user" && splitGuide(item.text).guide !== null)) : "";
     if (who) prompt.unshift({ type: "text", text: who });
     let mine: number | null = null;
