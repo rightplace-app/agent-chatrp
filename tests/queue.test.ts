@@ -75,10 +75,10 @@ describe("the journal", () => {
     say(2, "in", { id: 5, method: "session/prompt", params: { prompt: [] } });
     expect([log.promptSent(1, 5), log.promptSent(1, 6)]).toEqual([true, false]);
     say(3, "out", { id: 5, result: { stopReason: "max_tokens" } });
-    expect(log.turnEnd).toEqual({ seq: 3, outcome: "max_tokens" });
+    expect(log.turnEnd).toEqual({ seq: 3, outcome: "max_tokens", tokens: 0 });
     say(4, "in", { id: 6, method: "session/prompt", params: { prompt: [] } });
     say(5, "exit", { status: "failed" });
-    expect(log.turnEnd).toEqual({ seq: 5, outcome: "failed" });
+    expect(log.turnEnd).toEqual({ seq: 5, outcome: "failed", tokens: 0 });
     say(6, "start", {});
     expect([log.startSeq, log.startedAt, log.promptSent(6, 5)]).toEqual([6, 60, false]);
   });

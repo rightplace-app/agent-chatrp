@@ -9,6 +9,16 @@ use crate::{bad, execute, migrate, now, query, text, R};
 const AGENTS: &str = "@rightplace/agent";
 const AGENT_TYPE: &str = "rightplace.agent.agent";
 const MAX_IN_ONE_MESSAGE: usize = 8;
+const CALLS_EVENT: &str = "@rightplace/agent-chat.calls";
+/// Agents that work at once for one chat.
+const MAX_WORKING: usize = 4;
+/// Rounds of calls a chat's own model makes before the person writes again.
+const MAX_ROUNDS: i64 = 10;
+const MAX_REQUEST: usize = 20_000;
+/// What "Go on" adds to the tokens a chat's agents may use.
+const MORE_TOKENS: i64 = 2_000_000;
+/// A call taken by a page that did not start it in this long is free again.
+const CLAIM_MS: i64 = 30_000;
 
 /// The agents of the project; none when the Agents Applet is not there.
 pub fn list_saved_agents(ctx: &Ctx, params: Value) -> R {
@@ -65,15 +75,18 @@ pub fn set_identity(ctx: &Ctx, params: Value) -> R {
 fn call_json(row: &Value) -> Value {
     json!({
         "id": row["id"], "groupId": row["group_id"], "parentChatId": row["parent_chat_id"], "chatId": row["chat_id"],
-        "text": row["text"], "state": row["state"], "report": row["report"], "createdAt": row["created_at"],
+        "text": row["text"], "state": row["state"], "report": row["report"], "createdAt": row["created_at"], "claimedAt": row["claimed_at"],
+        "madeBy": row["made_by"], "agent": row["agent"], "request": row["request"], "held": row["held"] == 1,
     })
 }
 
-/// The calls whose message has not gone on to its chat yet.
+/// The calls whose message has not gone on to its chat yet, and what the agents
+/// of each chat have used of what they may.
 pub fn list_calls(ctx: &Ctx, _params: Value) -> R {
     migrate(ctx)?;
+    let used = query(ctx, "SELECT c.parent_chat_id AS id, c.chat_id AS chatId, SUM(c.tokens) AS used, MAX(p.call_budget) AS budget FROM calls c JOIN chats p ON p.id = c.parent_chat_id GROUP BY c.parent_chat_id, c.chat_id", json!([]))?;
     let rows = query(ctx, "SELECT * FROM calls WHERE delivered_at IS NULL ORDER BY created_at, id", json!([]))?;
-    Ok(json!({ "calls": rows.iter().map(call_json).collect::<Vec<_>>() }))
+    Ok(json!({ "calls": rows.iter().map(call_json).collect::<Vec<_>>(), "used": used }))
 }
 
 /// Records the calls of one message, all of them or none.
@@ -99,13 +112,15 @@ pub fn settle_call(ctx: &Ctx, params: Value) -> R {
     let id = text(&params, "id")?;
     let state = params["state"].as_str().filter(|state| matches!(*state, "reported" | "failed" | "stopped")).ok_or_else(|| bad("state is reported, failed or stopped"))?;
     migrate(ctx)?;
-    let changed = execute(ctx, "UPDATE calls SET state = ?2, report = ?3, settled_at = ?4 WHERE id = ?1 AND state = 'running'", json!([id, state, params["report"], now()]))?;
+    let changed = execute(ctx, "UPDATE calls SET state = ?2, report = ?3, settled_at = ?4, tokens = ?5 WHERE id = ?1 AND state IN ('starting', 'running')", json!([id, state, params["report"], now(), params["tokens"].as_i64().unwrap_or(0).max(0)]))?;
     Ok(json!({ "settled": changed > 0 }))
 }
 
-/// The message of a group may go on: nobody has taken it, no agent of it works, and one answered.
-const READY: &str = "EXISTS (SELECT 1 FROM calls c WHERE c.group_id = ?1 AND c.state = 'reported')
-  AND NOT EXISTS (SELECT 1 FROM calls c WHERE c.group_id = ?1 AND (c.state = 'running' OR c.delivered_at IS NOT NULL))";
+/// The message of a group may go on: nobody has taken it, it was not held, no
+/// agent of it works, and one answered. The chat's own model hears of its calls
+/// also when none did, so that it knows why.
+const READY: &str = "EXISTS (SELECT 1 FROM calls c WHERE c.group_id = ?1 AND (c.state = 'reported' OR c.made_by = 'chat'))
+  AND NOT EXISTS (SELECT 1 FROM calls c WHERE c.group_id = ?1 AND (c.state IN ('requested', 'starting', 'running') OR c.held = 1 OR c.delivered_at IS NOT NULL))";
 
 /// Puts a message with its agents' reports last in the calling chat's queue and
 /// marks the calls as gone on, both or neither, once whichever page asks.
@@ -137,10 +152,141 @@ pub fn dismiss_calls(ctx: &Ctx, params: Value) -> R {
     migrate(ctx)?;
     let changed = execute(
         ctx,
-        "UPDATE calls SET delivered_at = ?2 WHERE group_id = ?1 AND delivered_at IS NULL AND NOT EXISTS (SELECT 1 FROM calls c WHERE c.group_id = ?1 AND c.state = 'running')",
+        "UPDATE calls SET delivered_at = ?2 WHERE group_id = ?1 AND delivered_at IS NULL AND NOT EXISTS (SELECT 1 FROM calls c WHERE c.group_id = ?1 AND c.state IN ('requested', 'starting', 'running'))",
         json!([group, now()]),
     )?;
     Ok(json!({ "dismissed": changed > 0 }))
+}
+
+fn refused(message: impl Into<String>) -> MethodError {
+    MethodError::coded("not_allowed", message.into())
+}
+
+/// The key a chat's own model names its chat with; made at the first ask.
+pub fn call_key(ctx: &Ctx, params: Value) -> R {
+    let id = text(&params, "id")?;
+    migrate(ctx)?;
+    execute(ctx, "UPDATE chats SET call_key = ?2 WHERE id = ?1 AND call_key IS NULL AND parent_chat_id IS NULL", json!([id, rp_applet_guest::uuid_v4()]))?;
+    let rows = query(ctx, "SELECT call_key FROM chats WHERE id = ?1 AND parent_chat_id IS NULL", json!([id]))?;
+    match rows.first().map(|row| &row["call_key"]) {
+        Some(Value::String(key)) => Ok(json!({ "key": key })),
+        _ => Err(MethodError::coded("not_found", "no such chat, or it is an agent's own")),
+    }
+}
+
+/// Whether the chat is that of an agent another chat called.
+pub fn is_called(ctx: &Ctx, id: &str) -> R<bool> {
+    migrate(ctx)?;
+    Ok(!query(ctx, "SELECT id FROM chats WHERE id = ?1 AND parent_chat_id IS NOT NULL", json!([id]))?.is_empty())
+}
+
+/// The chat's program is a new one: the next to use the chat's key is it.
+pub fn program_started(ctx: &Ctx, id: &str) -> R<()> {
+    migrate(ctx)?;
+    execute(ctx, "UPDATE chats SET call_conversation = NULL WHERE id = ?1", json!([id]))?;
+    Ok(())
+}
+
+/// The model of a chat calls agents. Only the program of that chat can: Core
+/// says which conversation calls, and the chat's key belongs to the first one
+/// that uses it. A page of the chat carries the calls out.
+pub fn call_agents(ctx: &Ctx, params: Value) -> R {
+    let conversation = match rp_applet_guest::caller() {
+        Some(caller) if caller.kind == "agent" => caller.agent.map(|agent| agent.conversation).filter(|id| !id.is_empty()),
+        _ => None,
+    }
+    .ok_or_else(|| refused("Only the agent of a chat can call other agents, from that chat."))?;
+    let key = text(&params, "key")?;
+    let calls = params["calls"].as_array().filter(|calls| !calls.is_empty()).ok_or_else(|| bad("calls is a list of {agent, request}"))?;
+    let mut wanted = Vec::new();
+    for call in calls {
+        let request = text(call, "request")?;
+        if request.len() > MAX_REQUEST {
+            return Err(bad("a request is at most 20,000 bytes; put long material in a file and name it"));
+        }
+        let agent = text(call, "agent")?.trim_start_matches('@').trim();
+        if wanted.iter().any(|(other, _): &(&str, &str)| other.eq_ignore_ascii_case(agent)) {
+            return Err(bad(&format!("{agent} is called twice; put both parts in one request")));
+        }
+        wanted.push((agent, request));
+    }
+    migrate(ctx)?;
+    let chat = query(ctx, "SELECT id, parent_chat_id, call_budget, COALESCE(person_at, 0) AS person_at FROM chats WHERE call_key = ?1", json!([key]))?;
+    let chat = chat.first().ok_or_else(|| refused("This key names no chat."))?;
+    if !chat["parent_chat_id"].is_null() {
+        return Err(refused("An agent that was called cannot call others. Say in your report what you need."));
+    }
+    let id = chat["id"].as_str().unwrap_or_default();
+    if execute(ctx, "UPDATE chats SET call_conversation = ?2 WHERE id = ?1 AND (call_conversation IS NULL OR call_conversation = ?2)", json!([id, conversation]))? == 0 {
+        return Err(refused("This key belongs to another chat."));
+    }
+    let count = |sql: &str, values: Value| -> R<i64> { Ok(query(ctx, sql, values)?.first().and_then(|row| row["n"].as_i64()).unwrap_or(0)) };
+    let working = count("SELECT COUNT(*) AS n FROM calls WHERE parent_chat_id = ?1 AND state IN ('requested', 'starting', 'running')", json!([id]))?;
+    if working as usize + wanted.len() > MAX_WORKING {
+        return Err(refused(format!("At most {MAX_WORKING} agents work for one chat at a time, and {working} work now. End your turn; their reports come to you.")));
+    }
+    let used = count("SELECT COALESCE(SUM(tokens), 0) AS n FROM calls WHERE parent_chat_id = ?1", json!([id]))?;
+    if used >= chat["call_budget"].as_i64().unwrap_or(0) {
+        return Err(refused("The agents of this chat have used the tokens they may. Tell the person: they can press Go on above the chat."));
+    }
+    let rounds = count("SELECT COUNT(DISTINCT group_id) AS n FROM calls WHERE parent_chat_id = ?1 AND made_by = 'chat' AND created_at > ?2", json!([id, chat["person_at"]]))?;
+    if rounds >= MAX_ROUNDS {
+        return Err(refused(format!("You have called agents {MAX_ROUNDS} times since the person last wrote. Tell the person where the work stands and ask how to go on.")));
+    }
+    let mut values = vec![json!(rp_applet_guest::uuid_v4()), json!(id), json!(now())];
+    let mut rows = Vec::new();
+    for (agent, request) in &wanted {
+        values.extend([json!(format!("call-{}", rp_applet_guest::uuid_v4())), json!(agent), json!(request)]);
+        let at = values.len();
+        rows.push(format!("(?{}, ?1, ?2, '', '', 'requested', ?3, 'chat', ?{}, ?{})", at - 2, at - 1, at));
+    }
+    execute(ctx, &format!("INSERT INTO calls (id, group_id, parent_chat_id, chat_id, text, state, created_at, made_by, agent, request) VALUES {}", rows.join(", ")), Value::Array(values))?;
+    // The page looks when the chat's turn ends as well, so a lost event only delays it.
+    let _ = ctx.op("eventEmit", json!({ "name": CALLS_EVENT, "payload": { "resourceId": ctx.resource_id } }));
+    Ok(json!({ "called": wanted.iter().map(|(agent, _)| agent).collect::<Vec<_>>(), "next": "They work now. Tell the person in a sentence what you asked for and end your turn. Their reports come to you as the next message; do not wait or ask for them." }))
+}
+
+/// One page takes a call the chat's model made, to start it.
+pub fn claim_call(ctx: &Ctx, params: Value) -> R {
+    let id = text(&params, "id")?;
+    migrate(ctx)?;
+    let at = now();
+    let changed = execute(ctx, "UPDATE calls SET state = 'starting', claimed_at = ?2 WHERE id = ?1 AND held = 0 AND (state = 'requested' OR (state = 'starting' AND claimed_at < ?3))", json!([id, at, at - CLAIM_MS]))?;
+    Ok(json!({ "claimed": changed > 0 }))
+}
+
+/// The taken call goes to the agent's chat `chatId`. False when it was stopped meanwhile.
+pub fn start_call(ctx: &Ctx, params: Value) -> R {
+    let id = text(&params, "id")?;
+    migrate(ctx)?;
+    let changed = execute(ctx, "UPDATE calls SET state = 'running', chat_id = ?2, claimed_at = ?3 WHERE id = ?1 AND state = 'starting' AND held = 0", json!([id, text(&params, "chatId")?, now()]))?;
+    Ok(json!({ "started": changed > 0 }))
+}
+
+/// Stop all: nothing of this chat's calls goes on, and requests that still wait
+/// for an agent's turn are taken back. The page ends the turns that run.
+pub fn stop_calls(ctx: &Ctx, params: Value) -> R {
+    let id = text(&params, "id")?;
+    migrate(ctx)?;
+    ctx.op(
+        "resourceDb.batch",
+        json!({ "database": crate::DB, "statements": [
+            { "sql": "DELETE FROM queue WHERE state = 'queued' AND EXISTS (SELECT 1 FROM calls c WHERE c.parent_chat_id = ?1 AND c.delivered_at IS NULL AND c.chat_id = queue.chat_id AND instr(queue.payload, c.id) > 0)", "params": [id] },
+            { "sql": "UPDATE calls SET held = 1, state = CASE WHEN state IN ('requested', 'starting', 'running') THEN 'stopped' ELSE state END, report = CASE WHEN state IN ('requested', 'starting', 'running') THEN 'You stopped it.' ELSE report END, settled_at = COALESCE(settled_at, ?2) WHERE parent_chat_id = ?1 AND delivered_at IS NULL", "params": [id, now()] },
+        ] }),
+    )?;
+    Ok(json!({ "ok": true }))
+}
+
+/// The person lets the agents of a chat use more: as much again over what they have used.
+pub fn allow_more(ctx: &Ctx, params: Value) -> R {
+    if rp_applet_guest::caller().is_some_and(|caller| caller.kind == "agent") {
+        return Err(refused("Only a person lets agents use more."));
+    }
+    let id = text(&params, "id")?;
+    migrate(ctx)?;
+    execute(ctx, "UPDATE chats SET call_budget = MAX(call_budget, (SELECT COALESCE(SUM(tokens), 0) FROM calls WHERE parent_chat_id = ?1)) + ?2 WHERE id = ?1", json!([id, MORE_TOKENS]))?;
+    Ok(json!({ "ok": true }))
 }
 
 /// A deleted chat calls no one and answers no one; its agents' chats stay, on their own.

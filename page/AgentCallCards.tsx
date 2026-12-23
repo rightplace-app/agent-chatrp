@@ -2,7 +2,7 @@
 import { createContext, useContext, useState, type ReactNode } from "react";
 import { Button } from "@rightplace/ui";
 import { ChevronRight, X } from "lucide-react";
-import type { AgentCall, AgentProfile, CallState, Report } from "./acp/calls.js";
+import { goesOn, isOpen, type AgentCall, type AgentProfile, type CallState, type Report } from "./acp/calls.js";
 import type { PermissionAsk, SessionState } from "./acp/session.js";
 import { PermissionCard } from "./PermissionCard.js";
 import { Spinner } from "./Spinner.js";
@@ -30,10 +30,11 @@ export function AgentFace({ profile, size = 20 }: { profile: Pick<AgentProfile, 
   );
 }
 
-const SAYS: Record<CallState, string> = { running: "Working", reported: "Reported", failed: "Did not finish", stopped: "Stopped" };
+const SAYS: Record<CallState, string> = { requested: "Starting", starting: "Starting", running: "Working", reported: "Reported", failed: "Did not finish", stopped: "Stopped" };
 
 /** What a called agent does now, in words, from its chat. */
 export function callStatus(call: Pick<AgentCall, "state">, state: SessionState | undefined): { text: string; tone: "run" | "wait" | "ok" | "bad" } {
+  if (call.state === "requested" || call.state === "starting") return { text: SAYS[call.state], tone: "run" };
   if (call.state !== "running") return { text: SAYS[call.state], tone: call.state === "reported" ? "ok" : "bad" };
   if (state?.permissions.length) return { text: "Waiting for you", tone: "wait" };
   if (state?.phase === "auth") return { text: "Sign-in needed", tone: "wait" };
@@ -96,20 +97,22 @@ function Fold({ children }: { children: ReactNode }) {
 /** A message whose agents still work, or that nobody answered: it has not gone on yet. */
 export function PendingCalls({ group, states, onDismiss }: { group: AgentCall[]; states: Record<string, SessionState>; onDismiss: () => void }) {
   const view = useContext(CallsContext);
-  const over = group.every((c) => c.state !== "running");
+  const over = !group.some(isOpen);
+  const { groupId, text } = group[0]!;
   return (
-    <div className="comp-agent-calls comp-agent-calls--pending" data-rp-id={group[0]!.groupId} data-rp-type="agent-chat.message" data-rp-label={group[0]!.text.slice(0, 80)}>
-      <div className="flex justify-end"><div className="comp-agent-chat-item__text max-w-[80%] whitespace-pre-wrap wrap-anywhere rounded-2xl bg-foreground/5 px-3.5 py-2">{group[0]!.text}</div></div>
+    <div className="comp-agent-calls comp-agent-calls--pending" data-rp-id={groupId} data-rp-type="agent-chat.message" data-rp-label={(text || "Agents called by this chat").slice(0, 80)}>
+      {text && <div className="flex justify-end"><div className="comp-agent-chat-item__text max-w-[80%] whitespace-pre-wrap wrap-anywhere rounded-2xl bg-foreground/5 px-3.5 py-2">{text}</div></div>}
       <div className="mt-3 flex flex-col gap-2">
         {group.map((c) => (
-          <Card key={c.id} chatId={c.chatId} name={view.profile(c.chatId)?.name ?? "Agent"} status={<Status {...callStatus(c, states[c.chatId])} />}>
-            {c.state !== "running" && c.report && <p className="comp-agent-call__report mt-2 line-clamp-4 whitespace-pre-wrap wrap-anywhere opacity-80">{c.report}</p>}
+          <Card key={c.id} chatId={c.chatId} name={view.profile(c.chatId)?.name ?? c.agent ?? "Agent"} status={<Status {...callStatus(c, states[c.chatId])} />}>
+            {c.request && <p className="comp-agent-call__request mt-1 line-clamp-3 whitespace-pre-wrap wrap-anywhere opacity-70">{c.request}</p>}
+            {!isOpen(c) && c.report && <p className="comp-agent-call__report mt-2 line-clamp-4 whitespace-pre-wrap wrap-anywhere opacity-80">{c.report}</p>}
           </Card>
         ))}
       </div>
-      {over && !group.some((c) => c.state === "reported") && (
+      {over && !goesOn(group) && (
         <div className="comp-agent-calls__over mt-2 flex items-center gap-2">
-          <span className="opacity-70">No agent answered, so nothing was sent on.</span>
+          <span className="opacity-70">{group.some((c) => c.held) ? "You stopped the agents, so nothing was sent on." : "No agent answered, so nothing was sent on."}</span>
           <Button variant="ghost" size="sm" onClick={onDismiss}><X />Dismiss</Button>
         </div>
       )}
@@ -117,27 +120,45 @@ export function PendingCalls({ group, states, onDismiss }: { group: AgentCall[];
   );
 }
 
-export interface ChatAgent { chatId: string; profile: AgentProfile; call: AgentCall | undefined; state: SessionState | undefined }
+export interface ChatAgent { chatId: string; profile: AgentProfile; call: AgentCall | undefined; state: SessionState | undefined; used: number }
+/** What all agents of a chat used of the tokens they may. */
+export interface AgentUse { used: number; budget: number }
+
+const tokensText = (n: number) => (n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1).replace(/\.0$/, "")}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n));
+/** What an agent's chat cost so far, where its provider says so. */
+const costText = (cost: { amount: number; currency: string } | undefined) => (cost && cost.amount > 0 ? `, ${cost.currency === "USD" ? "$" : `${cost.currency} `}${cost.amount.toFixed(2)}` : "");
 
 /** The agents of this chat at its top: who, how many wait for the person, and their requests, answered here. */
-export function AgentStrip({ agents, onAnswer, onStop }: {
+export function AgentStrip({ agents, use, turn, onAnswer, onStop, onMore }: {
   agents: ChatAgent[];
+  use: AgentUse | null;
+  /** The chat's own model works. */
+  turn: boolean;
   onAnswer: (chatId: string, ask: PermissionAsk, optionId: string) => void;
-  onStop: (chatIds: string[]) => void;
+  onStop: () => void;
+  onMore: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const view = useContext(CallsContext);
   if (!agents.length) return null;
   const asking = agents.filter((a) => a.state?.permissions.length);
-  const working = agents.filter((a) => a.call?.state === "running" || a.state?.phase === "turn");
+  const working = agents.filter((a) => a.call || a.state?.phase === "turn");
+  const spent = use !== null && use.used >= use.budget;
   return (
     <div className="comp-agent-strip flex max-h-[50%] shrink-0 flex-col border-b border-border/40">
       <button type="button" className="comp-agent-strip__bar flex w-full shrink-0 items-center gap-2 px-4 py-1.5 text-left hover:bg-foreground/5" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
         <span className="flex shrink-0 -space-x-1">{agents.slice(0, 5).map((a) => <AgentFace key={a.chatId} profile={a.profile} />)}</span>
         <span className="min-w-0 truncate">{agents.length === 1 ? agents[0]!.profile.name : `${agents.length} agents`}{working.length ? `, ${working.length} working` : ""}</span>
+        {use && use.used > 0 && <span className={`comp-agent-strip__use min-w-0 shrink truncate ${spent ? "font-medium text-amber-600 dark:text-amber-400" : "opacity-70"}`} title="Tokens the agents of this chat used, as their providers say, and what they may use">{tokensText(use.used)} of {tokensText(use.budget)} tokens</span>}
         {asking.length > 0 && <span className="comp-agent-strip__waiting ml-auto shrink-0 font-medium text-amber-600 dark:text-amber-400">{asking.length} waiting for you</span>}
         <ChevronRight size={14} className={`shrink-0 opacity-70 ${asking.length ? "" : "ml-auto"} ${open ? "rotate-90" : ""}`} />
       </button>
+      {spent && (
+        <div className="comp-agent-strip__budget flex flex-wrap items-center gap-2 px-4 pb-2">
+          <span className="min-w-0">This chat&apos;s model cannot call more agents: they used the tokens they may.</span>
+          <Button variant="outline" size="sm" onClick={onMore}>Go on</Button>
+        </div>
+      )}
       {(open || asking.length > 0) && (
         <div className="comp-agent-strip__body flex flex-col gap-2 overflow-y-auto px-4 pb-3">
           {asking.flatMap((a) => a.state!.permissions.map((ask) => (
@@ -148,12 +169,12 @@ export function AgentStrip({ agents, onAnswer, onStop }: {
               data-rp-id={a.chatId} data-rp-type="agent-chat.called-agent" data-rp-label={a.profile.name} onClick={() => view.open(a.chatId)?.()}>
               <AgentFace profile={a.profile} />
               <span className="min-w-0 truncate">{a.profile.name}</span>
-              {a.state && <span className="min-w-0 truncate opacity-70">{a.state.transcript.usage ? `${Math.round(a.state.transcript.usage.used / 1000)}k tokens` : ""}</span>}
+              {a.used > 0 && <span className="min-w-0 truncate opacity-70">{tokensText(a.used)} tokens{costText(a.state?.transcript.usage?.cost)}</span>}
               <span className="ml-auto" />
               {a.call ? <Status {...callStatus(a.call, a.state)} /> : <span className="opacity-70">{a.state?.phase === "turn" ? "Working" : "Idle"}</span>}
             </button>
           ))}
-          {open && working.length > 0 && <Button variant="outline" size="sm" className="self-end text-destructive" onClick={() => onStop(working.map((a) => a.chatId))}>Stop {working.length > 1 ? "all" : working[0]!.profile.name}</Button>}
+          {open && (working.length > 0 || turn) && <Button variant="outline" size="sm" className="self-end text-destructive" title="Ends the agents and this chat's own turn. Nothing they found is sent on." onClick={onStop}>Stop all</Button>}
         </div>
       )}
     </div>

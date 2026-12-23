@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } fr
 import { ArrowUp, GripVertical, Paperclip, Pencil, X } from "lucide-react";
 import { Button } from "@rightplace/ui";
 import { pauseText, type QueueRow, type QueueView } from "./acp/queue.js";
+import { plainPrompt, splitReports } from "./acp/calls.js";
 import { Spinner } from "./Spinner.js";
 
 export interface QueueListProps {
@@ -17,8 +18,8 @@ export interface QueueListProps {
   onEdit: (row: QueueRow, text: string) => void;
 }
 
-/** What the person wrote, without the context lines before it. */
-const written = (row: QueueRow) => row.message.typed ?? row.message.text;
+/** What the person wrote, without the context lines before it or the agents' reports after it. */
+const written = (row: QueueRow) => plainPrompt(row.message.typed ?? row.message.text);
 const labelOf = (row: QueueRow) =>
   written(row).split("\n").find((line) => line.trim())?.trim()
   || row.message.attachments?.map((a) => a.name).join(", ")
@@ -116,8 +117,8 @@ export function QueueList({ view, turn, onResume, onSendNow, onRemove, onMove, o
               {files > 0 && <span className="comp-agent-chat-queue__files flex shrink-0 items-center gap-0.5 opacity-70" title={`${files} attached`}><Paperclip size={12} />{files}</span>}
               {sending ? <span className="comp-agent-chat-queue__state shrink-0 px-1 opacity-70">Sending</span> : editing?.id !== row.id && (
                 <>
-                  <button type="button" className={`comp-agent-chat-queue__edit-button ${icon}`} aria-label="Edit" title="Edit"
-                    onClick={() => { setEditing({ id: row.id, text: written(row) }); onEditing(row.id); }}><Pencil size={13} /></button>
+                  {!splitReports(row.message.text) && <button type="button" className={`comp-agent-chat-queue__edit-button ${icon}`} aria-label="Edit" title="Edit"
+                    onClick={() => { setEditing({ id: row.id, text: written(row) }); onEditing(row.id); }}><Pencil size={13} /></button>}
                   <button type="button" className={`comp-agent-chat-queue__send ${icon}`} aria-label={turn ? "Stop and send" : "Send now"} title={turn ? "Stop the running turn and send this now" : "Send now"}
                     onClick={() => onSendNow(row.id)}><ArrowUp size={14} /></button>
                   <button type="button" className={`comp-agent-chat-queue__remove ${icon}`} aria-label="Remove" title="Remove"

@@ -23,6 +23,12 @@ interface OpenRequest { method: string; params: Json }
 /** A response the page's own request may be waiting for. */
 export interface Settled { id: number | string; result?: unknown; error?: RpcError }
 
+/** The tokens of a turn, from its answer's `usage`; without those read again from the provider's cache, which every step repeats. */
+function turnTokens(usage: unknown): number {
+  const { totalTokens, cachedReadTokens } = (usage ?? {}) as Record<string, unknown>;
+  return Math.max(0, Math.round((Number(totalTokens) || 0) - (Number(cachedReadTokens) || 0)));
+}
+
 export class ChatLog {
   /** The last entry folded. */
   seq = 0;
@@ -31,8 +37,8 @@ export class ChatLog {
   /** The entry and the time of the latest process start. */
   startSeq = 0;
   startedAt = 0;
-  /** How the last turn ended: the provider's stop reason, or `failed`. */
-  turnEnd: { seq: number; outcome: string } | null = null;
+  /** How the last turn ended: the provider's stop reason, or `failed`; and the tokens it says it used. */
+  turnEnd: { seq: number; outcome: string; tokens: number } | null = null;
   /** The entry of the last prompt written. */
   lastPromptSeq = 0;
   /** The entry of every prompt written, by request id. */
@@ -141,7 +147,7 @@ export class ChatLog {
     this.requests.clear();
     this.permissions = [];
     this.unknownRequests = [];
-    if (midTurn) this.turnEnd = { seq: this.seq, outcome: "failed" };
+    if (midTurn) this.turnEnd = { seq: this.seq, outcome: "failed", tokens: 0 };
     if (midTurn) this.update((t) => addNotice(t, "The agent stopped before it finished.", "error"));
     else if (status === "failed" && this.opening === "opened") this.update((t) => addNotice(t, "The agent stopped.", "error"));
   }
@@ -208,8 +214,8 @@ export class ChatLog {
     this.requests.delete(String(id));
     const error = message.error ? (message.error as RpcError) : undefined;
     if (request?.method === "session/prompt") {
-      const reason = (message.result as Json | null | undefined)?.stopReason;
-      this.turnEnd = { seq, outcome: error ? "failed" : typeof reason === "string" ? reason : "end_turn" };
+      const result = message.result as Json | null | undefined;
+      this.turnEnd = { seq, outcome: error ? "failed" : typeof result?.stopReason === "string" ? result.stopReason : "end_turn", tokens: turnTokens(result?.usage) };
     }
     if (request) this.answered(request, message.result as Json | null | undefined, error);
     return { id, result: message.result, error };

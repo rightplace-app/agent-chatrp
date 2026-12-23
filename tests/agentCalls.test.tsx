@@ -3,6 +3,8 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { AppletCtx } from "@rightplace/applet-sdk/v2";
+import { QueueList } from "../page/Queue.js";
+import { reportMessage } from "../page/acp/calls.js";
 
 vi.mock("../page/Composer.js", () => ({
   Elapsed: () => null,
@@ -24,6 +26,13 @@ function core(answer: (agentId: string, text: string, message: Json, emit: (line
     { resourceId: "a-noor", name: "Noor", role: null, color: "#db2777", provider: "opencode", model: null, mode: null, worktree: false, instructions: "", notes: [], skills: [], deviceNotes: [] },
     { resourceId: "a-new", name: "Newbie", role: null, color: "#000000", provider: null, model: null, mode: null, worktree: false, instructions: "", notes: [], skills: [], deviceNotes: [] },
   ];
+  const budget = { may: 2_000_000 };
+  /** The chat's own model calls agents, as the backend writes it down. */
+  const modelCalls = (key: string, wanted: [string, string][]) => {
+    const groupId = `g-${calls.length}`;
+    for (const [agent, request] of wanted) calls.push({ id: `m-${calls.length}`, groupId, parentChatId: key.replace(/^key-/, ""), chatId: "", text: "", state: "requested", report: null, createdAt: Date.now(), madeBy: "chat", agent, request });
+    tell(`${A}calls`, {});
+  };
   const runs = new Map<string, { agentId: string; running: boolean; entries: Json[] }>();
   const listeners = new Set<{ event: string; handler: (p: unknown) => void }>();
   const tell = (event: string, payload: object) => { for (const l of [...listeners]) if (l.event === event) l.handler(payload); };
@@ -44,12 +53,17 @@ function core(answer: (agentId: string, text: string, message: Json, emit: (line
     listSavedAgents: () => ({ available: true, agents }),
     getSavedAgent: ({ agent }) => agents.find((a) => a.resourceId === agent),
     noteForAgent: (p) => { notes.push(p); return {}; },
-    listCalls: () => ({ calls: calls.filter((c) => !c.delivered).map((c) => ({ ...c })) }),
+    listCalls: () => ({ calls: calls.filter((c) => !c.delivered).map((c) => ({ ...c })), used: calls.filter((c) => c.tokens).map((c) => ({ id: c.parentChatId, chatId: c.chatId, used: c.tokens, budget: budget.may })) }),
+    callKey: ({ id }) => ({ key: `key-${id}` }),
+    claimCall: ({ id }) => { const c = calls.find((x) => x.id === id)!; if (c.state !== "requested") return { claimed: false }; Object.assign(c, { state: "starting", claimedAt: Date.now() }); return { claimed: true }; },
+    startCall: ({ id, chatId }) => { const c = calls.find((x) => x.id === id)!; if (c.state !== "starting") return { started: false }; Object.assign(c, { state: "running", chatId, claimedAt: Date.now() }); return { started: true }; },
+    stopCalls: ({ id }) => { for (const c of calls) if (c.parentChatId === id && !c.delivered) { c.held = true; if (["requested", "starting", "running"].includes(c.state)) Object.assign(c, { state: "stopped", report: "You stopped it." }); } return { ok: true }; },
+    allowMore: () => { budget.may += 2_000_000; return { ok: true }; },
     addCalls: (p) => { for (const c of p.calls) calls.push({ ...c, groupId: p.groupId, parentChatId: p.parentChatId, text: p.text, state: "running", report: null, createdAt: Date.now() }); return {}; },
-    settleCall: ({ id, state, report }) => { const c = calls.find((x) => x.id === id)!; if (c.state !== "running") return { settled: false }; Object.assign(c, { state, report }); return { settled: true }; },
+    settleCall: ({ id, state, report, tokens }) => { const c = calls.find((x) => x.id === id)!; if (!["starting", "running"].includes(c.state)) return { settled: false }; Object.assign(c, { state, report, tokens }); return { settled: true }; },
     sendReports: ({ groupId, queuedId, message }) => {
       const g = group(groupId);
-      if (g.some((c) => c.state === "running" || c.delivered) || !g.some((c) => c.state === "reported")) return { sent: false };
+      if (g.some((c) => ["requested", "starting", "running"].includes(c.state) || c.held || c.delivered) || !g.some((c) => c.state === "reported" || c.madeBy === "chat")) return { sent: false };
       for (const c of g) c.delivered = true;
       queue.push({ id: queuedId, chatId: g[0]!.parentChatId, state: "queued", message, createdAt: Date.now() });
       return { sent: true };
@@ -83,10 +97,10 @@ function core(answer: (agentId: string, text: string, message: Json, emit: (line
       return {};
     },
   };
-  const finish = (key: string, id: number, words: string, stopReason = "end_turn") => {
+  const finish = (key: string, id: number, words: string, stopReason = "end_turn", usage?: Json) => {
     const emit = out(key);
     if (words) emit({ jsonrpc: "2.0", method: "session/update", params: { sessionId: `s-${key}`, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: words } } } });
-    emit({ jsonrpc: "2.0", id, result: { stopReason } });
+    emit({ jsonrpc: "2.0", id, result: { stopReason, ...(usage ? { usage } : {}) } });
   };
   const seeds: Json[] = [];
   const ctx = (state: Json = {}) => ({
@@ -98,7 +112,7 @@ function core(answer: (agentId: string, text: string, message: Json, emit: (line
       viewState: { get: async (k: string) => state[k] ?? null, set: async (k: string, v: unknown) => { state[k] = v; }, delete: async (k: string) => { delete state[k]; } },
     },
   }) as unknown as AppletCtx;
-  return { ctx, chats, calls, queue, notes, prompts, opened, agents, finish, runs, chosen, seeds };
+  return { ctx, budget, modelCalls, chats, calls, queue, notes, prompts, opened, agents, finish, runs, chosen, seeds };
 }
 
 const write = async (text: string, page: HTMLElement = document.body) => {
@@ -235,3 +249,85 @@ it("an agent's page opens one of its chats here, also when this page is already 
   c.seeds.push({ chatId: c.chats.find((x) => x.profile)!.id });
   await waitFor(() => expect(screen.getByText("Instructions given to this agent")).toBeTruthy(), { timeout: 4000 });
 }, 20_000);
+
+const GUIDE = /^<agent-guide>[\s\S]*"key":"(key-[^"]+)"[\s\S]*<\/agent-guide>\n\n/;
+
+it("a chat's own model is told how to call agents where they are spoken of, calls them, and goes on from the reports", async () => {
+  const c = core((agentId, text, message) => {
+    const key = GUIDE.exec(text)?.[1];
+    if (key) c.modelCalls(key, [["kai", "Build the form"], ["Nobody", "x"]]);
+    if (agentId === "antigravity") { setTimeout(() => c.finish(c.prompts.find((p) => p.agentId === "antigravity")!.key, message.id, "Built it.", "end_turn", { totalTokens: 2_500_000, cachedReadTokens: 400_000 })); return null; }
+    return text.startsWith("<agent-reports>") ? "Kai built it." : key ? "I asked Kai." : "Hello.";
+  });
+  render(<AgentChatApp ctx={c.ctx()} />);
+  await ready();
+  await write("hello");
+  await waitFor(() => expect(screen.getByText("Hello.")).toBeTruthy());
+  expect(c.prompts[0]!.text).toBe("hello");
+  await write("have Kai build the form");
+  await waitFor(() => expect(screen.getByText("Kai built it.")).toBeTruthy(), { timeout: 5000 });
+  const own = c.prompts.filter((p) => p.agentId === "claude-code");
+  expect(own[1]!.text).toMatch(GUIDE);
+  expect(own[1]!.text).toMatch(/have Kai build the form$/);
+  expect(own).toHaveLength(3);
+  expect(own[2]!.text).toContain('<report agent="Kai"');
+  expect(own[2]!.text).toContain("There is no agent named Nobody. The agents here: Kai, Noor, Newbie.");
+  const kai = c.prompts.filter((p) => p.agentId === "antigravity");
+  expect(kai).toHaveLength(1);
+  expect(kai[0]!.text).toContain("Build the form\n</agent-request>");
+  expect(kai[0]!.text).not.toContain("<agent-guide>");
+  expect(document.body.textContent).not.toContain("<agent-");
+  // What it used, without what the provider read again from its cache, is over what the agents may use.
+  await waitFor(() => expect(screen.getByText("2.1M of 2M tokens")).toBeTruthy());
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Go on" })); });
+  await waitFor(() => expect(screen.getByText("2.1M of 4M tokens")).toBeTruthy());
+  // Told once: the next message about agents goes out without the guide.
+  await write("thank Kai");
+  await waitFor(() => expect(c.prompts.filter((p) => p.agentId === "claude-code")).toHaveLength(4));
+  expect(c.prompts.at(-1)!.text).toBe("thank Kai");
+}, 20_000);
+
+it("Stop all ends the agents and the chat's own turn, and nothing goes on", async () => {
+  const c = core((agentId, text) => {
+    const key = GUIDE.exec(text)?.[1];
+    if (key) c.modelCalls(key, [["Kai", "Build"], ["Noor", "Review"]]);
+    return null;
+  });
+  render(<AgentChatApp ctx={c.ctx()} />);
+  await ready();
+  await write("let the agents do it");
+  await waitFor(() => expect(c.prompts).toHaveLength(3), { timeout: 5000 });
+  await act(async () => { fireEvent.click(screen.getByText(/2 agents, 2 working/)); });
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Stop all" })); });
+  await waitFor(() => expect(screen.getByText("You stopped the agents, so nothing was sent on.")).toBeTruthy());
+  const cancelled = [...c.runs.values()].filter((run) => run.entries.some((e) => e.dir === "in" && e.text.includes("session/cancel")));
+  expect(cancelled).toHaveLength(3);
+  for (const p of c.prompts) c.finish(p.key, JSON.parse(c.runs.get(p.key)!.entries.find((e) => e.text.includes("session/prompt"))!.text).id, "", "cancelled");
+  await act(async () => { await new Promise((r) => setTimeout(r, 300)); });
+  expect(c.prompts).toHaveLength(3);
+}, 20_000);
+
+it("two windows start a call of the chat's model once", async () => {
+  const c = core((agentId, text) => {
+    const key = GUIDE.exec(text)?.[1];
+    if (key) c.modelCalls(key, [["Kai", "Build"]]);
+    return agentId === "antigravity" ? "Built." : "ok";
+  });
+  const one = render(<AgentChatApp ctx={c.ctx()} />).container, two = render(<AgentChatApp ctx={c.ctx()} />).container;
+  await ready(one); await ready(two);
+  await write("ask Kai", one);
+  await waitFor(() => expect(c.prompts.filter((p) => p.agentId === "claude-code")).toHaveLength(2), { timeout: 8000 });
+  await act(async () => { await new Promise((r) => setTimeout(r, 500)); });
+  expect(c.prompts.filter((p) => p.agentId === "antigravity")).toHaveLength(1);
+  expect(c.prompts.filter((p) => p.agentId === "claude-code")).toHaveLength(2);
+}, 20_000);
+
+it("reports that wait show by their words, and are not edited", () => {
+  const row = (id: string, text: string) => ({ id, state: "queued" as const, message: { text, typed: text }, claimedAt: null, requestId: null, startSeq: null, createdAt: 1 });
+  const report = [{ name: "Kai", chatId: "k", state: "reported" as const, text: "Done" }];
+  const none = () => {};
+  render(<QueueList view={{ rows: [row("1", reportMessage("", report)), row("2", reportMessage("@Kai build it", report)), row("3", "my own")], paused: "waiting" }} turn={false}
+    onResume={none} onSendNow={none} onRemove={none} onMove={none} onEditing={none} onEdit={none} />);
+  expect(screen.getAllByRole("listitem").map((el) => el.getAttribute("data-rp-label"))).toEqual(["Reports from Kai", "@Kai build it", "my own"]);
+  expect(screen.getAllByRole("button", { name: "Edit" })).toHaveLength(1);
+});

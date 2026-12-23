@@ -30,7 +30,7 @@ import type { ContextDropTarget } from "./acp/contextChips.js";
 import { AgentTip, MentionsContext, type MentionedAgent } from "./AgentMentions.js";
 import { AgentFace, AgentStrip, CallsContext, LooksContext, PendingCalls, type AgentLook, type CallsView, type ChatAgent } from "./AgentCallCards.js";
 import { calledAs, profileOf, useAgentCalls, type CallChat, type Prepared, type SavedAgentRow } from "./useAgentCalls.js";
-import { groupsOf, type AgentProfile } from "./acp/calls.js";
+import { groupsOf, isOpen, type AgentProfile } from "./acp/calls.js";
 import type { SavedAgent } from "./acp/identity.js";
 import { agentIcon, usePortraitIcons } from "./agentIcon.js";
 import { agentDrop, type AgentDrop } from "./agentDrop.js";
@@ -525,7 +525,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
   }, [call, startSession]);
   const listenCalls = useCallback((event: string, handler: () => void) => ctx.sdk.events.listen(event, handler), [ctx]);
   const agentCalls = useAgentCalls({
-    call, wide, emit: host.emit, listen: listenCalls, projectId: ctx.projectId ?? null,
+    call, wide, emit: host.emit, listen: listenCalls, projectId: ctx.projectId ?? null, resourceId: resourceId ?? "",
     providers: agents, providersUnknown: agentsError !== null, chats, chatsLoaded, states, queueViews,
     session: (id) => sessions.current.get(id), queue: (id) => queues.current.get(id),
     run: runChat, createChat, onError: (cause) => setError(messageOf(cause)),
@@ -610,12 +610,12 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
   // A chat's time moves only on activity: the person sends a message, or a
   // turn of its provider ends. Opening a chat marks it seen without moving it.
   // A chat is unread when its last activity is later than when it was seen.
-  const touch = useCallback((id: string, seen: boolean) => {
+  const touch = useCallback((id: string, seen: boolean, person = false) => {
     const chat = chatsRef.current.find((c) => c.id === id);
     if (!chat) return;
     const at = Date.now();
     setChats((prev) => [{ ...chat, lastUsedAt: at, seenAt: seen ? at : chat.seenAt }, ...prev.filter((c) => c.id !== id)]);
-    void call("saveChat", { chat: { id, agentId: chat.agentId, touch: true, seen } }).catch(() => {});
+    void call("saveChat", { chat: { id, agentId: chat.agentId, touch: true, seen, ...(person ? { person } : {}) } }).catch(() => {});
   }, [call]);
   const markSeen = useCallback((id: string) => {
     const chat = chatsRef.current.find((c) => c.id === id);
@@ -996,8 +996,10 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
   const bodyRef = useRef<HTMLDivElement>(null);
   const mentioned = useMemo<MentionedAgent[]>(() => agentCalls.saved.map((a) => ({ ...a, providerName: agents?.find((p) => p.id === a.provider)?.name ?? null })), [agentCalls.saved, agents]);
   const chatAgents: ChatAgent[] = chat ? (childrenOf.get(chat.id) ?? []).filter((c) => c.profile).map((c) => ({
-    chatId: c.id, profile: c.profile!, state: states[c.id], call: agentCalls.calls.filter((x) => x.chatId === c.id && x.state === "running").pop(),
+    chatId: c.id, profile: c.profile!, state: states[c.id], call: agentCalls.calls.filter((x) => x.chatId === c.id && isOpen(x)).pop(),
+    used: agentCalls.used.find((u) => u.id === chat.id && u.chatId === c.id)?.used ?? 0,
   })) : [];
+  const usedHere = chat ? agentCalls.used.filter((u) => u.id === chat.id) : [];
   const pending = chat ? groupsOf(agentCalls.calls.filter((c) => c.parentChatId === chat.id)) : [];
   const parentChat = chat?.parentChatId ? chats.find((c) => c.id === chat.parentChatId) : undefined;
   const chapters = useChapters(viewState, chat ? chat.id : null);
@@ -1103,9 +1105,11 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
         <div ref={bodyRef} className="comp-agent-chat-app__body relative flex min-h-0 flex-1" style={chatStyle(appearance)}>
         <div className="comp-agent-chat-app__content flex min-h-0 min-w-0 flex-1 flex-col">
         {error && <p className="comp-agent-chat-app__error px-4 py-2 wrap-anywhere text-destructive" role="alert">{error}</p>}
-        <AgentStrip agents={chatAgents}
+        <AgentStrip agents={chatAgents} turn={current?.phase === "turn"}
+          use={usedHere.length ? { used: usedHere.reduce((sum, u) => sum + u.used, 0), budget: usedHere[0]!.budget } : null}
+          onMore={() => { if (chat) void agentCalls.allowMore(chat.id).catch((cause) => setError(messageOf(cause))); }}
           onAnswer={(id, ask, optionId) => sessions.current.get(id)?.answerPermission(ask.id, optionId)}
-          onStop={(ids) => { for (const id of ids) void queues.current.get(id)?.stop().catch((cause) => setError(messageOf(cause))); }} />
+          onStop={() => { if (chat) void agentCalls.stopAll(chat.id).catch((cause) => setError(messageOf(cause))); }} />
         {selected && session && current ? (
           <ChatView
             session={session} state={current} dropContext={dropContext} nativeDrops={nativeDrops}
@@ -1113,7 +1117,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
             agents={agents ?? []}
             openLink={openLink}
             resolveImage={resolveImage}
-            onSend={(t, mentions, attachments, typed) => { sendInChat(session.key, t, mentions, attachments, typed); touch(session.key, true); }}
+            onSend={(t, mentions, attachments, typed) => { sendInChat(session.key, t, mentions, attachments, typed); touch(session.key, true, true); }}
             savedAgents={chat?.parentChatId ? undefined : agentCalls.saved} dropAgent={chat?.parentChatId ? undefined : dropAgent}
             pending={pending.length > 0 ? pending.map((group) => <PendingCalls key={group[0]!.groupId} group={group} states={states} onDismiss={() => agentCalls.dismiss(group[0]!.groupId)} />) : undefined}
             git={git.state} onReview={review}

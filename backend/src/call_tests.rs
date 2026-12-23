@@ -1,10 +1,16 @@
 //! The rules of `calls.rs` against real SQLite.
 use super::*;
-use rp_applet_guest::testing::set_op_handler;
+use rp_applet_guest::testing::{set_caller, set_op_handler};
+use rp_applet_guest::{Caller, CallerAgent};
 use rusqlite::{params_from_iter, types::Value as Sql, Connection};
 
 fn ctx() -> Ctx {
     Ctx { applet_id: APPLET_ID.into(), resource_id: Some("r-1".into()) }
+}
+
+std::thread_local! {
+    static STARTS: std::cell::RefCell<Vec<Value>> = const { std::cell::RefCell::new(Vec::new()) };
+    static OLD_CORE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 fn serve() {
@@ -20,6 +26,15 @@ fn serve() {
         }).collect::<Vec<_>>());
         let values = || values_of(&params["params"]);
         Ok(match name {
+            "eventEmit" => json!(null),
+            "agents.mcpServers" => json!({ "servers": [{ "id": "rightplace", "defaultOn": true }] }),
+            "agents.start" => {
+                STARTS.with(|starts| starts.borrow_mut().push(params.clone()));
+                if OLD_CORE.with(std::cell::Cell::get) && params.get("memorySilos").is_some() {
+                    return Err(("invalid_argument".into(), "agents.start does not accept memorySilos".into()));
+                }
+                json!({ "cwd": "/p", "alreadyRunning": false })
+            }
             "resourceDb.batch" => {
                 for step in params["statements"].as_array().unwrap() {
                     db.execute(step["sql"].as_str().unwrap(), values_of(&step["params"])).unwrap();
@@ -134,4 +149,159 @@ fn agents_are_asked_through_the_agents_applet_after_listing_them() {
     }));
     assert_eq!(get_saved_agent(&ctx(), json!({ "agent": "a-1" })).unwrap()["name"], "Kai");
     assert_eq!(list_saved_agents(&ctx(), json!({ "projectId": "p" })).unwrap(), json!({ "available": false, "agents": [] }));
+}
+
+/// The program of a chat, as Core names it: its own conversation, not the chat's id.
+fn as_program(conversation: &str) {
+    set_caller(Some(Caller { kind: "agent".into(), agent: Some(CallerAgent { product: "claude-code".into(), conversation: conversation.into(), connection_id: None }), ..Default::default() }));
+}
+
+fn key(id: &str) -> String {
+    call_key(&ctx(), json!({ "id": id })).unwrap()["key"].as_str().unwrap().to_owned()
+}
+
+fn ask(key: &str, agents: &[&str]) -> Result<Value, MethodError> {
+    call_agents(&ctx(), json!({ "key": key, "calls": agents.iter().map(|agent| json!({ "agent": agent, "request": "Do it" })).collect::<Vec<_>>() }))
+}
+
+fn open_calls() -> Vec<Value> {
+    list_calls(&ctx(), json!({})).unwrap()["calls"].as_array().unwrap().clone()
+}
+
+fn finish(id: &Value, state: &str, tokens: i64) {
+    assert_eq!(claim_call(&ctx(), json!({ "id": id })).unwrap()["claimed"], true);
+    assert_eq!(claim_call(&ctx(), json!({ "id": id })).unwrap()["claimed"], false, "another page does not start it too");
+    assert_eq!(start_call(&ctx(), json!({ "id": id, "chatId": "k" })).unwrap()["started"], true);
+    assert_eq!(settle_call(&ctx(), json!({ "id": id, "state": state, "report": "r", "tokens": tokens })).unwrap()["settled"], true);
+}
+
+#[test]
+fn only_the_program_of_a_chat_calls_and_only_for_its_chat() {
+    serve();
+    let parent = key("p");
+    assert_eq!(parent, key("p"), "a chat has one key");
+    set_caller(None);
+    assert!(ask(&parent, &["Kai"]).is_err(), "a person or a page does not call this way");
+    as_program("core-1");
+    ask(&parent, &["Kai", "@Mira"]).unwrap();
+    assert_eq!(open_calls().iter().map(|call| (call["agent"].clone(), call["state"].clone(), call["madeBy"].clone())).collect::<Vec<_>>(), [(json!("Kai"), json!("requested"), json!("chat")), (json!("Mira"), json!("requested"), json!("chat"))]);
+    as_program("core-2");
+    assert!(ask(&parent, &["Kai"]).is_err(), "the key is the first program's");
+    assert!(ask("guess", &["Kai"]).is_err());
+    // The chat's program starts anew, under another name of Core's.
+    calls::program_started(&ctx(), "p").unwrap();
+    ask(&parent, &["Kai"]).unwrap();
+    // An agent's own chat has no key, and one it had before is refused.
+    let own = key("k");
+    set_called(&ctx(), json!({ "id": "k", "parentChatId": "p", "profile": { "id": "a", "name": "Kai", "color": "#0d9488" } })).unwrap();
+    assert!(call_key(&ctx(), json!({ "id": "k" })).is_err());
+    as_program("core-3");
+    assert!(ask(&own, &["Mira"]).unwrap_err().message.contains("cannot call others"));
+    set_caller(None);
+}
+
+#[test]
+fn four_work_at_once_and_a_chat_without_its_person_stops_calling() {
+    serve();
+    let key = key("p");
+    as_program("core-1");
+    assert!(ask(&key, &["A", "B", "C", "D", "E"]).is_err());
+    assert!(ask(&key, &["A", "a"]).is_err(), "one agent, one request");
+    ask(&key, &["A", "B", "C"]).unwrap();
+    assert!(ask(&key, &["D", "E"]).is_err());
+    for call in open_calls() {
+        finish(&call["id"], "reported", 1);
+    }
+    for _ in 0..9 {
+        ask(&key, &["A"]).unwrap();
+        finish(&open_calls().iter().find(|call| call["state"] == "requested").unwrap()["id"], "reported", 1);
+    }
+    assert!(ask(&key, &["A"]).unwrap_err().message.contains("since the person last wrote"));
+    std::thread::sleep(std::time::Duration::from_millis(3));
+    save_chat(&ctx(), json!({ "chat": { "id": "p", "agentId": "opencode", "person": true } })).unwrap();
+    ask(&key, &["A"]).unwrap();
+    set_caller(None);
+}
+
+#[test]
+fn the_budget_holds_until_the_person_allows_more() {
+    serve();
+    let key = key("p");
+    as_program("core-1");
+    ask(&key, &["A"]).unwrap();
+    finish(&open_calls()[0]["id"], "reported", 2_100_000);
+    assert_eq!(list_calls(&ctx(), json!({})).unwrap()["used"], json!([{ "id": "p", "chatId": "k", "used": 2_100_000, "budget": 2_000_000 }]));
+    assert!(ask(&key, &["A"]).unwrap_err().message.contains("Go on"));
+    assert!(allow_more(&ctx(), json!({ "id": "p" })).is_err(), "an agent does not allow itself more");
+    set_caller(None);
+    allow_more(&ctx(), json!({ "id": "p" })).unwrap();
+    as_program("core-1");
+    ask(&key, &["A"]).unwrap();
+    set_caller(None);
+}
+
+#[test]
+fn the_model_hears_of_its_calls_also_when_all_failed_but_not_after_stop_all() {
+    serve();
+    let key = key("p");
+    as_program("core-1");
+    ask(&key, &["A"]).unwrap();
+    let first = open_calls()[0].clone();
+    finish(&first["id"], "failed", 0);
+    let send = |group: &Value, queued: &str| send_reports(&ctx(), json!({ "groupId": group, "queuedId": queued, "message": { "text": "r" } })).unwrap()["sent"] == true;
+    assert!(send(&first["groupId"], "q1"));
+    ask(&key, &["A", "B"]).unwrap();
+    let calls = open_calls();
+    finish(&calls[0]["id"], "reported", 5);
+    claim_call(&ctx(), json!({ "id": calls[1]["id"] })).unwrap();
+    add_queued(&ctx(), json!({ "id": "k", "queuedId": "mine", "message": { "text": "the person's own" } })).unwrap();
+    stop_calls(&ctx(), json!({ "id": "p" })).unwrap();
+    assert_eq!(start_call(&ctx(), json!({ "id": calls[1]["id"], "chatId": "n" })).unwrap()["started"], false, "stopped while it was being started");
+    assert!(!send(&calls[0]["groupId"], "q2"));
+    assert_eq!(open_calls().iter().map(|call| (call["state"].clone(), call["held"].clone())).collect::<Vec<_>>(), [(json!("reported"), json!(true)), (json!("stopped"), json!(true))]);
+    assert_eq!(list_queue(&ctx(), json!({ "id": "k" })).unwrap()["rows"].as_array().unwrap().len(), 1, "what the person wrote stays");
+    dismiss_calls(&ctx(), json!({ "groupId": calls[0]["groupId"] })).unwrap();
+    assert!(open_calls().is_empty());
+    set_caller(None);
+}
+
+#[test]
+fn stop_all_takes_back_a_request_that_still_waits() {
+    serve();
+    call_two();
+    add_queued(&ctx(), json!({ "id": "k", "queuedId": "w", "message": { "text": "<agent-request id=\"c1\" from=\"x\">go</agent-request>" } })).unwrap();
+    stop_calls(&ctx(), json!({ "id": "p" })).unwrap();
+    assert!(list_queue(&ctx(), json!({ "id": "k" })).unwrap()["rows"].as_array().unwrap().is_empty());
+}
+
+#[test]
+fn a_plain_chat_is_told_again_only_when_its_conversation_is_another() {
+    serve();
+    let identity = || list_chats(&ctx(), json!({})).unwrap()["chats"].as_array().unwrap().iter().find(|chat| chat["id"] == "p").unwrap()["identity"].clone();
+    let save = |session: &str| save_chat(&ctx(), json!({ "chat": { "id": "p", "agentId": "opencode", "agentSessionId": session } })).unwrap();
+    save("s1");
+    set_identity(&ctx(), json!({ "id": "p", "hash": "h" })).unwrap();
+    save("s1");
+    assert_eq!(identity(), "h");
+    save("s2");
+    assert_eq!(identity(), Value::Null);
+}
+
+#[test]
+fn a_called_agent_reaches_the_picked_silos_or_none() {
+    serve();
+    let start = |id: &str, more: Value| {
+        let mut params = json!({ "key": id, "agentId": "opencode" });
+        params.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        start_agent(&ctx(), params).unwrap();
+        STARTS.with(|starts| starts.borrow_mut().drain(..).map(|start| (start["memorySilos"].clone(), start["mcp"].clone())).collect::<Vec<_>>())
+    };
+    set_called(&ctx(), json!({ "id": "k", "parentChatId": "p", "profile": { "id": "a", "name": "Kai", "color": "#0d9488" } })).unwrap();
+    assert_eq!(start("p", json!({ "tools": true })), [(Value::Null, json!(["rightplace"]))], "a plain chat has no limit");
+    assert_eq!(start("k", json!({ "silos": ["s-1"] })), [(json!(["s-1"]), json!(["rightplace"]))]);
+    // Whatever the page says or leaves out: a called agent is always limited.
+    assert_eq!(start("k", json!({ "tools": true })), [(json!([]), Value::Null)]);
+    OLD_CORE.with(|old| old.set(true));
+    assert_eq!(start("k", json!({ "silos": ["s-1"] })), [(json!(["s-1"]), json!(["rightplace"])), (Value::Null, Value::Null)]);
+    OLD_CORE.with(|old| old.set(false));
 }

@@ -34,6 +34,7 @@ import { ReportCards } from "./AgentCallCards.js";
 import { plainPrompt, splitReports, splitRequest } from "./acp/calls.js";
 import { MentionText } from "./AgentMentions.js";
 import { splitIdentity } from "./acp/identity.js";
+import { splitGuide } from "./acp/callGuide.js";
 import { Markdown } from "./Markdown.js";
 
 /** A chat opens with its last sections, until they hold this many items. */
@@ -449,11 +450,12 @@ const RunView = memo(function RunView({ items, live, openLink }: { items: ChatIt
 
 /** What the person or a calling chat wrote, apart from what was put around it: who the agent is, which chat asked, what agents reported. */
 function PromptBubble({ item, openLink }: { item: Extract<ChatItem, { kind: "user" }>; openLink: OpenLink }) {
-  const { identity, request, reported, text } = useMemo(() => {
-    const { identity, rest } = splitIdentity(item.text);
+  const { identity, guide, request, reported, text } = useMemo(() => {
+    const { identity, rest: said } = splitIdentity(item.text);
+    const { guide, rest } = splitGuide(said);
     const request = splitRequest(rest);
     const reported = request ? null : splitReports(rest);
-    return { identity, request, reported, text: request?.text ?? reported?.text ?? rest };
+    return { identity, guide, request, reported, text: request?.text ?? reported?.text ?? rest };
   }, [item.text]);
   const images = item.attachments?.filter((a) => a.kind === "image" && a.dataUrl) ?? [];
   const files = item.attachments?.filter((a) => !(a.kind === "image" && a.dataUrl)) ?? [];
@@ -493,21 +495,23 @@ function PromptBubble({ item, openLink }: { item: Extract<ChatItem, { kind: "use
       <MessageActions text={rest || text} at={item.at} name="message" sectionId={item.id} />
     </div>
   );
-  if (!identity && !reported) return bubble;
+  if (!identity && !guide && !reported) return bubble;
   return (
     <>
-      {identity && <IdentityRow text={identity} />}
-      {bubble}
+      {identity && <ToldRow label="Instructions given to this agent" text={identity} />}
+      {guide && <ToldRow label="How to call agents, given to this chat" text={guide} />}
+      {text || !reported ? bubble : null}
       {reported && <ReportCards reports={reported.reports} text={(id, value) => <Markdown id={`${item.id}:${id}`} text={value} openLink={openLink} />} />}
     </>
   );
 }
 
-function IdentityRow({ text }: { text: string }) {
+/** What was put in front of a message for the provider. */
+function ToldRow({ label, text }: { label: string; text: string }) {
   const [open, setOpen] = useState(false);
   return (
     <div className="comp-agent-chat-item comp-agent-chat-item--identity mb-3">
-      <Toggle open={open} onClick={() => setOpen((o) => !o)}><Bot size={14} className="shrink-0" /><span className="comp-agent-chat-item__label">Instructions given to this agent</span></Toggle>
+      <Toggle open={open} onClick={() => setOpen((o) => !o)}><Bot size={14} className="shrink-0" /><span className="comp-agent-chat-item__label">{label}</span></Toggle>
       {open && <div className="comp-agent-chat-item__body mt-1 max-h-80 overflow-y-auto whitespace-pre-wrap wrap-anywhere border-l-2 border-border pl-3 opacity-70">{text}</div>}
     </div>
   );

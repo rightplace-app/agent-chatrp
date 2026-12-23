@@ -13,6 +13,7 @@ import { addNotice, emptyTranscript, type Attachment, type Transcript } from "./
 import type { ContentBlock } from "./prompt.js";
 import type { QueueFacts } from "./queue.js";
 import { identityBlock, systemPromptParams, textHash } from "./identity.js";
+import { guideBlock, splitGuide } from "./callGuide.js";
 
 export const PROTOCOL_VERSION = 1;
 /** The config option id the picker uses for a provider's ACP session models (session/set_model). */
@@ -75,11 +76,19 @@ export interface CalledAs {
   /** The agent's own model and mode, when it has them. */
   model: string | null;
   mode: string | null;
+  /** The Memory silos it may search. */
+  silos: string[];
   /** The provider has the text with this hash now. */
   onGiven(hash: string): void;
 }
 
+/** How the model of a plain chat calls agents, and the hash of what it was told last. */
+export type Guide = Pick<CalledAs, "text" | "given" | "onGiven">;
+
 export class AgentSession {
+  private toGuide: Guide | null = null;
+  /** The silos the program was last given; null for a plain chat. */
+  private silos: string | null = null;
   private state: SessionState = { phase: "starting", transcript: emptyTranscript(), sessionId: null, modes: [], permissions: [], authMethods: [], error: null, startStep: "process", cwd: null, since: Date.now() };
   private readonly log: ChatLog;
   private readonly rpc: AcpRpc;
@@ -179,7 +188,7 @@ export class AgentSession {
       // The conversation so far shows at once, before the agent is up.
       await this.read();
       // `folder` is relative to the project folder, or absolute outside it; none runs the provider in the project folder.
-      const started = (await this.host.call("startAgent", { key: this.key, agentId: this.agent.id, ...(folder ? { cwd: folder } : {}) })) as { cwd?: string; alreadyRunning?: boolean };
+      const started = (await this.host.call("startAgent", { key: this.key, agentId: this.agent.id, ...(folder ? { cwd: folder } : {}), ...this.reach() })) as { cwd?: string; alreadyRunning?: boolean };
       if (this.left) return;
       const cwd = started?.cwd;
       if (!cwd) throw new Error("Core did not report the agent's folder");
@@ -284,15 +293,30 @@ export class AgentSession {
     if (wanted) await this.useMode(wanted).catch(() => {});
   }
 
+  /** What the program may use of RightPlace: a called agent its silos, a plain chat the tools. */
+  private reach(): Record<string, unknown> {
+    this.silos = this.as ? this.as.silos.join() : null;
+    return this.as ? { silos: this.as.silos } : { tools: true };
+  }
+
   /** The next message calls the agent, as it is now. */
   callAs(as: CalledAs): void {
     this.as = as;
     this.calling = true;
   }
 
+  /** The next message of this plain chat goes out with the guide to calling agents, if its provider has another one. */
+  guide(guide: Guide): void {
+    this.toGuide = guide.given === textHash(guide.text) ? null : guide;
+  }
+
   /** Before a call goes out: the agent's own model and mode. */
   private async chooseForCall(as: CalledAs): Promise<void> {
     this.calling = false;
+    // Other silos than its program was started with hold from now on.
+    if (this.silos !== as.silos.join()) {
+      await this.host.call("startAgent", { key: this.key, agentId: this.agent.id, ...(this.folder ? { cwd: this.folder } : {}), ...this.reach() });
+    }
     const chosen = (async () => {
       await this.useModel(as.model);
       if (as.mode) { this.chosenMode = as.mode; await this.useMode(as.mode).catch(() => {}); }
@@ -443,6 +467,11 @@ export class AgentSession {
     return turnEnd && turnEnd.seq > lastPromptSeq ? turnEnd.outcome : null;
   }
 
+  /** The tokens that turn used, as its provider says; 0 when it says nothing. */
+  get lastTurnTokens(): number {
+    return this.lastTurn === null ? 0 : this.log.turnEnd!.tokens;
+  }
+
   /** The id a prompt will carry, before it is written. */
   reserveId(): number {
     return this.rpc.reserveId();
@@ -465,8 +494,10 @@ export class AgentSession {
     // A provider without a system prompt of ours, or one that runs on with an
     // older text, is told in front of the message.
     const tell = this.as !== null && this.as.given !== textHash(this.as.text);
-    const who = tell ? identityBlock(this.as!.text, this.as!.given !== null) : "";
-    if (tell) prompt.unshift({ type: "text", text: who });
+    const guide = this.toGuide;
+    this.toGuide = null;
+    const who = tell ? identityBlock(this.as!.text, this.as!.given !== null) : guide ? guideBlock(guide.text, this.log.transcript.items.some((item) => item.kind === "user" && splitGuide(item.text).guide !== null)) : "";
+    if (who) prompt.unshift({ type: "text", text: who });
     let mine: number | null = null;
     this.turnStderr = [];
     try {
@@ -477,6 +508,7 @@ export class AgentSession {
         this.publish();
       }, requestId);
       if (tell) this.toldWho();
+      if (guide) guide.onGiven(textHash(guide.text));
     } catch (error) {
       written = error instanceof AcpRpcError;
       // The journal already shows an error the agent answered with, and an agent that stopped.

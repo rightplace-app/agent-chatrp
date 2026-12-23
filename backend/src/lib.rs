@@ -11,6 +11,8 @@ type R<T = Value> = Result<T, MethodError>;
 const APPLET_ID: &str = "@rightplace/agent-chat";
 /// The chat index: device-only (`deviceOnly`, no synced tables), decision D3.
 const DB: &str = "chats";
+/// Core's own entry in the list of tool servers for chats.
+const RIGHTPLACE_TOOLS: &str = "rightplace";
 const OUTPUT_EVENT: &str = "@rightplace/agent-chat.output";
 const STATUS_EVENT: &str = "@rightplace/agent-chat.status";
 const SCHEMA: &str = "CREATE TABLE chats (
@@ -80,6 +82,24 @@ const CALLS_TABLE: &str = "CREATE TABLE calls (
 );";
 const CALLS_INDEX: &str = "CREATE INDEX calls_group ON calls (group_id)";
 const OPTIONS_TABLE: &str = "CREATE TABLE provider_options (agent_id TEXT PRIMARY KEY, models TEXT NOT NULL, modes TEXT NOT NULL);";
+/// A chat whose own model calls agents (`callAgents`): the key that names the
+/// chat, the conversation of Core's that uses it, how many tokens its agents
+/// may use, and when the person last wrote in it.
+const CALL_KEY_COLUMN: &str = "ALTER TABLE chats ADD COLUMN call_key TEXT";
+const CALL_CONVERSATION_COLUMN: &str = "ALTER TABLE chats ADD COLUMN call_conversation TEXT";
+const CALL_BUDGET_COLUMN: &str = "ALTER TABLE chats ADD COLUMN call_budget INTEGER NOT NULL DEFAULT 2000000";
+const PERSON_AT_COLUMN: &str = "ALTER TABLE chats ADD COLUMN person_at INTEGER";
+/// Who made a call (`person` or `chat`), the agent and the request as the
+/// chat's model gave them, the tokens its turn used, whether it was held by
+/// Stop all, and when a page took it to start it.
+const CALLS_OF_CHATS: [&str; 6] = [
+    "ALTER TABLE calls ADD COLUMN made_by TEXT NOT NULL DEFAULT 'person'",
+    "ALTER TABLE calls ADD COLUMN agent TEXT",
+    "ALTER TABLE calls ADD COLUMN request TEXT",
+    "ALTER TABLE calls ADD COLUMN tokens INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE calls ADD COLUMN held INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE calls ADD COLUMN claimed_at INTEGER",
+];
 const CHAT_BY_ID: &str = "SELECT chats.*, (SELECT COUNT(*) FROM queue WHERE queue.chat_id = chats.id) AS waiting FROM chats WHERE id = ?1";
 const MAX_QUEUED: i64 = 20;
 /// A provider takes at most 1 MiB in one message (Core's `agents.write`).
@@ -138,9 +158,15 @@ rp_applet_guest::methods! {
     dismissCalls => dismiss_calls,
     saveOptions => save_options,
     listOptions => list_options,
+    callAgents => call_agents,
+    callKey => call_key,
+    claimCall => claim_call,
+    startCall => start_call,
+    stopCalls => stop_calls,
+    allowMore => allow_more,
 }
 
-use calls::{add_calls, dismiss_calls, get_saved_agent, list_calls, list_options, list_saved_agents, note_for_agent, save_options, send_reports, set_called, set_identity, settle_call};
+use calls::{add_calls, allow_more, call_agents, call_key, claim_call, dismiss_calls, get_saved_agent, list_calls, list_options, list_saved_agents, note_for_agent, save_options, send_reports, set_called, set_identity, settle_call, start_call, stop_calls};
 
 fn bad(message: &str) -> MethodError {
     MethodError::coded("invalid_argument", message)
@@ -159,7 +185,10 @@ fn now() -> i64 {
 }
 
 fn migrate(ctx: &Ctx) -> Result<(), MethodError> {
-    ctx.op("resourceDb.migrate", json!({ "database": DB, "migrations": [{ "id": "001", "sql": SCHEMA }, { "id": "002", "sql": TITLE_BY_COLUMN }, { "id": "003", "sql": ARCHIVED_COLUMN }, { "id": "004", "sql": CWD_COLUMN }, { "id": "005", "sql": SEEN_COLUMN }, { "id": "006", "sql": SEEN_BACKFILL }, { "id": "007", "sql": QUEUE_TABLE }, { "id": "008", "sql": QUEUE_INDEX }, { "id": "009", "sql": PAUSED_COLUMN }, { "id": "010", "sql": PARENT_COLUMN }, { "id": "011", "sql": PROFILE_COLUMN }, { "id": "012", "sql": IDENTITY_COLUMN }, { "id": "013", "sql": CALLS_TABLE }, { "id": "014", "sql": CALLS_INDEX }, { "id": "015", "sql": OPTIONS_TABLE }] }))?;
+    ctx.op("resourceDb.migrate", json!({ "database": DB, "migrations": [{ "id": "001", "sql": SCHEMA }, { "id": "002", "sql": TITLE_BY_COLUMN }, { "id": "003", "sql": ARCHIVED_COLUMN }, { "id": "004", "sql": CWD_COLUMN }, { "id": "005", "sql": SEEN_COLUMN }, { "id": "006", "sql": SEEN_BACKFILL }, { "id": "007", "sql": QUEUE_TABLE }, { "id": "008", "sql": QUEUE_INDEX }, { "id": "009", "sql": PAUSED_COLUMN }, { "id": "010", "sql": PARENT_COLUMN }, { "id": "011", "sql": PROFILE_COLUMN }, { "id": "012", "sql": IDENTITY_COLUMN }, { "id": "013", "sql": CALLS_TABLE }, { "id": "014", "sql": CALLS_INDEX }, { "id": "015", "sql": OPTIONS_TABLE },
+        { "id": "016", "sql": CALL_KEY_COLUMN }, { "id": "017", "sql": CALL_CONVERSATION_COLUMN }, { "id": "018", "sql": CALL_BUDGET_COLUMN }, { "id": "019", "sql": PERSON_AT_COLUMN },
+        { "id": "020", "sql": CALLS_OF_CHATS[0] }, { "id": "021", "sql": CALLS_OF_CHATS[1] }, { "id": "022", "sql": CALLS_OF_CHATS[2] },
+        { "id": "023", "sql": CALLS_OF_CHATS[3] }, { "id": "024", "sql": CALLS_OF_CHATS[4] }, { "id": "025", "sql": CALLS_OF_CHATS[5] }] }))?;
     Ok(())
 }
 
@@ -206,6 +235,8 @@ fn save_chat(ctx: &Ctx, params: Value) -> R {
     // saving its session id or title does not. `seen` marks it looked at.
     let touch = chat.get("touch").and_then(Value::as_bool).unwrap_or(false);
     let seen = chat.get("seen").and_then(Value::as_bool).unwrap_or(false);
+    // The person wrote in the chat: its own model may call agents for another while.
+    let person = chat.get("person").and_then(Value::as_bool).unwrap_or(false);
     let title_by = match opt_text(chat, "titleBy").as_deref() {
         None => None,
         Some(by @ ("first" | "agent" | "person")) => Some(by.to_owned()),
@@ -217,9 +248,11 @@ fn save_chat(ctx: &Ctx, params: Value) -> R {
         "resourceDb.execute",
         json!({
             "database": DB,
-            "sql": "INSERT INTO chats (id, agent_id, agent_session_id, title, title_by, folder_id, created_at, last_used_at, cwd, seen_at)
-                    VALUES (?1, ?2, ?3, COALESCE(?4, ''), COALESCE(?7, ''), ?5, ?6, ?6, ?8, ?6)
+            "sql": "INSERT INTO chats (id, agent_id, agent_session_id, title, title_by, folder_id, created_at, last_used_at, cwd, seen_at, person_at)
+                    VALUES (?1, ?2, ?3, COALESCE(?4, ''), COALESCE(?7, ''), ?5, ?6, ?6, ?8, ?6, ?6)
                     ON CONFLICT(id) DO UPDATE SET
+                      identity = CASE WHEN chats.profile IS NULL AND excluded.agent_session_id IS NOT NULL AND chats.agent_session_id IS NOT NULL AND excluded.agent_session_id <> chats.agent_session_id THEN NULL ELSE chats.identity END,
+                      person_at = CASE WHEN ?11 = 1 THEN excluded.person_at ELSE chats.person_at END,
                       agent_session_id = COALESCE(excluded.agent_session_id, chats.agent_session_id),
                       title = CASE WHEN ?4 IS NULL OR (CASE COALESCE(?7, '') WHEN 'person' THEN 3 WHEN 'agent' THEN 2 WHEN 'first' THEN 1 ELSE 0 END) < (CASE chats.title_by WHEN 'person' THEN 3 WHEN 'agent' THEN 2 WHEN 'first' THEN 1 ELSE 0 END) THEN chats.title ELSE excluded.title END,
                       title_by = CASE WHEN ?4 IS NULL OR (CASE COALESCE(?7, '') WHEN 'person' THEN 3 WHEN 'agent' THEN 2 WHEN 'first' THEN 1 ELSE 0 END) < (CASE chats.title_by WHEN 'person' THEN 3 WHEN 'agent' THEN 2 WHEN 'first' THEN 1 ELSE 0 END) THEN chats.title_by ELSE excluded.title_by END,
@@ -227,7 +260,7 @@ fn save_chat(ctx: &Ctx, params: Value) -> R {
                       cwd = COALESCE(chats.cwd, excluded.cwd),
                       last_used_at = CASE WHEN ?9 = 1 THEN excluded.last_used_at ELSE chats.last_used_at END,
                       seen_at = CASE WHEN ?10 = 1 THEN excluded.last_used_at ELSE chats.seen_at END",
-            "params": [id, agent_id, opt_text(chat, "agentSessionId"), opt_text(chat, "title"), opt_text(chat, "folderId"), at, title_by, cwd, i64::from(touch), i64::from(seen)],
+            "params": [id, agent_id, opt_text(chat, "agentSessionId"), opt_text(chat, "title"), opt_text(chat, "folderId"), at, title_by, cwd, i64::from(touch), i64::from(seen), i64::from(person)],
         }),
     )?;
     let rows = ctx.op("resourceDb.query", json!({ "database": DB, "sql": CHAT_BY_ID, "params": [id] }))?;
@@ -449,6 +482,16 @@ fn is_absolute(path: &str) -> bool {
         || (bytes.len() > 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && matches!(bytes[2], b'/' | b'\\'))
 }
 
+/// RightPlace's tools, when Settings > Providers gives them to chats.
+fn tools(ctx: &Ctx, start: &mut Value) -> R<()> {
+    let servers = ctx.op("agents.mcpServers", json!({}))?;
+    let servers = servers.get("servers").unwrap_or(&servers);
+    if servers.as_array().is_some_and(|list| list.iter().any(|server| server["id"] == RIGHTPLACE_TOOLS && server["defaultOn"] == true)) {
+        start["mcp"] = json!([RIGHTPLACE_TOOLS]);
+    }
+    Ok(())
+}
+
 fn start_agent(ctx: &Ctx, params: Value) -> R {
     let key = text(&params, "key")?;
     let agent_id = text(&params, "agentId")?;
@@ -458,7 +501,32 @@ fn start_agent(ctx: &Ctx, params: Value) -> R {
     if let Some(cwd) = chat_folder(params.get("cwd"))? {
         start["cwd"] = json!(cwd);
     }
-    Ok(ctx.op("agents.start", start)?)
+    // The chat of a called agent reaches the silos the person picked for the
+    // agent, or none; Core holds its calls to them.
+    if calls::is_called(ctx, key)? {
+        let silos = params.get("silos").filter(|silos| silos.is_array()).cloned().unwrap_or_else(|| json!([]));
+        if silos.as_array().is_some_and(|silos| !silos.is_empty()) {
+            tools(ctx, &mut start)?;
+        }
+        start["memorySilos"] = silos;
+    } else if params["tools"] == true {
+        tools(ctx, &mut start)?;
+    }
+    let started = match ctx.op("agents.start", start.clone()) {
+        // A RightPlace before `memorySilos`: the agent runs as it did, without tools from us.
+        Err(error) if error.message.contains("memorySilos") => {
+            if let Some(start) = start.as_object_mut() {
+                start.remove("memorySilos");
+                start.remove("mcp");
+            }
+            ctx.op("agents.start", start)?
+        }
+        answer => answer?,
+    };
+    if started["alreadyRunning"] != true {
+        calls::program_started(ctx, key)?;
+    }
+    Ok(started)
 }
 
 /// Core's journal of a chat after entry `after`: what every page wrote to the
@@ -696,17 +764,27 @@ mod tests {
         let seen: Rc<RefCell<Vec<(String, Value)>>> = Rc::default();
         let log = seen.clone();
         set_op_handler(move |name, params| {
-            log.borrow_mut().push((name.to_owned(), params.clone()));
-            Ok(json!({ "ok": true }))
+            if name.starts_with("agents.") {
+                log.borrow_mut().push((name.to_owned(), params.clone()));
+            }
+            Ok(match name {
+                "agents.mcpServers" => json!({ "servers": [{ "id": "rightplace", "defaultOn": true }, { "id": "mine", "defaultOn": true }] }),
+                "resourceDb.query" => json!([]),
+                "resourceDb.execute" => json!(0),
+                _ => json!({ "ok": true }),
+            })
         });
         start_agent(&ctx(), json!({ "key": "chat-1", "agentId": "gemini-cli" })).unwrap();
         send_to_agent(&ctx(), json!({ "key": "chat-1", "text": "{\"jsonrpc\":\"2.0\"}\n" })).unwrap();
         stop_agent(&ctx(), json!({ "key": "chat-1" })).unwrap();
+        start_agent(&ctx(), json!({ "key": "chat-2", "agentId": "gemini-cli", "tools": true })).unwrap();
         let seen = seen.borrow();
         assert_eq!(seen[0].0, "agents.start");
         assert_eq!(seen[0].1, json!({ "key": "chat-1", "agentId": "gemini-cli", "conversation": "chat-1", "event": OUTPUT_EVENT, "statusEvent": STATUS_EVENT }));
         assert_eq!((seen[1].0.as_str(), seen[1].1["text"].as_str()), ("agents.write", Some("{\"jsonrpc\":\"2.0\"}\n")));
         assert_eq!(seen[2].0, "agents.kill");
+        // RightPlace's own tools only, and only where Settings gives them to chats.
+        assert_eq!(seen[4].1["mcp"], json!(["rightplace"]));
     }
 
     #[test]
@@ -746,9 +824,12 @@ mod tests {
             assert!(relative_folder(Some(&json!(bad_path))).is_err(), "{bad_path}");
         }
         set_op_handler(|name, params| {
+            if name.starts_with("resourceDb.") {
+                return Ok(json!([]));
+            }
             assert_eq!(name, "agents.start");
             assert_eq!(params["cwd"], "apps/web");
-            Ok(json!({ "cwd": "/p/apps/web" }))
+            Ok(json!({ "cwd": "/p/apps/web", "alreadyRunning": true }))
         });
         start_agent(&ctx(), json!({ "key": "k", "agentId": "opencode", "cwd": "apps/web" })).unwrap();
     }
@@ -763,9 +844,12 @@ mod tests {
             assert!(chat_folder(Some(&json!(bad_path))).is_err(), "{bad_path}");
         }
         set_op_handler(|name, params| {
+            if name.starts_with("resourceDb.") {
+                return Ok(json!([]));
+            }
             assert_eq!(name, "agents.start");
             assert_eq!(params["cwd"], "/work/other");
-            Ok(json!({ "cwd": "/work/other" }))
+            Ok(json!({ "cwd": "/work/other", "alreadyRunning": true }))
         });
         start_agent(&ctx(), json!({ "key": "k", "agentId": "opencode", "cwd": "/work/other" })).unwrap();
         // A folder outside the project is listed by the operation Core admits with `fs:local:read`.
