@@ -147,3 +147,28 @@ test("a compaction is told in the provider's numbers and takes the older parts a
   expect(text).toContain("Compacted just now: 99.6K to 24.6K");
   expect(text).toContain("342.4K until auto-compact");
 });
+
+test("after a compaction without a new report the old number is not shown", () => {
+  const log = new ChatLog("P");
+  let seq = 0;
+  const put = (dir: "in" | "out", line: object) => log.apply({ seq: ++seq, at: 100 + seq, dir, text: JSON.stringify({ jsonrpc: "2.0", ...line }) });
+  const told = (update: object) => put("out", { method: "session/update", params: { sessionId: "s", update } });
+  const ask = (id: number, text: string) => put("in", { id, method: "session/prompt", params: { sessionId: "s", prompt: [{ type: "text", text }] } });
+  put("in", { id: 1, method: "session/new", params: {} }); put("out", { id: 1, result: { sessionId: "s" } });
+  ask(2, "hi"); told({ sessionUpdate: "usage_update", used: 20_697, size: 200_000 }); put("out", { id: 2, result: { stopReason: "end_turn" } });
+  // OpenCode says that it is done, and no new number.
+  ask(3, "/compact"); told({ sessionUpdate: "session_info_update", _meta: { "opencode/compaction": { status: "started" } } });
+  expect(log.transcript.compacted).toBeUndefined();
+  told({ sessionUpdate: "session_info_update", _meta: { "opencode/compaction": { status: "completed" } } }); put("out", { id: 3, result: { stopReason: "end_turn" } });
+  expect(log.transcript.usage).toMatchObject({ used: 0, size: 200_000 });
+  expect(log.transcript.compacted).toEqual({ at: 100 + seq - 1 });
+  render(<ContextGauge state={{ ...state(null), transcript: log.transcript } as SessionState} onCommand={() => {}} />);
+  expect(pill()!.title).toBe("Context: Shows after the next answer");
+  ask(4, "go on"); told({ sessionUpdate: "usage_update", used: 9000, size: 200_000 }); put("out", { id: 4, result: { stopReason: "end_turn" } });
+  expect(log.transcript.usage!.used).toBe(9000);
+  // A provider that reports the smaller size in the turn itself keeps it; a refused compaction changes nothing.
+  ask(5, "/compact"); told({ sessionUpdate: "usage_update", used: 3000, size: 200_000 }); put("out", { id: 5, result: { stopReason: "end_turn" } });
+  expect(log.transcript.usage!.used).toBe(3000);
+  ask(6, "/compress"); put("out", { id: 6, error: { code: -32603, message: "no" } });
+  expect(log.transcript.usage!.used).toBe(3000);
+});

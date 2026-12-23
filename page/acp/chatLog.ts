@@ -6,7 +6,7 @@
  * the open permission requests without talking to each other. Pure: no I/O.
  */
 import { errorText, type RpcError } from "./rpc.js";
-import { addNotice, addUserPrompt, addUserText, applyUpdate, compactionOf, emptyTranscript, interruptTools, keepAgents, keepTimes, type Attachment, type SessionModels, type Transcript } from "./transcript.js";
+import { addNotice, addUserPrompt, addUserText, applyUpdate, COMPACT_COMMANDS, compactionOf, emptyTranscript, interruptTools, keepAgents, keepTimes, type Attachment, type SessionModels, type Transcript } from "./transcript.js";
 
 export interface LogEntry { seq: number; at: number; dir: "start" | "in" | "out" | "exit"; text: string; cut?: boolean }
 
@@ -60,6 +60,8 @@ export class ChatLog {
   unknownRequests: { rpcId: number | string; method: string }[] = [];
 
   private shown: Transcript = emptyTranscript();
+  /** Where the provider last said how full the context is. */
+  private usageSeq = 0;
   /** What was known of the context before a reload, and the model it was measured for. */
   private before: (Pick<Transcript, "usage" | "compacted"> & { model: string | null }) | null = null;
   /** The conversation the agent replays while `session/load` runs. */
@@ -212,6 +214,7 @@ export class ChatLog {
         const from = (message.params as Json).sessionId;
         const other = typeof from === "string" && this.sessionId !== null && from !== this.sessionId ? from : undefined;
         this.update((t) => applyUpdate(t, update, at, other));
+        if (update.sessionUpdate === "usage_update" && !other) this.usageSeq = seq;
         const compacted = this.replay || other ? null : compactionOf(update, this.lastAt);
         if (compacted) this.update((t) => ({ ...t, compacted }));
       }
@@ -222,6 +225,9 @@ export class ChatLog {
     this.requests.delete(String(id));
     const error = message.error ? (message.error as RpcError) : undefined;
     if (request?.method === "session/prompt") {
+      // A compacted chat is smaller than was last told. How full it is now, not every provider says before its next answer.
+      const asked = String(id), from = this.prompts.get(asked);
+      if (!error && isCompact(request.params.prompt) && from !== undefined && this.usageSeq < from && this.shown.usage) this.shown = { ...this.shown, usage: { ...this.shown.usage, used: 0 } };
       const result = message.result as Json | null | undefined;
       this.turnEnd = { seq, outcome: error ? "failed" : typeof result?.stopReason === "string" ? result.stopReason : "end_turn", tokens: turnTokens(result?.usage) };
     }
@@ -296,6 +302,9 @@ function parse(text: string): Json | null {
     return null;
   }
 }
+
+/** Whether a prompt is only the provider's command to compact the chat. */
+const isCompact = (prompt: unknown) => Array.isArray(prompt) && prompt.length === 1 && COMPACT_COMMANDS.some((name) => (prompt[0] as { text?: unknown })?.text === `/${name}`);
 
 /** The model a transcript says is in use. */
 function modelOf({ configOptions, models }: Transcript): string | null {

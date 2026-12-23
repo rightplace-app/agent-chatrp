@@ -1,7 +1,7 @@
 import { useRef } from "react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@rightplace/ui";
 import type { SessionState } from "./acp/session.js";
-import type { ChatItem, Compaction, Usage } from "./acp/transcript.js";
+import { COMPACT_COMMANDS, type ChatItem, type Compaction, type Usage } from "./acp/transcript.js";
 import { useAgo } from "./ago.js";
 
 /** "497.9K", "1M", "812": at most one decimal. */
@@ -27,9 +27,9 @@ export function fillOf(usage: Usage | null | undefined, sizeKnown = true): Fill 
 /** "<1%", "50%": a chat that holds something is never said to hold nothing. */
 export const percentText = (percent: number) => (percent < 1 ? "<1%" : `${Math.round(percent)}%`);
 
-/** The provider's own command that compacts the chat: "compact" (Claude Code, OpenCode, Antigravity), "compress" (Hermes). */
+/** The provider's own command that compacts the chat, when it has one. */
 export function compactCommand(commands: { name: string }[]): string | null {
-  return ["compact", "compress"].find((name) => commands.some((c) => c.name === name)) ?? null;
+  return COMPACT_COMMANDS.find((name) => commands.some((c) => c.name === name)) ?? null;
 }
 
 export interface ContextReport { rows: { name: string; tokens: number }[]; compactsAt: number | null; at?: number }
@@ -170,7 +170,7 @@ function Details({ used, size, percent, said, width, report, compacted }: Fill &
 }
 
 function Compacted({ at, before, after }: Compaction) {
-  return <div className="comp-agent-chat-context__compacted mt-1 opacity-70">Compacted {useAgo(at)}: {tokens(before)} to {tokens(after)}</div>;
+  return <div className="comp-agent-chat-context__compacted mt-1 opacity-70">Compacted {useAgo(at)}{before && after ? `: ${tokens(before)} to ${tokens(after)}` : ""}</div>;
 }
 
 function Asked({ at }: { at: number }) {

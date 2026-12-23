@@ -25,8 +25,8 @@ export type ChatItem =
   | { id: string; kind: "plan"; entries: { content: string; status: string; priority?: string }[] }
   | { id: string; kind: "notice"; text: string; tone: "info" | "error" };
 
-/** The last time the provider made the conversation smaller, in its own numbers. */
-export interface Compaction { at: number; before: number; after: number }
+/** The last time the provider made the conversation smaller, with its own numbers when it gives them. */
+export interface Compaction { at: number; before?: number; after?: number }
 
 export interface Usage { used: number; size: number; cost?: { amount: number; currency: string } }
 
@@ -397,9 +397,14 @@ function applyItems(items: ChatItem[], update: Json, at?: number): ChatItem[] | 
   }
 }
 
-/** Claude Code's report of a finished compaction (`rawOutput` of its "compact" tool call), else null. */
+/** The providers' own commands that compact the chat: "compact" (Claude Code, OpenCode, Antigravity), "compress" (Hermes). */
+export const COMPACT_COMMANDS = ["compact", "compress"];
+
+/** A provider's report of a finished compaction: OpenCode's own, or Claude Code's (`rawOutput` of its "compact" tool call). */
 export function compactionOf(update: Json, at: number): Compaction | null {
-  const tool = ((update._meta as Json | undefined)?.claudeCode as Json | undefined)?.toolName;
+  const meta = update._meta as Record<string, { status?: unknown; toolName?: unknown } | undefined> | undefined;
+  if (meta?.["opencode/compaction"]?.status === "completed") return { at };
+  const tool = meta?.claudeCode?.toolName;
   const { preTokens, postTokens } = (update.rawOutput ?? {}) as { preTokens?: unknown; postTokens?: unknown };
   return tool === "compact" && typeof preTokens === "number" && typeof postTokens === "number" && postTokens > 0 ? { at, before: preTokens, after: postTokens } : null;
 }
