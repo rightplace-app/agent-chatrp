@@ -22,13 +22,6 @@ const PROVIDERS = [
 const STYLE = `
 @property --ac-angle { syntax: "<angle>"; initial-value: 0deg; inherits: false; }
 @keyframes ac-edge-turn { 0% { --ac-angle: 0deg; opacity: 0; } 3% { opacity: 1; } 22% { opacity: 1; } 28%, 100% { --ac-angle: 400deg; opacity: 0; } }
-.comp-agent-chat-onboarding__glow {
-  position: absolute; pointer-events: none; inset: -9rem -8rem;
-  background:
-    radial-gradient(38% 46% at 32% 52%, color-mix(in srgb, #22d3ee 26%, transparent), transparent 72%),
-    radial-gradient(42% 50% at 66% 48%, color-mix(in srgb, #a855f7 28%, transparent), transparent 72%);
-  filter: blur(28px);
-}
 .comp-agent-chat-onboarding__badge {
   position: relative; border-radius: 1.25rem; background: var(--card);
   border: 1px solid color-mix(in srgb, var(--foreground) 14%, transparent);
@@ -54,7 +47,6 @@ export function Onboarding({ onSetUp, hint }: { onSetUp: () => void; hint: boole
       <style>{STYLE}</style>
       <div className="comp-agent-chat-onboarding__column mx-auto flex min-h-full w-full max-w-4xl flex-col items-center justify-center px-5 py-10 text-center">
         <div className="comp-agent-chat-onboarding__stage relative w-full">
-          <div className="comp-agent-chat-onboarding__glow" aria-hidden="true" />
           <ul className="comp-agent-chat-onboarding__badges relative mx-auto grid w-fit grid-cols-2 gap-x-4 gap-y-6 @xs:grid-cols-4 @3xl:grid-cols-8" aria-label="Providers you can turn on">
             {PROVIDERS.map((p, i) => (
               <li key={p.icon} className="comp-agent-chat-onboarding__provider flex w-20 flex-col items-center gap-2.5">
