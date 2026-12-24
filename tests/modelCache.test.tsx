@@ -145,6 +145,17 @@ test("the box and the picker show the cached list at once, and a pick while the 
   expect(loading()).toBeTruthy();
 });
 
+test("a provider that needs a sign-in says so, also over the cached list", async () => {
+  const { last } = await begin([model("a")]);
+  await vi.waitFor(() => expect(last()?.phase).toBe("starting"));
+  const auth = { onPickProvider: () => {}, state: { ...last(), phase: "auth" as const } };
+  fireEvent.click(show({ ...auth, cachedOptions: [model("a")] }));
+  expect(screen.getByText(/Provider needs you to sign in/)).toBeTruthy();
+  expect(screen.getByRole("option", { name: "Beta" })).toBeTruthy();
+  fireEvent.click(show(auth));
+  expect(screen.getByText("Sign in to Provider to see its models.")).toBeTruthy();
+});
+
 test("a failed start keeps the cached list; a saved chat does not take the cache's model", async () => {
   const { last } = await begin([model("a")]);
   await vi.waitFor(() => expect(last()?.phase).toBe("starting"));

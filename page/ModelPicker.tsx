@@ -117,6 +117,11 @@ export function ModelPicker({ open, onClose, agents, agentId, onPickProvider, st
         </div>
         <div className="comp-agent-chat-picker__body flex min-h-0 flex-1 max-sm:flex-col">
         <div ref={listRef} className="comp-agent-chat-picker__models min-w-0 flex-1 overflow-y-auto p-2" role="listbox" aria-label="Models">
+          {phase === "auth" && modelOption && (
+            <p className="comp-agent-chat-picker__sign-in px-2 py-2 wrap-anywhere" role="status">
+              {agent?.name ?? "The provider"} needs you to sign in. These are the models it listed last.
+            </p>
+          )}
           {empty ? (
             <p className="comp-agent-chat-picker__empty flex items-center gap-2 px-2 py-3 opacity-70">
               {phase === "starting" && !modelOption && <Spinner size={14} className="comp-agent-chat-picker__spinner" />}
