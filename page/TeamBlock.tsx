@@ -54,7 +54,8 @@ export function TeamBlock({ group, states, onStart, onNote, onChoose, onDismiss 
                     </div>
                   );
                 })}
-                {done && (
+                {!step.agents.length && <span className="opacity-70">Nobody yet</span>}
+                {done && step.agents.length > 0 && (
                   <div className="comp-team-block__judge flex flex-wrap items-center gap-x-3 gap-y-1">
                     {run.judged?.[i] && <span className="min-w-0 wrap-anywhere opacity-70">{leader}: {run.judged[i]}</span>}
                     {delivered && <span className="ml-auto flex min-w-0 flex-wrap gap-1" role="group" aria-label={`How was ${stepName(step, i)}?`}>

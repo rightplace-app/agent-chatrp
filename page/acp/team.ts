@@ -53,7 +53,7 @@ const block = (value: unknown) => `\`\`\`json\n${JSON.stringify(value)}\n\`\`\``
 function planText(plan: Plan): string {
   const uses = (plan.runs ?? []).slice(-5).map((use) => `  - ${use.for || "a use"}: ${use.steps.map((s, i) => `${stepName(plan.steps[i], i)}: ${[s.leader, s.good === null ? "" : s.good ? "the person found it good" : "the person found it not good"].filter(Boolean).join(", ") || "no word"}`).join("; ")}`);
   return [`- id "${plan.id}", "${plan.name}"${plan.when ? `. When: ${plan.when}` : ""}`,
-    ...plan.steps.map((s, i) => `  ${i + 1}. ${stepName(s, i)}: ${s.agents.map((m) => `${m.agent}${m.part ? ` (${m.part})` : ""}`).join(", ")}`),
+    ...plan.steps.map((s, i) => `  ${i + 1}. ${stepName(s, i)}: ${s.agents.map((m) => `${m.agent}${m.part ? ` (${m.part})` : ""}`).join(", ") || "nobody yet, passed over"}`),
     ...(uses.length ? ["  How it went:", ...uses] : [])].join("\n");
 }
 
@@ -83,6 +83,13 @@ function ending(report: string): { value: Record<string, unknown> | null; rest: 
   } catch { return { value: null, rest: report.trim() }; }
 }
 
+/**
+ * The plans a run can use: without agents that were deleted since, and only those somebody works in. Every step keeps its
+ * place, also one without agents: what is thought of a step is kept with the plan by its place.
+ */
+export const usablePlans = (plans: readonly Plan[], members: TeamRun["members"]): Plan[] =>
+  plans.map((plan) => ({ ...plan, steps: plan.steps.map((s) => ({ ...s, agents: s.agents.filter((m) => members.some((x) => x.id === m.agent)) })) })).filter((plan) => lastStep(plan) > 0);
+
 /** The leader's choice, or what is wrong with it. */
 export function readChoice(report: string, run: Pick<TeamRun, "members" | "plans">): { plan: Plan; isNew: boolean; why: string } | { problem: string } {
   const { value, rest } = ending(report);
@@ -91,9 +98,7 @@ export function readChoice(report: string, run: Pick<TeamRun, "members" | "plans
   if (typeof value.plan === "string") {
     const plan = run.plans.find((p) => p.id === value.plan);
     if (!plan) return { problem: `there is no plan with the id "${value.plan}".` };
-    const steps = plan.steps.filter((s) => s.agents.some((m) => run.members.some((x) => x.id === m.agent)));
-    // An agent that was deleted since takes no part.
-    return steps.length ? { plan: { ...plan, steps: steps.map((s) => ({ ...s, agents: s.agents.filter((m) => run.members.some((x) => x.id === m.agent)) })) }, isNew: false, why } : { problem: `the plan "${plan.name}" has no agents.` };
+    return { plan, isNew: false, why };
   }
   const made = value.new as { name?: unknown; when?: unknown; steps?: unknown } | undefined;
   if (!made || !Array.isArray(made.steps) || !made.steps.length) return { problem: "it named neither a plan nor a new one with steps." };
@@ -163,7 +168,12 @@ export function readJudgement(report: string, steps: number): { result: string; 
 
 const state = ({ token: _token, ...run }: TeamRun): Omit<TeamRun, "token"> => run;
 
-/** The first step of `plan`, or a later one. */
+/** The first step from `index` on that somebody works in; -1 when there is none. A plan may have a step nobody was put into yet. */
+const nextStep = (plan: Plan, index: number) => plan.steps.findIndex((s, i) => i >= index && s.agents.length > 0);
+/** The number of the last step somebody works in; 0 without one. */
+export const lastStep = (plan: Plan | undefined): number => plan?.steps.reduce((last, s, i) => (s.agents.length ? i + 1 : last), 0) ?? 0;
+
+/** The step `index` of the plan. */
 function toStep(question: string, run: TeamRun, index: number, before: readonly { agent: string; text: string }[]): TeamMove {
   const step = run.plan!.steps[index]!;
   return { do: "advance", run: { ...state(run), phase: "steps" }, step: index + 1, calls: step.agents.map((m) => ({ agent: addressIn(run, m.agent), request: stepText(question, run, index, m, before), readings: step.readings })) };
@@ -171,7 +181,7 @@ function toStep(question: string, run: TeamRun, index: number, before: readonly 
 
 /** The person's Start: the new plan, or one the person picked. */
 export function started(group: readonly AgentCall[], plan: Plan, isNew: boolean): TeamMove {
-  return toStep(group[0]!.text, { ...group[0]!.team!, plan, isNew }, 0, []);
+  return toStep(group[0]!.text, { ...group[0]!.team!, plan, isNew }, nextStep(plan, 0), []);
 }
 
 /** What comes next for a team's calls. `noReading`: the agents may not use more, so they do not read each other. */
@@ -188,7 +198,7 @@ export function teamMove(group: readonly AgentCall[], noReading = false): TeamMo
     const choice = lead.state === "reported" ? readChoice(lead.report ?? "", run) : { problem: lead.report || "it did not answer." };
     if (!("problem" in choice)) {
       const next = { ...run, plan: choice.plan, isNew: choice.isNew, why: choice.why, problem: undefined };
-      return choice.isNew ? { do: "advance", run: { ...state(next), phase: "confirm" }, step: 0, calls: [] } : toStep(question, next, 0, []);
+      return choice.isNew ? { do: "advance", run: { ...state(next), phase: "confirm" }, step: 0, calls: [] } : toStep(question, next, nextStep(choice.plan, 0), []);
     }
     const asked = { ...run, problem: choice.problem };
     // Asked once more; then the person picks.
@@ -197,9 +207,9 @@ export function teamMove(group: readonly AgentCall[], noReading = false): TeamMo
   }
   if (run.phase === "steps") {
     if (!noReading && roundStep(here) === "read") return { do: "read" };
-    const answers = answersOf(group, now);
+    const answers = answersOf(group, now), next = nextStep(run.plan!, now);
     // Without an answer the next step has nothing to go on from.
-    if (now < run.plan!.steps.length && answers.length) return toStep(question, run, now, answers);
+    if (next >= 0 && answers.length) return toStep(question, run, next, answers);
     return { do: "advance", run: { ...state(run), phase: "judge" }, step: run.plan!.steps.length + 1, calls: [{ agent: run.leader, request: judgeText(question, run, group) }] };
   }
   const { result, judged } = lead.state === "reported" ? readJudgement(lead.report ?? "", run.plan!.steps.length) : { result: `${memberName(run, ownId(run.leader))} did not finish: ${lead.report ?? "no answer."}`, judged: run.plan!.steps.map(() => "") };

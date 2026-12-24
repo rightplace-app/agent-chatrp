@@ -14,7 +14,7 @@ import { guideText, needsGuide } from "./acp/callGuide.js";
 import { decisionText, readingText, reportsOf, roundStep, stageOf } from "./acp/rounds.js";
 import { agentsNow, agentWorks, type Transcript } from "./acp/transcript.js";
 import { calledBy, unclearNames } from "./acp/names.js";
-import { chooseText, newToken, started, teamMove, teamTold, type Plan, type TeamMove, type TeamRun } from "./acp/team.js";
+import { chooseText, lastStep, newToken, started, teamMove, teamTold, usablePlans, type Plan, type TeamMove, type TeamRun } from "./acp/team.js";
 
 export const CALLS_EVENT = "@rightplace/agent-chat.calls";
 /** How often a call that waits for something is looked at again. */
@@ -151,7 +151,7 @@ export function useAgentCalls(env: AgentCallsEnv) {
       const leader = `${team.resourceId}/${team.leader}`;
       await readAgent(leader);
       const members = saved.agents.filter((a) => a.id.startsWith(`${team.resourceId}/`)).map((a) => ({ id: a.id.slice(team.resourceId.length + 1), name: a.ownName ?? a.name, role: a.role }));
-      return { agents: [], team: { team: team.id, name: team.ownName ?? team.name, leader, members, plans: (plans ?? []).filter((p) => p.steps.some((s) => s.agents.length)), phase: "choose" } };
+      return { agents: [], team: { team: team.id, name: team.ownName ?? team.name, leader, members, plans: usablePlans(plans ?? [], members), phase: "choose" } };
     }
     const called = calledAgents(text, saved.agents);
     if (!called.length) return null;
@@ -238,7 +238,7 @@ export function useAgentCalls(env: AgentCallsEnv) {
   }, [call, changed, handOver, nameOf]);
   /** A team's result for its chat: the leader's words, then the answers of the last step. */
   const teamMessage = useCallback((text: string, group: AgentCall[], run: TeamRun, told: string): string => {
-    const last = run.plan?.steps.length ?? 0, lead = group.filter((c) => c.agent === run.leader).pop();
+    const last = lastStep(run.plan), lead = group.filter((c) => c.agent === run.leader).pop();
     const answers = reportsOf(group.filter((c) => (c.step ?? 0) === last && last > 0), nameOf);
     return reportMessage(text, [{ name: lead ? nameOf(lead) : run.name, chatId: lead?.chatId ?? "", state: "reported", text: run.result ?? "" }, ...answers.map(({ stage: _stage, ...r }) => r)], told);
   }, [nameOf]);

@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import type { AgentCall } from "../page/acp/calls.js";
-import { chooseText, judgeText, readChoice, readJudgement, started, teamMove, type Plan, type TeamMove, type TeamRun } from "../page/acp/team.js";
+import { chooseText, judgeText, lastStep, readChoice, readJudgement, started, teamMove, usablePlans, type Plan, type TeamMove, type TeamRun } from "../page/acp/team.js";
 
 const plan: Plan = { id: "p1", name: "Build", when: "New work", steps: [{ name: "Make", agents: [{ agent: "kai", part: "Build it" }], readings: 0 }, { name: "Check", agents: [{ agent: "noor", part: "Holes" }, { agent: "kai", part: "Gaps" }], readings: 1 }], runs: [{ for: "PDF", steps: [{ leader: "useful", good: true }, { leader: "", good: false }] }] };
 const run = (over: Partial<TeamRun> = {}): TeamRun => ({ token: "t", team: "r/t", name: "Feature team", leader: "r/mira", members: [{ id: "mira", name: "Mira", role: null }, { id: "kai", name: "Kai", role: "Builds" }, { id: "noor", name: "Noor", role: null }], plans: [plan], phase: "choose", ...over });
@@ -60,4 +60,22 @@ it("each step gets the answers before it, reads as asked, and the leader judges 
   expect(teamMove([call(at, { held: true })]).do).toBe("over");
   expect(judgeText("x", at, [lead])).toContain("Nobody answered, or it was not reached.");
   expect(readJudgement("Just words", 2)).toEqual({ result: "Just words", judged: ["", ""] });
+});
+
+it("a step without agents is passed over, wherever it stands", () => {
+  const nobody = { name: "Later", agents: [], readings: 0 }, [make, check] = plan.steps;
+  const gaps: Plan = { ...plan, steps: [nobody, make!, nobody, check!, nobody] };
+  const chosen = run({ plans: [gaps] });
+  expect(move(teamMove([call(chosen, { report: json({ plan: "p1" }) })]))).toMatchObject({ step: 2, calls: [{ agent: "r/kai" }] });
+  expect(move(started([call(chosen, {})], gaps, false))).toMatchObject({ step: 2, calls: [{ agent: "r/kai" }] });
+  const at = run({ phase: "steps", plan: gaps }), kai = call(at, { step: 2, agent: "r/kai", report: "Built." });
+  const next = move(teamMove([call(at, {}), kai]));
+  expect(next).toMatchObject({ step: 4, calls: [{ agent: "r/noor" }, { agent: "r/kai" }] });
+  expect(next.calls[0]!.request).toContain("Built.");
+  const noor = call(at, { step: 4, agent: "r/noor", report: "One hole." });
+  expect(move(teamMove([call(at, {}), kai, noor]))).toMatchObject({ step: 6, run: { phase: "judge" }, calls: [{ agent: "r/mira" }] });
+  // What is thought of a step stays with it: the plan keeps its steps, and an agent that is gone takes no part.
+  expect(usablePlans([gaps, { ...plan, steps: [nobody] }], run().members.filter((m) => m.id !== "noor"))).toMatchObject([{ steps: [{ agents: [] }, { name: "Make" }, { agents: [] }, { agents: [{ agent: "kai" }] }, { agents: [] }] }]);
+  expect(lastStep(gaps)).toBe(4);
+  expect(lastStep(undefined)).toBe(0);
 });
