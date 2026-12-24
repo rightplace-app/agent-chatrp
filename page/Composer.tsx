@@ -332,7 +332,7 @@ export function Composer({ agents, agentId, onPickProvider, state, session, cach
 
   const [picking, setPicking] = useState(false);
   // The provider's own options, and until it has answered the ones it listed last.
-  const answered = !!state && phase !== "starting" && phase !== "failed";
+  const answered = !!state && phase !== "starting" && phase !== "failed" && (phase !== "auth" || session?.opened === true);
   const waitingPicks = state?.picked ?? picks;
   const selects = shownSelects({ live: selectOptions(state?.transcript), cached: cachedOptions, answered, fresh: !!onPickProvider || !!session?.isNew, picks: waitingPicks });
   const modelOption = selects.find((o) => o.category === "model");

@@ -18,6 +18,7 @@ import { openWebLink } from "./openLink.js";
 import type { ResolveImage } from "./remoteImages.js";
 import { buildPrompt, mentionsInText, type ContentBlock, type Mention } from "./acp/prompt.js";
 import { attachmentBlocks, recorded, type PendingAttachment } from "./acp/attachments.js";
+import { SignIn } from "./SignIn.js";
 import { ChatQueue, MAX_QUEUED, QUEUE_EVENT, type QueuedMessage, type QueueView, type SendOutcome } from "./acp/queue.js";
 import { ago } from "./ago.js";
 import { QueueList } from "./Queue.js";
@@ -531,7 +532,8 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
     const { phase } = session.snapshot;
     const { rows, paused } = queue.view;
     const first = !rows.some((row) => row.state === "sending") && (!rows.length || paused !== null);
-    if (phase === "auth" || (phase === "ready" && first)) { void promptWith(key, { text, mentions, attachments }); return true; }
+    // Before the conversation is open there is nothing to send to: the message waits for the sign-in.
+    if ((phase === "auth" && session.opened) || (phase === "ready" && first)) { void promptWith(key, { text, mentions, attachments }); return true; }
     const message: QueuedMessage = { text, typed: typed ?? text, mentions, attachments: attachments.map(({ data: _data, ...info }) => info) };
     writing.current += 1;
     try {
@@ -1213,6 +1215,9 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
                   {draftState?.phase === "failed" && draftState.error && (
                     <p className="comp-agent-chat-new__error max-w-[min(42rem,100%)] whitespace-pre-wrap wrap-anywhere text-left text-destructive" role="alert">{draftState.error}</p>
                   )}
+                  {draftState?.phase === "auth" && draft && sessions.current.get(draft.key) && (
+                    <SignIn session={sessions.current.get(draft.key)!} state={draftState} queue={queues.current.get(draft.key)} onError={(cause) => setError(messageOf(cause))} />
+                  )}
                 </div>
               )}
               <Composer
@@ -1365,19 +1370,13 @@ function ChatView({ viewing, onView, session, state, git, onReview, queue, queue
       </div>
     );
   }
-  const footer = (state.permissions.length > 0 || (state.authMethods.length > 0 && state.phase === "auth") || state.phase === "turn" || pending) ? (
+  const footer = (state.permissions.length > 0 || state.phase === "auth" || state.phase === "turn" || pending) ? (
     <>
       {pending}
       {state.permissions.map((ask) => (
         <PermissionCard key={ask.id} title={ask.title} options={ask.options} onAnswer={(optionId) => session.answerPermission(ask.id, optionId)} />
       ))}
-      {state.authMethods.length > 0 && state.phase === "auth" && (
-        <div className="comp-agent-chat-view__auth flex flex-wrap gap-2">
-          {state.authMethods.filter((m) => m.type !== "terminal").map((m) => (
-            <Button key={m.id} size="sm" variant="outline" className="comp-agent-chat-view__auth-method h-auto min-h-8 max-w-full whitespace-normal wrap-anywhere py-1.5 text-left" onClick={() => void session.authenticate(m.id)}>{m.name}</Button>
-          ))}
-        </div>
-      )}
+      {state.phase === "auth" && <SignIn session={session} state={state} queue={queue} onError={onError} />}
       {state.phase === "turn" && state.permissions.length === 0 && (
         <div className="comp-agent-chat-view__working flex items-center gap-2 opacity-70" role="status">
           <span className="comp-agent-chat-view__pulse size-1.5 animate-pulse rounded-full bg-foreground" />

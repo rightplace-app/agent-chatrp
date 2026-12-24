@@ -12,10 +12,14 @@ export interface LogEntry { seq: number; at: number; dir: "start" | "in" | "out"
 
 export interface OpenPermission { seq: number; rpcId: number | string; params: unknown }
 export interface LogMode { id: string; name: string; description?: string | null }
-export interface LogAuthMethod { id: string; name: string; description?: string | null; type?: string }
+export interface LogAuthMethod { id: string; name: string; description?: string | null; type?: string; _meta?: Record<string, unknown> | null }
 
 /** How far the current process is with opening the conversation. */
-export type Opening = "none" | "initializing" | "initialized" | "opening" | "opened" | "failed";
+export type Opening = "none" | "initializing" | "initialized" | "opening" | "opened" | "auth" | "failed";
+
+/** -32000 is ACP's "sign in first", and also a number any program may use for an error of its own: the words decide. */
+const asksToSignIn = (error: RpcError | undefined): boolean =>
+  error?.code === -32000 && /auth|sign.?in|log.?in|credential/i.test(errorText(error));
 
 type Json = Record<string, unknown>;
 interface OpenRequest { method: string; params: Json }
@@ -55,6 +59,9 @@ export class ChatLog {
   sessionId: string | null = null;
   /** The provider asked for a sign-in and has not had one since. */
   authNeeded = false;
+  /** The sign-in the provider is working on (its method), and why the last one failed. */
+  signingIn: string | null = null;
+  signInError: RpcError | null = null;
   permissions: OpenPermission[] = [];
   /** Agent requests this client does not offer, not answered yet. */
   unknownRequests: { rpcId: number | string; method: string }[] = [];
@@ -136,6 +143,8 @@ export class ChatLog {
     this.opening = "none";
     this.openError = null;
     this.authNeeded = false;
+    this.signingIn = null;
+    this.signInError = null;
     this.endReplay(false);
     this.requests.clear();
     this.permissions = [];
@@ -178,6 +187,7 @@ export class ChatLog {
     const params = (message.params ?? {}) as Json;
     this.requests.set(String(id), { method, params });
     if (method === "initialize") this.opening = "initializing";
+    if (method === "authenticate") { this.signingIn = String(params.methodId ?? ""); this.signInError = null; }
     if (method === "session/new" || method === "session/load") {
       this.opening = "opening";
       this.openError = null;
@@ -245,6 +255,7 @@ export class ChatLog {
     } else if (method === "session/new" || method === "session/load") {
       this.endReplay(!error);
       const sessionId = method === "session/load" ? String(params.sessionId ?? "") : String(result?.sessionId ?? "");
+      if (asksToSignIn(error)) { this.opening = "auth"; this.authNeeded = true; return; }
       if (error || !sessionId) {
         this.opening = "failed";
         this.openError = error ?? { code: -32603, message: "the agent returned no session" };
@@ -279,10 +290,15 @@ export class ChatLog {
         const reason = result?.stopReason;
         if (typeof reason === "string" && reason !== "end_turn") this.update((t) => addNotice(t, `Stopped: ${reason}`));
       }
+    } else if (method === "authenticate") {
+      this.signingIn = null;
+      this.signInError = error ?? null;
+      if (error) return;
+      this.authNeeded = false;
+      // The conversation that could not open without a sign-in opens now.
+      if (this.opening === "auth") this.opening = "initialized";
     } else if (error) {
       return;
-    } else if (method === "authenticate") {
-      this.authNeeded = false;
     } else if (method === "session/set_mode") {
       this.update((t) => ({ ...t, currentModeId: String(params.modeId ?? t.currentModeId) }));
     } else if (method === "session/set_model") {

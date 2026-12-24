@@ -35,10 +35,12 @@ export class AgentSession {
     this.state = { phase: p, transcript: t, sessionId: "s", modes: [{ id: "m1", name: long ? "Bypass all permission requests" : "Plan" }, { id: "m2", name: "Manual" }],
       permissions: q.get("perm") ? [{ id: 1, title: "Run " + W, toolKind: "execute", options: [{ optionId: "a", name: "Yes, and don't ask again for " + W, kind: "allow_always" }, { optionId: "b", name: "No", kind: "reject_once" }] }] : [],
       authMethods: p === "auth" ? [{ id: "z", name: "Sign in with " + W }] : [], error: p === "failed" ? "Could not start " + W : null, startStep: p === "starting" ? "session" : null,
+      signingIn: q.get("signing") ? "z" : null, signInError: q.get("signerror") ? "Sign-in failed: " + W : null,
       cwd: "/Users/x/" + (long ? "a-project-folder-with-quite-a-long-name-for-a-narrow-pane" : "proj"), since: Date.now() };
   }
   state: any;
   get snapshot() { return this.state; }
+  get opened() { return this.state.phase !== "auth"; }
   get embeddedContext() { return true; }
   get promptCapabilities() { return { image: true, embeddedContext: true, known: true }; }
   queueFacts() { return { phase: this.state.phase, known: false, permissions: 0, startSeq: 0, startedAt: 0, lastAt: 0, turnEnd: null, sent: () => false }; }

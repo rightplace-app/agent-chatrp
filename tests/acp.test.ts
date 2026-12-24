@@ -196,6 +196,69 @@ describe("AgentSession", () => {
     expect(a.state.transcript.items.at(-1)).toMatchObject({ text: "Sign in with Claude Code's own program, then send again." });
   });
 
+  describe("a provider that wants a sign-in before it opens a conversation", () => {
+    // What Grok Build 1.0.116 answers without credentials (2026-12-23).
+    const refusal = { code: -32000, message: "Authentication required", data: "no auth method id provided" };
+    const methods = [{ id: "grok.com", name: "Grok", description: "Sign in with Grok" }];
+    const provider = (signIn: Script, given: { in: boolean } = { in: false }): Script => (m, emit) => {
+      if (m.method === "initialize") emit({ jsonrpc: "2.0", id: m.id, result: { protocolVersion: 1, agentCapabilities: {}, authMethods: methods } });
+      else if (m.method === "session/new") emit(given.in ? { jsonrpc: "2.0", id: m.id, result: { sessionId: "s-1" } } : { jsonrpc: "2.0", id: m.id, error: refusal });
+      else signIn(m, emit);
+    };
+
+    it("offers its sign-in, and opens the conversation when it is done", async () => {
+      const given = { in: false };
+      let finish = () => {};
+      const core = new FakeCore(provider((m, emit) => {
+        if (m.method === "authenticate") finish = () => { given.in = true; emit({ jsonrpc: "2.0", id: m.id, result: {} }); };
+      }, given));
+      const a = page(core, { name: "Grok Build" });
+      const started = a.session.start(null);
+      await vi.waitFor(() => expect(a.state.phase).toBe("auth"));
+      expect(a.state).toMatchObject({ error: null, authMethods: methods, signingIn: null });
+      expect(a.session.opened).toBe(false);
+      expect(await a.session.prompt("too early")).toBe(false);
+      const done = a.session.authenticate("grok.com");
+      await vi.waitFor(() => expect(a.state.signingIn).toBe("grok.com"));
+      finish();
+      expect(await done).toBe(true);
+      await started;
+      expect(a.state).toMatchObject({ phase: "ready", signingIn: null, sessionId: "s-1" });
+      expect(core.starts).toBe(1);
+    });
+
+    it("says why a sign-in failed and offers it again", async () => {
+      const core = new FakeCore(provider((m, emit) => emit({ jsonrpc: "2.0", id: m.id, error: { code: -32603, message: "The code expired" } })));
+      const a = page(core);
+      void a.session.start(null);
+      await vi.waitFor(() => expect(a.state.phase).toBe("auth"));
+      expect(await a.session.authenticate("grok.com")).toBe(false);
+      expect(a.state).toMatchObject({ phase: "auth", signingIn: null });
+      expect(a.state.signInError).toContain("The code expired");
+    });
+
+    it("starts the provider again to end a sign-in nobody finishes", async () => {
+      const core = new FakeCore(provider(() => {}));
+      const a = page(core);
+      void a.session.start(null);
+      await vi.waitFor(() => expect(a.state.phase).toBe("auth"));
+      const waiting = a.session.authenticate("grok.com");
+      await vi.waitFor(() => expect(a.state.signingIn).toBe("grok.com"));
+      await a.session.startAgain();
+      expect(await waiting).toBe(false);
+      await vi.waitFor(() => expect(core.starts).toBe(2));
+      await vi.waitFor(() => expect(a.state).toMatchObject({ phase: "auth", signingIn: null, error: null }));
+    });
+
+    it("keeps an error that is not about a sign-in as an error", async () => {
+      const core = new FakeCore((m, emit) => emit({ jsonrpc: "2.0", id: m.id, ...(m.method === "initialize" ? { result: { protocolVersion: 1 } } : { error: { code: -32000, message: "The folder is locked" } }) }));
+      const a = page(core);
+      await a.session.start(null);
+      expect(a.state.phase).toBe("failed");
+      expect(a.state.error).toContain("The folder is locked");
+    });
+  });
+
   it("reports a provider that exits while starting with its own error output", async () => {
     const core: FakeCore = new FakeCore(() => { core.stderr("bad option\n"); core.exit("failed"); });
     const a = page(core);

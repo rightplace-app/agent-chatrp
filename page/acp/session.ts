@@ -8,7 +8,7 @@
  */
 import { startError, type AppletStore } from "../folders.js";
 import { askCopies } from "./askCopies.js";
-import { AcpRpc, AcpRpcError, errorDetail } from "./rpc.js";
+import { AcpRpc, AcpRpcError, errorDetail, errorText } from "./rpc.js";
 import { ChatLog, type LogEntry } from "./chatLog.js";
 import { addNotice, emptyTranscript, type Attachment, type Transcript } from "./transcript.js";
 import type { ContentBlock } from "./prompt.js";
@@ -30,12 +30,14 @@ const TAKEOVER_MS = 5000;
 const CHOOSE_WAIT_MS = 8000;
 /** How long a chat that is thrown away waits for its provider to delete the conversation. */
 const DELETE_WAIT_MS = 3000;
+/** How long a provider may take to stop before it is started again. */
+const STOP_WAIT_MS = 10_000;
 
 export interface AgentInfo { id: string; name: string; icon: string; version?: string | null; initialModeId?: string | null }
 export interface PermissionOption { optionId: string; name: string; kind: string }
 export interface PermissionAsk { id: number; title: string; toolKind: string; options: PermissionOption[] }
 export interface SessionMode { id: string; name: string; description?: string | null }
-export interface AuthMethod { id: string; name: string; description?: string | null; type?: string }
+export interface AuthMethod { id: string; name: string; description?: string | null; type?: string; _meta?: Record<string, unknown> | null }
 
 export type Phase = "starting" | "ready" | "turn" | "auth" | "ended" | "failed";
 
@@ -49,6 +51,9 @@ export interface SessionState {
   modes: SessionMode[];
   permissions: PermissionAsk[];
   authMethods: AuthMethod[];
+  /** The sign-in method the provider is working on, and why the last sign-in failed. */
+  signingIn?: string | null;
+  signInError?: string | null;
   error: string | null;
   /** The step of `starting`; null in every other phase. */
   startStep: StartStep | null;
@@ -158,7 +163,8 @@ export class AgentSession {
   private phase(): Phase {
     const { log } = this;
     if (this.failure !== null) return "failed";
-    if (log.exited && !log.running) return this.state.startStep ? "starting" : "ended";
+    if (log.exited && !log.running) return this.state.startStep || this.again ? "starting" : "ended";
+    if (log.opening === "auth") return "auth";
     if (log.opening !== "opened") return "starting";
     if ((this.sending !== null && log.awaits(this.sending)) || log.turnOpen) return "turn";
     return log.authNeeded ? "auth" : "ready";
@@ -177,6 +183,8 @@ export class AgentSession {
       sessionId: log.sessionId,
       modes: log.modes,
       authMethods: log.authMethods,
+      signingIn: log.signingIn,
+      signInError: log.signInError && errorText(log.signInError),
       permissions: log.permissions.map(permissionAsk),
       error: this.failure,
       since: phase === this.state.phase ? this.state.since : Date.now(),
@@ -210,6 +218,10 @@ export class AgentSession {
       await this.openConversation(cwd, !started.alreadyRunning);
     } catch (error) {
       this.attached = true;
+      if (this.again && !this.left) {
+        this.again = false;
+        return this.start(this.previousSessionId, this.folder);
+      }
       if (!this.left) this.fail(startError(error, this.folder));
     }
   }
@@ -297,12 +309,27 @@ export class AgentSession {
    * starting page went away in the middle).
    */
   private async openConversation(cwd: string, mine: boolean): Promise<void> {
+    this.opens = true;
+    try {
+      await this.openUntilReady(cwd, mine);
+    } finally {
+      this.opens = false;
+    }
+  }
+
+  private async openUntilReady(cwd: string, mine: boolean): Promise<void> {
     const { log } = this;
     let opener = mine;
     while (!this.left) {
       if (log.exited) throw new Error("The agent stopped while starting.");
       if (log.opening === "opened") break;
       if (log.opening === "failed") throw log.openError ? new AcpRpcError(log.openError) : new Error("the conversation did not open");
+      if (log.opening === "auth") {
+        // A copy has nobody to sign in for it.
+        if (this.forkOf) throw new Error(`${this.agent.name} asks you to sign in.`);
+        await this.changed();
+        continue;
+      }
       const waiting = log.opening === "initializing" || log.opening === "opening";
       if (waiting || !opener) {
         const at = log.seq;
@@ -317,13 +344,19 @@ export class AgentSession {
           clientInfo: { name: "rightplace-agent-chat", title: "RightPlace Agent Chat", version: "0.1.0" },
         });
       } else {
-        await this.openSession(cwd);
+        // Without a sign-in the conversation waits for one instead of failing.
+        await this.openSession(cwd).catch((error) => { if (log.opening !== "auth") throw error; });
       }
     }
     if (this.left) return;
     this.publish();
     await this.setPicks();
   }
+
+  /** `openConversation` runs. */
+  private opens = false;
+  /** The provider is being stopped to start again (`startAgain`). */
+  private again = false;
 
   private async openSession(cwd: string): Promise<void> {
     if (this.forkOf && !this.previousSessionId) {
@@ -543,7 +576,7 @@ export class AgentSession {
    */
   async prompt(text: string, blocks?: ContentBlock[], attachments?: Attachment[], requestId?: number): Promise<boolean> {
     const sessionId = this.log.sessionId;
-    if (!sessionId || this.phase() === "turn") return false;
+    if (!sessionId || !this.opened || this.phase() === "turn") return false;
     // Never with another model than the one shown: a choice made during the start is set first.
     if (this.picks.length) {
       await Promise.race([this.setPicks(), new Promise((resolve) => setTimeout(resolve, CHOOSE_WAIT_MS))]);
@@ -691,8 +724,42 @@ export class AgentSession {
     else await this.rpc.request("session/set_config_option", { sessionId, configId, value });
   }
 
-  async authenticate(methodId: string): Promise<void> {
-    await this.rpc.request("authenticate", { methodId });
+  /**
+   * Asks the provider to sign the person in with one of its own methods: it
+   * opens the browser itself and keeps what it gets; nothing of it comes here.
+   * True when it says the sign-in is done. Why it failed is in the state.
+   */
+  async authenticate(methodId: string): Promise<boolean> {
+    if (this.log.signingIn !== null) return false;
+    return this.rpc.request("authenticate", { methodId }).then(() => true, () => false);
+  }
+
+  /** Whether the provider has this conversation open: a sign-in can be asked before that, or in the middle. */
+  get opened(): boolean {
+    return this.log.opening === "opened";
+  }
+
+  /**
+   * Starts the provider again: after a sign-in in its own program, which a
+   * running one does not notice, or to end a sign-in nobody finishes (ACP has
+   * no way to take `authenticate` back).
+   */
+  async startAgain(): Promise<void> {
+    if (this.again) return;
+    this.again = true;
+    try {
+      const opens = this.opens;
+      await this.host.call("stopAgent", { key: this.key });
+      // A start that waits for the sign-in sees the end itself and begins anew.
+      if (opens) return;
+      const until = Date.now() + STOP_WAIT_MS;
+      while (!this.left && !this.log.exited && Date.now() < until) await this.changed(500);
+      this.again = false;
+      if (!this.left) await this.restart();
+    } catch (error) {
+      this.again = false;
+      throw error;
+    }
   }
 
   /** Leaves the chat: this page stops following it and the agent keeps running. */
