@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { Check, Search } from "lucide-react";
-import { Modal } from "@rightplace/ui";
+import { Button, Modal } from "@rightplace/ui";
 import type { AgentInfo, SessionState } from "./acp/session.js";
 import type { ConfigSelect, OptionPick } from "./acp/modelCache.js";
 import { ProviderMark } from "./providerMarks.js";
@@ -21,6 +21,10 @@ export interface ModelPickerProps {
   agentId: string | null;
   /** Set only while the chat has no message yet: the provider can still change. */
   onPickProvider?: (agentId: string) => void;
+  /** Opens Settings > Providers; false when this RightPlace cannot, and then the way there is said in words. */
+  onSetUp?: () => Promise<boolean>;
+  /** Settings is open: the dialog goes away without taking the focus back. */
+  onSettingsOpen?: () => void;
   state?: SessionState;
   /** The options to show: the provider's own, or the ones it listed last while it starts. */
   selects: ConfigSelect[];
@@ -33,7 +37,8 @@ export interface ModelPickerProps {
  * its other session options (such as reasoning) on the right. While the
  * provider starts, the models are the ones it listed last (modelCache.ts).
  */
-export function ModelPicker({ open, onClose, agents, agentId, onPickProvider, state, selects, onPick, startsOnSend }: ModelPickerProps) {
+export function ModelPicker({ open, onClose, agents, agentId, onPickProvider, onSetUp, onSettingsOpen, state, selects, onPick, startsOnSend }: ModelPickerProps) {
+  const [inWords, setInWords] = useState(false);
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
   const listRef = useRef<HTMLDivElement>(null);
@@ -41,7 +46,7 @@ export function ModelPicker({ open, onClose, agents, agentId, onPickProvider, st
   const modelOption = selects.find((o) => o.category === "model");
   const sideOptions = selects.filter((o) => o !== modelOption && o.category !== "mode");
 
-  useEffect(() => { if (open) { setQuery(""); setActive(0); } }, [open]);
+  useEffect(() => { if (open) { setQuery(""); setActive(0); setInWords(false); } }, [open]);
 
   const models = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -162,9 +167,10 @@ export function ModelPicker({ open, onClose, agents, agentId, onPickProvider, st
           </div>
         )}
       </div>
-      <div className="comp-agent-chat-picker__foot flex shrink-0 items-center gap-3 border-t border-border px-4 opacity-70" style={{ height: 36 }}>
-        <span className="truncate">↑↓ to move · Enter to choose · Esc to close</span>
-        <span className="ml-auto truncate max-sm:hidden">Providers are set up in Settings › Providers</span>
+      <div className="comp-agent-chat-picker__foot flex shrink-0 items-center gap-3 border-t border-border px-4" style={{ height: 40 }}>
+        <span className="min-w-0 truncate opacity-70 max-sm:hidden">↑↓ to move · Enter to choose · Esc to close</span>
+        {inWords ? <span className="ml-auto min-w-0 truncate" role="status">Open Settings, then choose Providers.</span>
+          : onSetUp && <Button variant="outline" size="lg" className="comp-agent-chat-picker__setup ml-auto min-w-0 shrink" onClick={() => void onSetUp().then((opened) => (opened ? onSettingsOpen?.() : setInWords(true)))}><span className="truncate">Set up providers</span></Button>}
       </div>
       </div>
     </Modal>

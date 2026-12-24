@@ -158,7 +158,9 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
   const [settingsHint, setSettingsHint] = useState(false);
   const openProviders = useCallback(async () => {
     const opened = await (ctx.sdk.navigation?.setActiveRoute("/settings/providers") as Promise<unknown> | undefined)?.catch(() => null);
-    setSettingsHint((opened as { opened?: boolean } | null | undefined)?.opened !== true);
+    const done = (opened as { opened?: boolean } | null | undefined)?.opened === true;
+    setSettingsHint(!done);
+    return done;
   }, [ctx]);
 
   const reloadAgents = useCallback(async () => {
@@ -1181,7 +1183,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
             git={git.state} onReview={review}
             queue={queues.current.get(session.key)} queueView={queueViews[session.key]} onError={(cause) => setError(messageOf(cause))}
             listEntries={isOutside(chat?.cwd ?? relFolders.current.get(session.key)) ? undefined : (dir) => listEntriesIn(chat?.cwd ?? relFolders.current.get(session.key) ?? "", dir)}
-            onNewChat={newChat}
+            onNewChat={newChat} onSetUpProviders={openProviders}
             onRename={chat ? () => { setRenameText(chatTitle(chat)); setRenaming(chat); } : undefined}
             actions={actions} chapters={chapters}
           />
@@ -1242,7 +1244,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
                 listEntries={isOutside(draftCwd) ? undefined : (dir) => listEntriesIn(draftCwd, dir)}
                 savedAgents={composerAgents} dropAgent={dropAgent}
                 git={git.state} onReview={review} place={placeMenu} startsOnSend={freshWorktree}
-                onNewChat={newChat}
+                onNewChat={newChat} onSetUpProviders={openProviders}
                 attachRef={draftAttachRef}
                 dropContext={dropContext} nativeDrops={nativeDrops}
                 autoFocus
@@ -1262,7 +1264,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
               onSend={(t, mentions, attachments, typed) => { setTexts((prev) => ({ ...prev, [side.key]: "" })); void deliver(side.key, t, mentions, attachments, typed); }}
               queue={queues.current.get(side.key)} queueView={queueViews[side.key]} onError={(cause) => setError(messageOf(cause))}
               listEntries={isOutside(relFolders.current.get(side.key)) ? undefined : (dir) => listEntriesIn(relFolders.current.get(side.key) ?? "", dir)}
-              onNewChat={newChat}
+              onNewChat={newChat} onSetUpProviders={openProviders}
             />
           </SideChat>
         )}
@@ -1324,7 +1326,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
   );
 }
 
-function ChatView({ viewing, onView, session, state, git, onReview, queue, queueView, onError, dropContext, nativeDrops, text, onText, onSend, agents, openLink, resolveImage, listEntries, onNewChat, onRename, actions, chapters, savedAgents, dropAgent, pending, cachedOptions }: {
+function ChatView({ viewing, onView, session, state, git, onReview, queue, queueView, onError, dropContext, nativeDrops, text, onText, onSend, agents, openLink, resolveImage, listEntries, onNewChat, onSetUpProviders, onRename, actions, chapters, savedAgents, dropAgent, pending, cachedOptions }: {
   /** What the chat's provider listed last (modelCache.ts). */
   cachedOptions?: ConfigSelect[];
   savedAgents?: ComposerAgent[]; dropAgent?: AgentDrop; pending?: ReactNode;
@@ -1335,7 +1337,7 @@ function ChatView({ viewing, onView, session, state, git, onReview, queue, queue
   queue?: ChatQueue; queueView?: QueueView; onError: (cause: unknown) => void;
   dropContext?: ContextDropTarget; nativeDrops?: NativeDrops;
   session: AgentSession; state: SessionState; text: string; onText: (t: string) => void; onSend: (t: string, mentions: Mention[], attachments: PendingAttachment[], typed?: string) => void; agents: AgentInfo[];
-  openLink: (href: string) => void; resolveImage: ResolveImage | null; listEntries?: (dir: string) => Promise<EntryList>; onNewChat: () => void; onRename?: () => void;
+  openLink: (href: string) => void; resolveImage: ResolveImage | null; listEntries?: (dir: string) => Promise<EntryList>; onNewChat: () => void; onSetUpProviders: () => Promise<boolean>; onRename?: () => void;
 }) {
   const { transcript } = state;
   const items = transcript.items;
@@ -1414,7 +1416,7 @@ function ChatView({ viewing, onView, session, state, git, onReview, queue, queue
             onStop={queue ? () => void queue.stop().catch(onError) : undefined}
             waitProblem={waiting >= MAX_QUEUED ? `${MAX_QUEUED} messages are waiting already. Send or remove one first.` : null}
             text={text} onText={onText} onSend={onSend} autoFocus savedAgents={savedAgents} dropAgent={dropAgent}
-            listEntries={listEntries} onNewChat={onNewChat} onRename={onRename} attachRef={attachRef} dropContext={dropContext} nativeDrops={nativeDrops}
+            listEntries={listEntries} onNewChat={onNewChat} onSetUpProviders={onSetUpProviders} onRename={onRename} attachRef={attachRef} dropContext={dropContext} nativeDrops={nativeDrops}
           />
         </div>
       </div>

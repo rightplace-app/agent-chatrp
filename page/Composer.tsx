@@ -40,6 +40,8 @@ export interface ComposerProps {
   agentId: string | null;
   /** Set only while the chat has no message yet: the provider can still change. */
   onPickProvider?: (agentId: string) => void;
+  /** Opens Settings > Providers; false when this RightPlace cannot. */
+  onSetUpProviders?: () => Promise<boolean>;
   state?: SessionState;
   session?: AgentSession;
   /** The options the provider listed last; they show until it has answered. */
@@ -103,7 +105,7 @@ export interface ComposerProps {
  * and its model are chips in the box. While the provider starts, its steps
  * show at the top of the box and typing stays open; a turn turns send into stop.
  */
-export function Composer({ agents, agentId, onPickProvider, state, session, cachedOptions, picks, onPick, text, onText, onTyping, onSend, onStop, waitProblem, git, onReview, place, startsOnSend, attachRef, dropContext, nativeDrops, listEntries, savedAgents, dropAgent, onNewChat, onRename, autoFocus, focusKey, folder = "", onPickFolder, listFolders, pickOutside, folderMemory, rootName = "Project folder" }: ComposerProps) {
+export function Composer({ agents, agentId, onPickProvider, onSetUpProviders, state, session, cachedOptions, picks, onPick, text, onText, onTyping, onSend, onStop, waitProblem, git, onReview, place, startsOnSend, attachRef, dropContext, nativeDrops, listEntries, savedAgents, dropAgent, onNewChat, onRename, autoFocus, focusKey, folder = "", onPickFolder, listFolders, pickOutside, folderMemory, rootName = "Project folder" }: ComposerProps) {
   const [choosingFolder, setChoosingFolder] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const mdRef = useRef<MarkdownInputRef>(null);
@@ -538,7 +540,7 @@ export function Composer({ agents, agentId, onPickProvider, state, session, cach
       )}
       <ImageModal image={shownImage} onClose={() => { setShownImage(null); focusInput(); }} />
       <ModelPicker open={picking} onClose={() => { setPicking(false); focusInput(); }}
-        agents={agents} agentId={agentId} onPickProvider={onPickProvider} state={state} startsOnSend={startsOnSend}
+        agents={agents} agentId={agentId} onPickProvider={onPickProvider} onSetUp={onSetUpProviders} onSettingsOpen={() => setPicking(false)} state={state} startsOnSend={startsOnSend}
         selects={selects} onPick={(pick) => (onPick ? onPick(pick) : void session?.pick(pick))} />
     </div>
   );
