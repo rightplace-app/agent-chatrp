@@ -23,9 +23,9 @@ export const LooksContext = createContext<ReadonlyMap<string, AgentLook>>(new Ma
 
 export function AgentFace({ profile, size = 20 }: { profile: Pick<AgentProfile, "name" | "color"> & { id?: string }; size?: number }) {
   const look = useContext(LooksContext).get(profile.id ?? "");
-  if (look?.portrait) return <img className="comp-agent-face comp-agent-face--portrait shrink-0 rounded-md object-cover" src={look.portrait} alt="" draggable={false} style={{ width: size, height: size }} />;
+  if (look?.portrait) return <img className="comp-agent-face comp-agent-face--portrait shrink-0 rounded-full object-cover" src={look.portrait} alt="" draggable={false} style={{ width: size, height: size }} />;
   return (
-    <span className="comp-agent-face flex shrink-0 items-center justify-center rounded-md font-semibold text-white" aria-hidden
+    <span className="comp-agent-face flex shrink-0 items-center justify-center rounded-full font-semibold text-white" aria-hidden
       style={{ background: look?.color || profile.color || "#64748b", width: size, height: size, fontSize: Math.round(size * 0.6), lineHeight: 1 }}>
       {[...profile.name.trim()][0]?.toUpperCase() ?? "?"}
     </span>
