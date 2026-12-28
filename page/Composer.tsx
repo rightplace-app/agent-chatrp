@@ -98,6 +98,8 @@ export interface ComposerProps {
   folderMemory?: FolderMemory;
   /** Name shown for the project folder itself. */
   rootName?: string;
+  /** The folder at the top of the tree when it is not the project folder itself (`home.ts`). */
+  rootFolder?: string;
 }
 
 /**
@@ -105,7 +107,7 @@ export interface ComposerProps {
  * and its model are chips in the box. While the provider starts, its steps
  * show at the top of the box and typing stays open; a turn turns send into stop.
  */
-export function Composer({ agents, agentId, onPickProvider, onSetUpProviders, state, session, cachedOptions, picks, onPick, text, onText, onTyping, onSend, onStop, waitProblem, git, onReview, place, startsOnSend, attachRef, dropContext, nativeDrops, listEntries, savedAgents, dropAgent, onNewChat, onRename, autoFocus, focusKey, folder = "", onPickFolder, listFolders, pickOutside, folderMemory, rootName = "Project folder" }: ComposerProps) {
+export function Composer({ agents, agentId, onPickProvider, onSetUpProviders, state, session, cachedOptions, picks, onPick, text, onText, onTyping, onSend, onStop, waitProblem, git, onReview, place, startsOnSend, attachRef, dropContext, nativeDrops, listEntries, savedAgents, dropAgent, onNewChat, onRename, autoFocus, focusKey, folder = "", onPickFolder, listFolders, pickOutside, folderMemory, rootName = "Project folder", rootFolder = "" }: ComposerProps) {
   const [choosingFolder, setChoosingFolder] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const mdRef = useRef<MarkdownInputRef>(null);
@@ -515,8 +517,8 @@ export function Composer({ agents, agentId, onPickProvider, onSetUpProviders, st
       <div className="comp-agent-chat-composer__foot flex flex-wrap items-center gap-x-3 gap-y-1 px-2 pt-2 opacity-70">
         {onPickFolder && listFolders ? (
           <button type="button" className="comp-agent-chat-composer__folder comp-agent-chat-composer__folder--pick -mx-1 flex h-6 max-w-full min-w-0 items-center gap-1.5 whitespace-nowrap rounded-md px-1 hover:bg-foreground/5"
-            title={`Folder the provider runs in: ${folder || rootName}`} onClick={() => setChoosingFolder(true)}>
-            <Folder size={14} className="shrink-0" /><span className="truncate">{folder ? folderName(folder) : rootName}</span><ChevronDown size={13} className="shrink-0" />
+            title={`Folder the provider runs in: ${folder === rootFolder ? rootName : folder}`} onClick={() => setChoosingFolder(true)}>
+            <Folder size={14} className="shrink-0" /><span className="truncate">{folder === rootFolder ? rootName : folderName(folder)}</span><ChevronDown size={13} className="shrink-0" />
           </button>
         ) : state?.cwd ? (
           <span className="comp-agent-chat-composer__folder flex max-w-full min-w-0 items-center gap-1.5 whitespace-nowrap" title={`${state.cwd} (a chat keeps the folder it started in)`}>
@@ -536,7 +538,7 @@ export function Composer({ agents, agentId, onPickProvider, onSetUpProviders, st
       </div>
       {onPickFolder && listFolders && (
         <FolderPicker open={choosingFolder} onClose={() => { setChoosingFolder(false); focusInput(); }}
-          value={folder} onPick={onPickFolder} listFolders={listFolders} rootName={rootName} pickOutside={pickOutside} memory={folderMemory} />
+          value={folder} onPick={onPickFolder} listFolders={listFolders} rootName={rootName} rootFolder={rootFolder} pickOutside={pickOutside} memory={folderMemory} />
       )}
       <ImageModal image={shownImage} onClose={() => { setShownImage(null); focusInput(); }} />
       <ModelPicker open={picking} onClose={() => { setPicking(false); focusInput(); }}

@@ -13,6 +13,7 @@ import { SideChat, sideItems } from "./SideChat.js";
 import { forgetChapters, useChapters, type Chapters } from "./chapters.js";
 import { Onboarding } from "./Onboarding.js";
 import { nativeDrops as hearDrops, type NativeDrops } from "./nativeDrop.js";
+import { homeOf, projectsWithAgents, type Home } from "./home.js";
 import { chatFolder, folderMemory, isOutside, projectRootFrom, type AppletStore } from "./folders.js";
 import { openWebLink } from "./openLink.js";
 import type { ResolveImage } from "./remoteImages.js";
@@ -395,6 +396,9 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
   // The folder a new chat runs in: relative to the project folder ("" is the
   // project folder), or an absolute path outside it (`folders.ts`). It stays for the next new chat on this page.
   const [draftCwd, setDraftCwd] = useState("");
+  /** Where new chats start (`home.ts`); null while it is not known, and no new chat is offered. */
+  const [home, setHome] = useState<Home | null>(null);
+  const [homeError, setHomeError] = useState<string | null>(null);
   const draftCwdRef = useRef(draftCwd);
   draftCwdRef.current = draftCwd;
   // The new chat gets a worktree of its own. It is made when the first message
@@ -449,6 +453,21 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
     if (current?.started && current.cwd !== cwd) warmDraft(current.agentId);
   }, [warmDraft]);
 
+  /** The folder the new chat had before a worktree was chosen. */
+  const homeFolder = useRef("");
+  useEffect(() => {
+    let live = true;
+    homeOf(ctx.sdk.resources, resourceId).then((next) => {
+      if (!live) return;
+      homeFolder.current = next.folder;
+      if (next.folder) pickDraftFolder(next.folder);
+      setHome(next);
+    }, (cause) => { if (live) setHomeError(messageOf(cause)); });
+    return () => { live = false; };
+    // Once per Resource: it does not change, and the person's own choice of a folder must stay.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ctx, resourceId]);
+
   // The project folder, learned from any started provider: its folder minus
   // the part chosen inside the project.
   const knownRoot = useMemo(() => {
@@ -464,7 +483,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
   const lastRoot = useRef<string | null>(null);
   if (knownRoot) lastRoot.current = knownRoot;
   const projectRoot = lastRoot.current;
-  const projectFolderName = projectRoot?.split(/[\\/]/).filter(Boolean).pop() ?? "Project folder";
+  const projectFolderName = home?.own ? "RightPlace Chat folder" : projectRoot?.split(/[\\/]/).filter(Boolean).pop() ?? "Project folder";
 
   /** The system's folder dialog, for a folder outside the project (scope `fs:local:read`, checked by the host). */
   const openFile = ctx.sdk.dialog?.openFile;
@@ -571,8 +590,10 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
     return key;
   }, [call, startSession]);
   const listenCalls = useCallback((event: string, handler: () => void) => ctx.sdk.events.listen(event, handler), [ctx]);
+  // RightPlace's own Agent Chat belongs to no project: it calls the agents of all of them.
+  const agentProjects = useMemo(() => (home?.own ? () => projectsWithAgents(ctx.sdk.resources) : undefined), [home, ctx]);
   const agentCalls = useAgentCalls({
-    call, wide, emit: host.emit, listen: listenCalls, projectId: ctx.projectId ?? null, resourceId: resourceId ?? "",
+    call, wide, emit: host.emit, listen: listenCalls, projectId: ctx.projectId ?? null, resourceId: resourceId ?? "", projects: agentProjects,
     providers: agents, providersUnknown: agentsError !== null, chats, chatsLoaded, states, queueViews,
     session: (id) => sessions.current.get(id), queue: (id) => queues.current.get(id),
     run: runChat, createChat, onError: (cause) => setError(messageOf(cause)),
@@ -1091,8 +1112,6 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
     })) as { worktree: Worktree };
     return insideWorktree(made.worktree.path, git.state.repository, shownFolder);
   };
-  /** The folder the chat had before a worktree was chosen. */
-  const homeFolder = useRef("");
   const chosenWorktree = worktrees && draftFolder ? worktreeAt(worktrees, draftFolder)?.path ?? null : null;
   const chooseFresh = (fresh: boolean) => {
     freshRef.current = fresh;
@@ -1201,6 +1220,13 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
           agentsError ? (
             <div className="comp-agent-chat-app__empty m-auto max-w-md p-6 text-center opacity-70">{agentsError}</div>
           ) : <Onboarding onSetUp={() => void openProviders()} hint={settingsHint} />
+        ) : !home ? (
+          homeError
+            ? <div className="comp-agent-chat-app__empty m-auto max-w-md p-6 text-center opacity-70" role="alert">{homeError}</div>
+            : <div className="comp-agent-chat-app__loading m-auto flex items-center gap-2 opacity-70" role="status">
+                <Spinner size={16} className="comp-agent-chat-app__spinner" />
+                Loading…
+              </div>
         ) : (
           <div className="comp-agent-chat-new flex min-h-0 flex-1 flex-col justify-center px-4 pb-[12vh]" {...fileDrop(draftAttachRef, !!nativeDrops)}>
             <div className="comp-agent-chat-new__column mx-auto w-full max-w-(--agent-chat-width)">
@@ -1239,7 +1265,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
                 listFolders={listFolders}
                 pickOutside={pickOutside}
                 folderMemory={folders}
-                rootName={projectFolderName}
+                rootName={projectFolderName} rootFolder={home.folder}
                 onSend={(t, mentions, attachments, typed) => void sendFromDraft(t, mentions, attachments, typed)}
                 listEntries={isOutside(draftCwd) ? undefined : (dir) => listEntriesIn(draftCwd, dir)}
                 savedAgents={composerAgents} dropAgent={dropAgent}

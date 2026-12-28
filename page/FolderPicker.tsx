@@ -14,6 +14,8 @@ export interface FolderPickerProps {
   listFolders: (path: string) => Promise<string[]>;
   /** Name shown for the project folder itself. */
   rootName: string;
+  /** The folder at the top of the inner tree, "" for the project folder. */
+  rootFolder?: string;
   /** Opens the system's folder dialog (scope `fs:local:read`); null when cancelled. Absent on a host without it. */
   pickOutside?: () => Promise<string | null>;
   /** The folders outside the project that were opened before, and those the person trusts. */
@@ -32,7 +34,7 @@ type Listing = { folders: string[] } | { error: string } | "loading";
  * One of the two is open at a time. A click chooses a folder and opens it. A
  * folder outside the project is used only after the person trusts it.
  */
-export function FolderPicker({ open, onClose, value, onPick, listFolders, rootName, pickOutside, memory }: FolderPickerProps) {
+export function FolderPicker({ open, onClose, value, onPick, listFolders, rootName, rootFolder = "", pickOutside, memory }: FolderPickerProps) {
   const [outsideRoot, setOutsideRoot] = useState<string | null>(isOutside(value) ? value : null);
   const [selected, setSelected] = useState(value);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
@@ -44,7 +46,7 @@ export function FolderPicker({ open, onClose, value, onPick, listFolders, rootNa
   const [recent, setRecent] = useState<RecentFolder[]>([]);
   const listRef = useRef<HTMLDivElement>(null);
 
-  const root = useCallback((folder: string) => (isOutside(folder) ? (outsideRoot && within(folder, outsideRoot) ? outsideRoot : folder) : ""), [outsideRoot]);
+  const root = useCallback((folder: string) => (isOutside(folder) ? (outsideRoot && within(folder, outsideRoot) ? outsideRoot : folder) : rootFolder), [outsideRoot, rootFolder]);
   /** Shows `folder` chosen, with everything above it open and the other tree closed. */
   const show = useCallback((folder: string, top: string) => {
     setSelected(folder);
@@ -54,7 +56,7 @@ export function FolderPicker({ open, onClose, value, onPick, listFolders, rootNa
   useEffect(() => {
     if (!open) return;
     const top = root(value);
-    if (top) setOutsideRoot(top);
+    if (isOutside(value)) setOutsideRoot(top);
     setQuery("");
     setError(null);
     setListings({});
@@ -86,8 +88,8 @@ export function FolderPicker({ open, onClose, value, onPick, listFolders, rootNa
       if (q && depth > 0 && !inside.length && !name.toLowerCase().includes(q)) return [];
       return [{ id, name, depth, top: depth === 0 }, ...inside];
     };
-    return [...(outsideRoot ? [walk(outsideRoot, folderName(outsideRoot), 0)] : []), walk("", rootName, 0)].flat();
-  }, [query, listings, expanded, outsideRoot, rootName]);
+    return [...(outsideRoot ? [walk(outsideRoot, folderName(outsideRoot), 0)] : []), walk(rootFolder, rootName, 0)].flat();
+  }, [query, listings, expanded, outsideRoot, rootName, rootFolder]);
 
   const toggle = (row: Row, to = !expanded.has(row.id)) => setExpanded((prev) => {
     if (!to) return new Set([...prev].filter((id) => id !== row.id));
@@ -122,7 +124,7 @@ export function FolderPicker({ open, onClose, value, onPick, listFolders, rootNa
       setOutsideRoot(picked);
       await memory?.opened(picked);
     }
-    show(picked, isOutside(picked) ? picked : "");
+    show(picked, isOutside(picked) ? picked : rootFolder);
   };
   const openFolder = async () => {
     if (!pickOutside || picking) return;
@@ -205,7 +207,7 @@ export function FolderPicker({ open, onClose, value, onPick, listFolders, rootNa
             const isOpen = expanded.has(row.id);
             const listing = isOpen && !query ? listings[row.id] : undefined;
             const pad = { paddingLeft: 8 + row.depth * 16 };
-            const own = row.top && row.id === "";
+            const own = row.top && row.id === rootFolder;
             const view = (
               <div key={row.id} className={own && (outsideRoot || earlierList) ? "comp-agent-chat-folders__project mt-2 border-t border-border/60 pt-2" : undefined}>
                 <div role="treeitem" aria-selected={row.id === selected} aria-expanded={isOpen} aria-level={row.depth + 1} title={row.top && row.id ? row.id : undefined}
@@ -220,7 +222,7 @@ export function FolderPicker({ open, onClose, value, onPick, listFolders, rootNa
                   <Folder size={15} className="shrink-0 opacity-70" />
                   <span className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-3">
                     <span className={`max-w-full min-w-0 truncate ${row.top ? "font-medium" : ""}`}>{row.name}</span>
-                    {row.top && row.id && <span className="comp-agent-chat-folders__outside opacity-70">Outside the project</span>}
+                    {row.top && !own && <span className="comp-agent-chat-folders__outside opacity-70">Outside the project</span>}
                   </span>
                 </div>
                 {listing === "loading" ? (

@@ -46,6 +46,8 @@ export interface AgentCallsEnv {
   emit(event: string, payload: unknown): Promise<unknown>;
   listen(event: string, handler: () => void): Promise<() => void>;
   projectId: string | null;
+  /** The projects whose agents can be called, in place of `projectId`. */
+  projects?: () => Promise<string[]>;
   resourceId: string;
   /** The providers that are on; null while they are not known. */
   providers: AgentInfo[] | null;
@@ -81,7 +83,7 @@ const newId = (prefix: string) => `${prefix}-${Date.now().toString(36)}-${Math.r
 export const profileOf = (agent: SavedAgent): AgentProfile => ({ id: agent.id, name: agent.name, color: agent.color });
 
 export function useAgentCalls(env: AgentCallsEnv) {
-  const { call, wide, emit, listen, projectId, providers, providersUnknown, chats, chatsLoaded, states, queueViews } = env;
+  const { call, wide, emit, listen, projectId, projects, providers, providersUnknown, chats, chatsLoaded, states, queueViews } = env;
   const latest = useRef(env);
   latest.current = env;
   const [saved, setSaved] = useState<{ available: boolean; agents: SavedAgentRow[]; teams: SavedTeamRow[] }>({ available: false, agents: [], teams: [] });
@@ -94,15 +96,22 @@ export function useAgentCalls(env: AgentCallsEnv) {
   const [tick, setTick] = useState(0);
 
   const loadSaved = useCallback(async () => {
-    if (!projectId) return null;
-    const listed = (await wide("listSavedAgents", { projectId }).catch(() => null)) as typeof saved | null;
+    const from = projects ? await projects().catch(() => null) : projectId ? [projectId] : null;
+    if (!from) return null;
+    const lists = await Promise.all(from.map((id) => wide("listSavedAgents", { projectId: id }).catch(() => null) as Promise<typeof saved | null>));
+    const known = lists.filter((list) => list !== null);
+    // One project that does not answer leaves the agents of the others.
+    const listed = known.length || !from.length ? {
+      available: known.some((list) => list.available === true),
+      agents: known.flatMap((list) => list.agents ?? []), teams: known.flatMap((list) => list.teams ?? []),
+    } : null;
     const rows = listed && [...(listed.agents ?? []), ...(listed.teams ?? [])];
     // Agents and teams are called in one way, so their names are told apart together.
     const named = rows && calledBy<SavedAgentRow | SavedTeamRow>(rows);
     const next = listed && named && { available: listed.available === true, agents: named.slice(0, listed.agents?.length ?? 0) as SavedAgentRow[], teams: named.slice(listed.agents?.length ?? 0) as SavedTeamRow[] };
     if (next) setSaved((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
     return next?.agents ?? null;
-  }, [wide, projectId]);
+  }, [wide, projectId, projects]);
   useEffect(() => {
     void loadSaved();
     const onShow = () => { if (document.visibilityState === "visible") void loadSaved(); };
