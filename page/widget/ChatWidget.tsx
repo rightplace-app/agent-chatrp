@@ -16,13 +16,10 @@ const CHATS_TYPE = "rightplace.agent-chat.chats";
 
 /** `ResourceChoice` of @rightplace/ui. */
 export interface ChatChoice { id: string; name: string; type: string; projectId?: string; projectName?: string | null; pinned?: boolean }
-interface ListProps { resources: readonly ChatChoice[]; value?: string | null; onValueChange(id: string): void; "aria-label"?: string; className?: string; emptyText?: string }
+interface SelectProps { resources: readonly ChatChoice[]; value: string; onValueChange(id: string): void; onOpenChange?(open: boolean): void; "aria-label"?: string }
 
 // Newer than some RightPlace versions this runs on: a named import of a missing part stops the whole page.
-const { ResourceSelect, ResourceList } = RightPlaceUI as unknown as {
-  ResourceSelect?: ComponentType<ListProps & { onOpenChange?(open: boolean): void }>;
-  ResourceList?: ComponentType<ListProps>;
-};
+const { ResourceSelect } = RightPlaceUI as unknown as { ResourceSelect?: ComponentType<SelectProps> };
 const { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } = RightPlaceUI;
 
 /** The Agent Chats of this computer; RightPlace's own first. */
@@ -38,9 +35,13 @@ export async function readChats({ sdk }: AppletCtx): Promise<ChatChoice[]> {
     .sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned));
 }
 
-/** What the person chose; when that is gone or nothing was chosen, RightPlace's own, or the only one there is. */
+/**
+ * What the person chose; when that is gone or nothing was chosen, RightPlace's own. A RightPlace that keeps none
+ * yet lists the newest first: there it is the first one the person made. Never nothing while there is a chat
+ * (owner, 2026-12-28), and not remembered as a choice, so RightPlace's own takes the place when it arrives.
+ */
 export function shownChat(chats: readonly ChatChoice[], chosen: string | null): ChatChoice | undefined {
-  return chats.find((chat) => chat.id === chosen) ?? chats.find((chat) => chat.pinned) ?? (chats.length === 1 ? chats[0] : undefined);
+  return chats.find((chat) => chat.id === chosen) ?? chats.find((chat) => chat.pinned) ?? chats.at(-1);
 }
 
 /** Refusals before the person sees one: after 1, 2 and 4 seconds (the page can ask before its permissions are read). */
@@ -83,7 +84,7 @@ export function ChatWidget({ ctx }: { ctx: AppletCtx }) {
     <section className="comp-agent-chat-widget flex h-full min-h-0 w-full min-w-0 flex-col" aria-label="Agent Chat">
       <header className="comp-agent-chat-widget__bar flex shrink-0 items-center gap-1 border-b border-border/40 px-1.5" style={{ height: "var(--toolbar-height)" }}>
         <div className="comp-agent-chat-widget__pick flex min-w-0 flex-1">
-          {!shown ? <span className="comp-agent-chat-widget__title truncate px-1.5 font-semibold">{chats && known && chats.length > 0 ? "Choose a chat" : "Agent Chat"}</span>
+          {!shown ? <span className="comp-agent-chat-widget__title truncate px-1.5 font-semibold">Agent Chat</span>
             : ResourceSelect ? <ResourceSelect aria-label="Chat" resources={chats!} value={shown.id} onValueChange={choose} onOpenChange={(open) => { if (open) reload(); }} />
             : <PlainSelect chats={chats!} shown={shown} onChoose={choose} />}
         </div>
@@ -102,14 +103,7 @@ export function ChatWidget({ ctx }: { ctx: AppletCtx }) {
         {!shown && (
           error && !chats ? <p className="comp-agent-chat-widget__error p-4 wrap-anywhere opacity-80" role="alert">The chats could not be read. {error}</p>
             : !chats || !known ? <div className="comp-agent-chat-widget__loading flex h-full items-center justify-center gap-2 opacity-70" role="status"><Spinner size={16} />Loading…</div>
-            : chats.length === 0 ? <p className="comp-agent-chat-widget__none p-4 text-pretty opacity-80">No Agent Chat yet. Add one to a project, and it shows here.</p>
-            : ResourceList ? <ResourceList className="h-full" aria-label="Chat" resources={chats} onValueChange={choose} />
-            : <ul className="comp-agent-chat-widget__plain h-full overflow-auto p-1">
-                {chats.map((chat) => (
-                  <li key={chat.id}><button type="button" className="comp-agent-chat-widget__plain-chat w-full truncate rounded px-2 py-1 text-left hover:bg-foreground/5"
-                    data-rp-id={chat.id} data-rp-type={`resource:${CHATS_TYPE}`} data-rp-label={chat.name} onClick={() => choose(chat.id)}>{labelOf(chat)}</button></li>
-                ))}
-              </ul>
+            : <p className="comp-agent-chat-widget__none p-4 text-pretty opacity-80">No Agent Chat yet. Add one to a project, and it shows here.</p>
         )}
       </div>
     </section>

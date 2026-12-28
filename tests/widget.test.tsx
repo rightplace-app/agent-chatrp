@@ -12,7 +12,6 @@ vi.mock("@rightplace/ui", async (original) => ({
       {resources.map((r) => <button key={r.id} type="button" onClick={() => onValueChange(r.id)}>{`${r.pinned ? "own" : r.projectName}/${r.name}`}</button>)}
     </div>
   ),
-  ResourceList: ({ resources }: { resources: { name: string }[] }) => <p>{`List: ${resources.map((r) => r.name).join(", ")}`}</p>,
 }));
 
 const { ChatWidget, shownChat, readChats } = await import("../page/widget/ChatWidget.js");
@@ -27,9 +26,10 @@ test("RightPlace's own chat comes first, and is shown until the person chooses a
   expect(shownChat(chats, null)?.id).toBe("own");
   expect(shownChat(chats, "c2")?.id).toBe("c2");
   expect(shownChat(chats, "gone")?.id).toBe("own");
-  // Before RightPlace keeps one itself: the only one there is, else the person chooses.
-  expect(shownChat(chats.slice(1), null)).toBeUndefined();
-  expect(shownChat(chats.slice(1, 2), null)?.id).toBe("c1");
+  // Before RightPlace keeps one itself: the first one the person made (the list has the newest first).
+  expect(shownChat(chats.slice(1), null)?.id).toBe("c2");
+  expect(shownChat(chats.slice(1), "c1")?.id).toBe("c1");
+  expect(shownChat([], null)).toBeUndefined();
 });
 
 test("the chosen chat is the page of its Resource, and the one before stays as it was", async () => {
@@ -64,10 +64,19 @@ test("a chosen chat that is gone gives its place to RightPlace's own", async () 
   expect(container.querySelectorAll(".comp-agent-chat-widget__chat")).toHaveLength(1);
 });
 
-test("without one of RightPlace's own the person chooses; without any it says how to get one", async () => {
-  const first = render(<ChatWidget ctx={widgetCtx({ chats: CHATS.slice(0, 2) }).ctx} />);
-  expect(await screen.findByText("List: Agent Chat, Menu")).toBeTruthy();
-  first.unmount();
+test("without one of RightPlace's own a chat is open all the same, and gives way when RightPlace's own arrives", async () => {
+  const { ctx, asked, list, state } = widgetCtx({ chats: CHATS.slice(0, 2) });
+  render(<ChatWidget ctx={ctx} />);
+  const open = await screen.findByRole("button", { name: "Chosen: Menu" });
+  await waitFor(() => expect(asked.filter((a) => a.verb === "listChats").map((a) => a.resourceId)).toEqual(["c2"]));
+  // Not a choice of the person's: nothing is remembered.
+  expect(state.size).toBe(0);
+  list.now = CHATS;
+  await act(async () => { fireEvent.click(open); });
+  await screen.findByRole("button", { name: "Chosen: RightPlace Chat" });
+});
+
+test("without any chat it says how to get one", async () => {
   render(<ChatWidget ctx={widgetCtx({ chats: [] }).ctx} />);
   expect(await screen.findByText(/No Agent Chat yet/)).toBeTruthy();
 });
