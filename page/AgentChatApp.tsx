@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { useSidebarHost, type AppletCtx, type SidebarAction, type SidebarHostMenuPresenter, type SidebarModel } from "@rightplace/applet-sdk/v2";
-import { Archive, ArchiveRestore, ChevronLeft, PanelLeft, Pencil, Trash2 } from "lucide-react";
+import { Archive, ArchiveRestore, ChevronLeft, PanelLeft, Pencil, Plus, Trash2 } from "lucide-react";
 import { Button, ConfirmDialog, Input, Modal } from "@rightplace/ui";
 import { AgentSession, forgetChat, WRITTEN_EVENT, type AgentInfo, type CalledAs, type SessionHost, type SessionState } from "./acp/session.js";
 import { APP_TEXT_SIZE, AppearanceContext, chatStyle, useAppearance } from "./appearance.js";
@@ -92,7 +92,8 @@ interface Draft { key: string; agentId: string; started: boolean; cwd: string }
 /** An agent as the message box names it: its key there is still called `resourceId`, and holds the address. */
 type ComposerAgent = SavedAgentRow;
 
-export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
+/** `embedded`: beside the page the person works in (the widget), so it takes the keyboard only when they ask for a new chat. */
+export default function AgentChatApp({ ctx, embedded = false }: { ctx: AppletCtx; embedded?: boolean }) {
   const resourceId = ctx.resourceId ?? undefined;
   const methods = methodsOf(ctx);
   const call = useCallback(
@@ -1171,6 +1172,12 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
           {session && (
             <Button variant="ghost" size="sm" className="comp-agent-chat-app__close h-6 shrink-0 @max-xs:ml-auto" onClick={() => void closeChat(session.key)}>Close</Button>
           )}
+          {!hostSidebar && (
+            <button type="button" className={`comp-agent-chat-app__new-chat -mr-1 flex size-6 shrink-0 items-center justify-center rounded hover:bg-foreground/5 @2xl:hidden ${session ? "" : "ml-auto"}`}
+              aria-label="New chat" title="New chat" onClick={() => { setListOpen(false); newChat(); }}>
+              <Plus size={15} className="opacity-70" />
+            </button>
+          )}
         </div>
         <AppearanceContext.Provider value={appearance}>
         <CallsContext.Provider value={callsView}>
@@ -1184,7 +1191,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
           onAnswer={(id, ask, optionId) => sessions.current.get(id)?.answerPermission(ask.id, optionId)}
           onStop={() => { if (chat) void agentCalls.stopAll(chat.id).catch((cause) => setError(messageOf(cause))); }} />
         {selected && session && current ? (
-          <ChatView
+          <ChatView takesFocus={!embedded || touchedRef.current}
             cachedOptions={models.get(session.agent.id)}
             viewing={viewing?.key === session.key ? viewing.id : null} onView={(id) => setViewing(id ? { key: session.key, id } : null)}
             session={session} state={current} dropContext={dropContext} nativeDrops={nativeDrops}
@@ -1273,7 +1280,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
                 onNewChat={newChat} onSetUpProviders={openProviders}
                 attachRef={draftAttachRef}
                 dropContext={dropContext} nativeDrops={nativeDrops}
-                autoFocus
+                autoFocus={!embedded || newChatTick > 0}
                 focusKey={newChatTick}
               />
             </div>
@@ -1282,7 +1289,7 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
         </div>
         {side && sideSession && sideState && (
           <SideChat onClose={closeSide} onKeep={sideState.phase === "ready" && sideItems(sideState.transcript.items, true).some((item) => item.kind === "user") ? keepSide : undefined}>
-            <ChatView
+            <ChatView takesFocus
               cachedOptions={models.get(sideSession.agent.id)}
               session={sideSession} state={{ ...sideState, transcript: { ...sideState.transcript, items: sideItems(sideState.transcript.items, sideState.phase !== "starting") } }}
               text={texts[side.key] ?? ""} onText={(t) => setTexts((prev) => ({ ...prev, [side.key]: t }))}
@@ -1352,7 +1359,9 @@ export default function AgentChatApp({ ctx }: { ctx: AppletCtx }) {
   );
 }
 
-function ChatView({ viewing, onView, session, state, git, onReview, queue, queueView, onError, dropContext, nativeDrops, text, onText, onSend, agents, openLink, resolveImage, listEntries, onNewChat, onSetUpProviders, onRename, actions, chapters, savedAgents, dropAgent, pending, cachedOptions }: {
+function ChatView({ takesFocus, viewing, onView, session, state, git, onReview, queue, queueView, onError, dropContext, nativeDrops, text, onText, onSend, agents, openLink, resolveImage, listEntries, onNewChat, onSetUpProviders, onRename, actions, chapters, savedAgents, dropAgent, pending, cachedOptions }: {
+  /** The message box takes the keyboard when the chat opens. */
+  takesFocus: boolean;
   /** What the chat's provider listed last (modelCache.ts). */
   cachedOptions?: ConfigSelect[];
   savedAgents?: ComposerAgent[]; dropAgent?: AgentDrop; pending?: ReactNode;
@@ -1441,7 +1450,7 @@ function ChatView({ viewing, onView, session, state, git, onReview, queue, queue
             git={git} onReview={onReview}
             onStop={queue ? () => void queue.stop().catch(onError) : undefined}
             waitProblem={waiting >= MAX_QUEUED ? `${MAX_QUEUED} messages are waiting already. Send or remove one first.` : null}
-            text={text} onText={onText} onSend={onSend} autoFocus savedAgents={savedAgents} dropAgent={dropAgent}
+            text={text} onText={onText} onSend={onSend} autoFocus={takesFocus} savedAgents={savedAgents} dropAgent={dropAgent}
             listEntries={listEntries} onNewChat={onNewChat} onSetUpProviders={onSetUpProviders} onRename={onRename} attachRef={attachRef} dropContext={dropContext} nativeDrops={nativeDrops}
           />
         </div>

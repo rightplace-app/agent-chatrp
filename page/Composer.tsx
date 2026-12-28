@@ -481,13 +481,13 @@ export function Composer({ agents, agentId, onPickProvider, onSetUpProviders, st
           {modes.length > 0 && (
             <ChipMenu
               className="comp-agent-chat-composer__mode" label="Mode" title={modes.find((m) => m.value === currentMode)?.name}
-              trigger={<><Settings2 size={15} className="shrink-0 opacity-70" /><span className="truncate">{modes.find((m) => m.value === currentMode)?.name ?? "Mode"}</span></>}
+              trigger={<><Settings2 size={15} className="shrink-0 opacity-70" /><span className="truncate @max-[340px]:sr-only">{modes.find((m) => m.value === currentMode)?.name ?? "Mode"}</span></>}
               choices={modes} current={currentMode ?? undefined} onPick={setMode}
             />
           )}
           <div className="min-w-0 flex-1" />
           <button type="button"
-            className="comp-agent-chat-composer__provider flex h-8 max-w-full min-w-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2 hover:bg-foreground/5"
+            className="comp-agent-chat-composer__provider flex h-8 max-w-full min-w-0 items-center @max-[15rem]:flex-1 @max-[15rem]:basis-20 gap-1.5 whitespace-nowrap rounded-lg px-2 hover:bg-foreground/5"
             aria-label="Provider and model" title={modelFull ? `${agent?.name ?? ""} · ${modelFull}` : agent?.name}
             onClick={() => { onTyping?.(); setPicking(true); }}>
             <ProviderMark icon={agent?.icon} size={16} />

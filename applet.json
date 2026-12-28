@@ -27,6 +27,15 @@
   "resourceTypes": [
     "rightplace.agent-chat.chats"
   ],
+  "widgetPanels": [
+    {
+      "id": "agent-chat-widget",
+      "label": "Agent Chat",
+      "iconName": "MessagesSquare",
+      "global": true,
+      "order": 44
+    }
+  ],
   "scopes": [
     "agents:run",
     "agentChat:read",
@@ -37,6 +46,7 @@
     "events:listen",
     "applet:state",
     "resources:read",
+    "projects:read",
     "git:read",
     "git:write",
     "fs:project",

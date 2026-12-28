@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import type { AppletCtx } from "@rightplace/applet-sdk/v2";
 import AgentChatApp from "./AgentChatApp.js";
 import AppearanceSettings from "./AppearanceSettings.js";
+import { ChatWidget, WIDGET_PATH } from "./widget/ChatWidget.js";
 
 export interface MountReturn {
   unmount: () => void;
@@ -18,6 +19,6 @@ export function mount(container: HTMLElement, ctx: MountCtxLike): MountReturn {
     return { unmount: () => {} };
   }
   const root = createRoot(container);
-  root.render(createElement(ctx.tabPath === "appearance" ? AppearanceSettings : AgentChatApp, { ctx }));
+  root.render(createElement(ctx.tabPath === "appearance" ? AppearanceSettings : ctx.tabPath === WIDGET_PATH ? ChatWidget : AgentChatApp, { ctx }));
   return { unmount: () => root.unmount() };
 }
