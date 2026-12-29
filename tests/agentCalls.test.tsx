@@ -285,6 +285,9 @@ it("an agent's or a team's page starts a new chat here with its name written, al
   c.seeds.push({ call: "a/t" });
   await waitFor(() => expect(typed()).toBe('@"Feature team" '), { timeout: 4000 });
   expect(c.chats).toHaveLength(1);
+  // Another one before anything was sent takes its place.
+  c.seeds.push({ call: "a/noor" });
+  await waitFor(() => expect(typed()).toBe("@Noor "), { timeout: 4000 });
 }, 20_000);
 
 it("says so when the agent a new chat was asked for is not here", async () => {

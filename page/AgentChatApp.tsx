@@ -350,6 +350,8 @@ export default function AgentChatApp({ ctx, embedded = false }: { ctx: AppletCtx
   }, [ctx]);
   /** The agent or team a new chat was asked for, until its name stands in the message box. */
   const [calling, setCalling] = useState<string | null>(null);
+  /** The name the last such request wrote. */
+  const calledToken = useRef<string | null>(null);
   const startCall = useCallback((address: string) => {
     touchedRef.current = true;
     setSelected(null);
@@ -1088,9 +1090,15 @@ export default function AgentChatApp({ ctx, embedded = false }: { ctx: AppletCtx
     const agent = composerAgents.find((a) => a.id === calling);
     if (agent) {
       const token = `${mentionToken(agent.name)} `;
+      const before = calledToken.current;
+      calledToken.current = token;
       setCalling(null);
-      // What was typed for a new chat before stays, after the name.
-      setTexts((prev) => (prev.new?.startsWith(token) ? prev : { ...prev, new: token + (prev.new ?? "") }));
+      // What was typed for a new chat before stays, after the name; the name of an earlier request goes.
+      setTexts((prev) => {
+        const text = prev.new ?? "";
+        const typed = before && text.startsWith(before) ? text.slice(before.length) : text;
+        return text.startsWith(token) ? prev : { ...prev, new: token + typed };
+      });
       setNewChatTick((tick) => tick + 1);
       return;
     }
