@@ -13,7 +13,7 @@ export class AgentSession {
     t.currentModeId = "m1";
     t.commands = [{ name: "a-very-long-command-name-from-a-provider-plugin", description: "Does something long to describe in words", hint: "hint" }];
     t.configOptions = [
-      { id: "model", name: "Model", category: "model", currentValue: "x", options: [{ value: "x", name: long ? "OpenCode API / DeepSeek V4.1 Terminus Extended Thinking" : "Opus" }] },
+      { id: "model", name: "Model", category: "model", currentValue: "x", options: [{ value: "x", name: q.get("use") ? "granite-4.0-h-micro" : long ? "OpenCode API / DeepSeek V4.1 Terminus Extended Thinking" : "Opus" }] },
       { id: "effort", name: "Reasoning", category: "thought_level", currentValue: "h", options: [{ value: "h", name: "Extra high" }] }];
     // usage=1: the context gauge has numbers, and Claude Code's answer to /context.
     if (q.get("usage")) { t.usage = { used: 497900, size: 1000000 }; t.commands.push({ name: "compact", description: "" }, { name: "context", description: "" }); }

@@ -3,7 +3,8 @@ import "./frame.css";
 import { mount } from "../../page/mount.js";
 const q = new URLSearchParams(location.search);
 const chat = q.get("chat") === "1";
-const provider = q.get("usage") ? "claude-code" : "claude";
+// use=1: the model runs on this computer, and its processor and memory use shows.
+const provider = q.get("use") ? "rightplace-agent" : q.get("usage") ? "claude-code" : "claude";
 const chats = [{ id: "c1", agentId: provider, agentSessionId: "s", title: "A chat with a rather long title that does not fit", createdAt: 1, lastUsedAt: Date.now() }];
 const A = "@rightplace/agent-chat.";
 const agents = [{ id: provider, name: "Claude Code Agent", icon: "claude", version: "2.1.18-beta" }];
@@ -38,7 +39,7 @@ const extra: Record<string, () => Promise<unknown>> = {
   } : {}),
 };
 const ctx: any = { tabPath: q.get("settings") ? "appearance" : undefined, resourceId: "r1", methods: { [A + "listAgents"]: async () => ({ agents: q.get("none") ? [] : agents }), [A + "listChats"]: async () => ({ chats }), [A + "listFolders"]: async ({ path }: any) => ({ folders: path ? (path.split("/").length > 6 ? [] : ["apps", "docs", "packages"]) : ["a-folder-with-a-rather-long-name-inside-the-project", "rightplace"] }), ...extra }, projectId: "p1",
-  sdk: { dialog: { openFile: async () => "/Users/x/Dev/another-repository-with-a-long-name" }, appletState: { get: async (a: any) => (a?.scopeKey === "recentFolders" ? JSON.stringify([{ path: "/Users/x/Dev/a-website-with-a-rather-long-name", count: 5, at: Date.now() }, { path: "/Users/x/Dev/notes", count: 2, at: Date.now() }]) : look), set: async () => {} }, events: { listen: async () => () => {}, emit: async () => {} },
+  sdk: { ...(q.get("use") ? { models: { list: async () => ({ models: [{ id: "x", on: true, memoryBytes: 2040109466, cpuPercent: 100 }] }) } } : {}), dialog: { openFile: async () => "/Users/x/Dev/another-repository-with-a-long-name" }, appletState: { get: async (a: any) => (a?.scopeKey === "recentFolders" ? JSON.stringify([{ path: "/Users/x/Dev/a-website-with-a-rather-long-name", count: 5, at: Date.now() }, { path: "/Users/x/Dev/notes", count: 2, at: Date.now() }]) : look), set: async () => {} }, events: { listen: async () => () => {}, emit: async () => {} },
     viewState: { get: async (k: string) => (chat && k === "lastChatId" ? "c1" : q.get("actions") && k === "chapters:c1" ? [{ n: 1, text: "second" }] : null), set: async () => {}, delete: async () => {} },
     workspaces: { updateTab: async () => {}, ...(q.get("list") === "1" ? {} : { setSidebar: async () => true, onSidebarAction: () => () => {} }) } } };
 if (q.get("dark")) document.documentElement.classList.add("dark"); else document.documentElement.classList.add("light");

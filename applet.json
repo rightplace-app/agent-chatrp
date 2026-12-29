@@ -42,6 +42,7 @@
   ],
   "scopes": [
     "agents:run",
+    "models:run",
     "agentChat:read",
     "agentChat:write",
     "resourceDb:read",

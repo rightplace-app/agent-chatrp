@@ -30,6 +30,7 @@ import { openGit, useGitState, type GitState } from "./git.js";
 import type { EntryList } from "./commands.js";
 import type { ContextDropTarget } from "./acp/contextChips.js";
 import { AgentTip, MentionsContext, type MentionedAgent } from "./AgentMentions.js";
+import { LocalModels } from "./localUse.js";
 import { AgentFace, AgentStrip, CallsContext, LooksContext, PendingCalls, TempContext, type AgentLook, type CallsView, type ChatAgent } from "./AgentCallCards.js";
 import { calledAs, profileOf, useAgentCalls, type CallChat, type Prepared, type SavedAgentRow } from "./useAgentCalls.js";
 import { TempAgentView } from "./TempAgentView.js";
@@ -1131,6 +1132,7 @@ export default function AgentChatApp({ ctx, embedded = false }: { ctx: AppletCtx
 
   return (
     <LooksContext.Provider value={looks}>
+    <LocalModels.Provider value={ctx.sdk.models?.list}>
     <div className="comp-agent-chat-app @container relative flex h-full min-h-0 w-full min-w-0 overflow-hidden" style={APP_TEXT_SIZE}>
       {!hostSidebar && (
         <>
@@ -1355,6 +1357,7 @@ export default function AgentChatApp({ ctx, embedded = false }: { ctx: AppletCtx
         </form>
       </Modal>
     </div>
+    </LocalModels.Provider>
     </LooksContext.Provider>
   );
 }

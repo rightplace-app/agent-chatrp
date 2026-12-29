@@ -16,6 +16,7 @@ import { useMentionHighlight, type MentionedAgent } from "./AgentMentions.js";
 import { mentionsInText, mentionToken, type Mention } from "./acp/prompt.js";
 import { AgentFace } from "./AgentCallCards.js";
 import { ContextGauge } from "./ContextGauge.js";
+import { useLocalUse } from "./localUse.js";
 import { selectOptions, shownSelects, type ConfigSelect, type OptionPick } from "./acp/modelCache.js";
 import type { AgentDrop } from "./agentDrop.js";
 import type { NativeDrops } from "./nativeDrop.js";
@@ -34,6 +35,7 @@ export const MarkdownInputBox: MarkdownInputComponent | null = Reflect.get(markd
   : null;
 
 const NO_AGENTS: readonly MentionedAgent[] = [];
+const LOCAL_USE = "What this model takes of this computer now: the share of the whole processor, and memory. Work of the graphics chip is not counted.";
 
 export interface ComposerProps {
   agents: AgentInfo[];
@@ -357,6 +359,11 @@ export function Composer({ agents, agentId, onPickProvider, onSetUpProviders, st
   // A model picked during the start shows at once, also while it is being set.
   const modelPicked = !!waitingPicks?.some((p) => p.option.category === "model");
   const modelLoading = (!!modelOption && state?.changing === modelOption.id && !modelPicked) || (phase === "starting" && !modelFull);
+  // Beside the model where there is room; in a narrow chat in the line below the box.
+  const localUse = useLocalUse(agent?.id, modelOption?.currentValue, turn, boxRef);
+  const localUseView = localUse && !modelLoading ? (className: string) => (
+    <span className={`comp-agent-chat-composer__local-use shrink-0 whitespace-nowrap tabular-nums ${className}`} title={LOCAL_USE}>{localUse}</span>
+  ) : null;
 
   return (
     <div className="comp-agent-chat-composer @container relative min-w-0">
@@ -486,6 +493,7 @@ export function Composer({ agents, agentId, onPickProvider, onSetUpProviders, st
             />
           )}
           <div className="min-w-0 flex-1" />
+          {localUseView?.("mr-1 opacity-70 @max-xl:hidden")}
           <button type="button"
             className="comp-agent-chat-composer__provider flex h-8 max-w-full min-w-0 items-center @max-[15rem]:flex-1 @max-[15rem]:basis-20 gap-1.5 whitespace-nowrap rounded-lg px-2 hover:bg-foreground/5"
             aria-label="Provider and model" title={modelFull ? `${agent?.name ?? ""} · ${modelFull}` : agent?.name}
@@ -534,6 +542,7 @@ export function Composer({ agents, agentId, onPickProvider, onSetUpProviders, st
             )}
           </span>
         )}
+        {localUseView?.("@xl:hidden")}
         <span className="comp-agent-chat-composer__status ml-auto flex max-w-full min-w-0 items-center gap-1.5 wrap-anywhere">{statusText(state)}</span>
       </div>
       {onPickFolder && listFolders && (
