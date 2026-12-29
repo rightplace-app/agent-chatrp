@@ -271,6 +271,30 @@ it("an agent's page opens one of its chats here, also when this page is already 
   await waitFor(() => expect(screen.getByText("Instructions given to this agent")).toBeTruthy(), { timeout: 4000 });
 }, 20_000);
 
+it("an agent's or a team's page starts a new chat here with its name written, also when this page is already open", async () => {
+  const c = core(() => "ok");
+  c.seeds.push({ call: "a/kai" });
+  render(<AgentChatApp ctx={c.ctx({ lastChatId: "gone" })} />);
+  await ready();
+  const typed = () => screen.getByRole("status").textContent;
+  await waitFor(() => expect(typed()).toBe("@Kai "), { timeout: 4000 });
+  await write("hello");
+  await waitFor(() => expect(c.prompts).toHaveLength(1), { timeout: 5000 });
+  // From an open chat, to a team made after the list was read. Its name has a space.
+  c.savedTeams.push({ id: "t", name: "Feature team", leader: "kai", plans: [] });
+  c.seeds.push({ call: "a/t" });
+  await waitFor(() => expect(typed()).toBe('@"Feature team" '), { timeout: 4000 });
+  expect(c.chats).toHaveLength(1);
+}, 20_000);
+
+it("says so when the agent a new chat was asked for is not here", async () => {
+  const c = core(() => "ok");
+  c.seeds.push({ call: "b/none" });
+  render(<AgentChatApp ctx={c.ctx()} />);
+  await ready();
+  await waitFor(() => expect(screen.getByText(/That agent was not found here/)).toBeTruthy(), { timeout: 12_000 });
+}, 20_000);
+
 const GUIDE = /^<agent-guide>[\s\S]*"key":"(key-[^"]+)"[\s\S]*<\/agent-guide>\n\n/;
 
 it("a chat's own model is told how to call agents where they are spoken of, calls them, and goes on from the reports", async () => {

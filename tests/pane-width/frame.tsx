@@ -31,17 +31,19 @@ const extra: Record<string, () => Promise<unknown>> = {
   ...(calls ? { [A + "listCalls"]: async () => ({ calls: rows, used: [] }) } : {}),
   // mention=1: the project has agents, and the pointer is on the first one named in the box.
   ...(q.get("mention") ? { [A + "listSavedAgents"]: async () => ({ available: true, agents: [
-    { resourceId: "k", name: "Kai", role: "Builds. Small, tested changes, one after the other, with a check for each.", color: "#0d9488", provider: "claude" },
+    { id: "k", resourceId: "k", name: "Kai", role: "Builds. Small, tested changes, one after the other, with a check for each.", color: "#0d9488", provider: "claude" },
     { resourceId: "m", name: "Mira", role: null, color: "#2563eb", provider: null }] }) } : {}),
   ...(q.get("git") ? {
     [A + "gitState"]: async () => ({ repository: "/work/repo", branch: "feature/a-branch-with-a-rather-long-name", detached: false, changed: 128, ahead: 2, behind: 1 }),
     [A + "listWorktrees"]: async () => ({ worktrees: [{ name: "fix-the-login-of-the-second-kind-k3f9", path: "/h/w", branch: "chat/fix-the-login-of-the-second-kind-k3f9", valid: true, locked: true, lockReason: "RightPlace Agent Chat: Fix the login of the second kind", changedFiles: 3, untrackedFiles: 1 }] }),
   } : {}),
 };
+let asked = 0;
 const ctx: any = { tabPath: q.get("settings") ? "appearance" : undefined, resourceId: "r1", methods: { [A + "listAgents"]: async () => ({ agents: q.get("none") ? [] : agents }), [A + "listChats"]: async () => ({ chats }), [A + "listFolders"]: async ({ path }: any) => ({ folders: path ? (path.split("/").length > 6 ? [] : ["apps", "docs", "packages"]) : ["a-folder-with-a-rather-long-name-inside-the-project", "rightplace"] }), ...extra }, projectId: "p1",
   sdk: { ...(q.get("use") ? { models: { list: async () => ({ models: [{ id: "x", on: true, memoryBytes: 2040109466, cpuPercent: 100 }] }) } } : {}), dialog: { openFile: async () => "/Users/x/Dev/another-repository-with-a-long-name" }, appletState: { get: async (a: any) => (a?.scopeKey === "recentFolders" ? JSON.stringify([{ path: "/Users/x/Dev/a-website-with-a-rather-long-name", count: 5, at: Date.now() }, { path: "/Users/x/Dev/notes", count: 2, at: Date.now() }]) : look), set: async () => {} }, events: { listen: async () => () => {}, emit: async () => {} },
     viewState: { get: async (k: string) => (chat && k === "lastChatId" ? "c1" : q.get("actions") && k === "chapters:c1" ? [{ n: 1, text: "second" }] : null), set: async () => {}, delete: async () => {} },
-    workspaces: { updateTab: async () => {}, ...(q.get("list") === "1" ? {} : { setSidebar: async () => true, onSidebarAction: () => () => {} }) } } };
+    // call=1 (with mention=1): an agent's page asked for a new chat with it.
+    workspaces: { updateTab: async () => {}, ...(q.get("call") ? { takeSeed: async () => (asked++ ? null : { call: "k" }) } : {}), ...(q.get("list") === "1" ? {} : { setSidebar: async () => true, onSidebarAction: () => () => {} }) } } };
 if (q.get("dark")) document.documentElement.classList.add("dark"); else document.documentElement.classList.add("light");
 mount(document.getElementById("root")!, ctx);
 const sleep = (n: number) => new Promise((r) => setTimeout(r, n));
@@ -53,6 +55,8 @@ const sleep = (n: number) => new Promise((r) => setTimeout(r, n));
     if (ta?.tagName === "TEXTAREA") { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(ta, typed); ta.dispatchEvent(new Event("input", { bubbles: true })); }
     else if (ta) { ta.focus(); document.execCommand("insertText", false, typed); }
   }
+  // Typed where the page put the cursor.
+  if (q.get("call")) { await sleep(1500); document.execCommand("insertText", false, typed); }
   if (q.get("open")) for (const b of document.querySelectorAll<HTMLElement>(".comp-agent-chat-item__toggle, .comp-agent-chat-section__more")) b.click();
   await sleep(700);
   if (q.get("open")) for (const b of document.querySelectorAll<HTMLElement>(".comp-agent-chat-item__steps .comp-agent-chat-item__toggle")) b.click();

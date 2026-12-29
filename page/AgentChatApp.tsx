@@ -17,7 +17,7 @@ import { homeOf, projectsWithAgents, type Home } from "./home.js";
 import { chatFolder, folderMemory, isOutside, projectRootFrom, type AppletStore } from "./folders.js";
 import { openWebLink } from "./openLink.js";
 import type { ResolveImage } from "./remoteImages.js";
-import { buildPrompt, mentionsInText, type ContentBlock, type Mention } from "./acp/prompt.js";
+import { buildPrompt, mentionsInText, mentionToken, type ContentBlock, type Mention } from "./acp/prompt.js";
 import { attachmentBlocks, recorded, type PendingAttachment } from "./acp/attachments.js";
 import { SignIn } from "./SignIn.js";
 import { ChatQueue, MAX_QUEUED, QUEUE_EVENT, type QueuedMessage, type QueueView, type SendOutcome } from "./acp/queue.js";
@@ -46,6 +46,10 @@ const CHATS_RELOAD_MS = 1500;
 const AGENT_RELOAD_MS = 5000;
 /** How often a shown page asks whether another page wants one of its chats opened. */
 const SEED_MS = 1000;
+/** How long an agent a new chat was asked for is looked for: the lists of several projects are read. */
+const CALLING_MS = 8000;
+/** A request of another page: one of the chats, or a new chat that calls an agent or a team by its address. */
+type Asked = { chatId: string } | { call: string };
 /** View state key of the chat that was open last (per Resource). */
 const LAST_CHAT_KEY = "lastChatId";
 /** View state key: whether the Archived section is open (per Resource). */
@@ -339,13 +343,20 @@ export default function AgentChatApp({ ctx, embedded = false }: { ctx: AppletCtx
   if (lastChat.current === null) {
     lastChat.current = viewState ? viewState.get<string>(LAST_CHAT_KEY).catch(() => null) : Promise.resolve(null);
   }
-  /** The chat another page asked to open here (an agent's page lists its chats); each request is answered once. */
-  const askedChat = useCallback(async (): Promise<string | null> => {
-    const seed = await ctx.sdk.workspaces?.takeSeed?.().catch(() => null);
-    const id = (seed as { chatId?: unknown } | null | undefined)?.chatId;
-    return typeof id === "string" ? id : null;
+  /** What another page asked to open here (an agent's page lists its chats, and starts new ones); each request is answered once. */
+  const askedChat = useCallback(async (): Promise<Asked | null> => {
+    const { chatId, call: address } = ((await ctx.sdk.workspaces?.takeSeed?.().catch(() => null)) ?? {}) as { chatId?: unknown; call?: unknown };
+    return typeof chatId === "string" ? { chatId } : typeof address === "string" ? { call: address } : null;
   }, [ctx]);
-  const seedChat = useRef<Promise<string | null> | null>(null);
+  /** The agent or team a new chat was asked for, until its name stands in the message box. */
+  const [calling, setCalling] = useState<string | null>(null);
+  const startCall = useCallback((address: string) => {
+    touchedRef.current = true;
+    setSelected(null);
+    setError(null);
+    setCalling(address);
+  }, []);
+  const seedChat = useRef<Promise<Asked | null> | null>(null);
   if (seedChat.current === null) seedChat.current = askedChat();
   const [restored, setRestored] = useState(false);
   const touchedRef = useRef(false);
@@ -353,30 +364,33 @@ export default function AgentChatApp({ ctx, embedded = false }: { ctx: AppletCtx
     if (restored || !chatsLoaded || agents === null) return;
     let live = true;
     void Promise.all([lastChat.current!, seedChat.current!]).then(([last, asked]) => {
-      const id = asked ?? last;
       if (!live) return;
       setRestored(true);
+      if (asked && "call" in asked) { startCall(asked.call); return; }
+      const id = asked?.chatId ?? last;
       if (touchedRef.current || !id) return;
       const chat = chats.find((c) => c.id === id);
       if (chat) open(chat);
     });
     return () => { live = false; };
-  }, [restored, chatsLoaded, agents, chats, open]);
+  }, [restored, chatsLoaded, agents, chats, open, startCall]);
   // RightPlace tells a page that is already open nothing of a new request, so it asks while it is shown.
   useEffect(() => {
     if (!restored || !ctx.sdk.workspaces?.takeSeed) return;
     let live = true;
     const timer = window.setInterval(() => {
       if (document.visibilityState !== "visible") return;
-      void askedChat().then(async (id) => {
-        if (!id || !live) return;
+      void askedChat().then(async (asked) => {
+        if (!asked || !live) return;
+        if ("call" in asked) { startCall(asked.call); return; }
+        const id = asked.chatId;
         if (!chatsRef.current.some((c) => c.id === id)) await refresh();
         const chat = chatsRef.current.find((c) => c.id === id);
         if (live && chat) { touchedRef.current = true; openRef.current(chat); }
       });
     }, SEED_MS);
     return () => { live = false; window.clearInterval(timer); };
-  }, [restored, ctx, askedChat, refresh]);
+  }, [restored, ctx, askedChat, refresh, startCall]);
   const openRef = useRef(open);
   openRef.current = open;
   useEffect(() => {
@@ -1069,6 +1083,22 @@ export default function AgentChatApp({ ctx, embedded = false }: { ctx: AppletCtx
     ...agentCalls.saved,
     ...agentCalls.teams.map((t) => ({ id: t.id, name: t.name, role: "Team", color: null, provider: null })),
   ], [agentCalls.saved, agentCalls.teams]);
+  useEffect(() => {
+    if (!calling) return;
+    const agent = composerAgents.find((a) => a.id === calling);
+    if (agent) {
+      const token = `${mentionToken(agent.name)} `;
+      setCalling(null);
+      // What was typed for a new chat before stays, after the name.
+      setTexts((prev) => (prev.new?.startsWith(token) ? prev : { ...prev, new: token + (prev.new ?? "") }));
+      setNewChatTick((tick) => tick + 1);
+      return;
+    }
+    // One made since the list was read.
+    void findAgent(calling);
+    const timer = window.setTimeout(() => { setCalling(null); setError("That agent was not found here. Write @ and choose one from the list."); }, CALLING_MS);
+    return () => window.clearTimeout(timer);
+  }, [calling, composerAgents, findAgent]);
   const mentioned = useMemo<MentionedAgent[]>(() => composerAgents.map((a) => ({ ...a, providerName: agents?.find((p) => p.id === a.provider)?.name ?? null })), [composerAgents, agents]);
   const chatAgents: ChatAgent[] = chat ? (childrenOf.get(chat.id) ?? []).filter((c) => c.profile).map((c) => ({
     chatId: c.id, profile: c.profile!, state: states[c.id], call: agentCalls.calls.filter((x) => x.chatId === c.id && isOpen(x)).pop(),
