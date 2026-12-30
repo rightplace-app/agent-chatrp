@@ -1468,7 +1468,7 @@ function ChatView({ takesFocus, viewing, onView, session, state, git, onReview, 
     <div className="comp-agent-chat-view relative flex min-h-0 flex-1 flex-col" {...fileDrop(attachRef, !!nativeDrops)}>
       {temp && <TempAgentView item={temp} transcript={transcript} openLink={openLink} onBack={() => view(null)} />}
       <Thread key={session.key} items={items} agent={session.agent} live={state.phase === "turn"}
-        followKey={`${state.phase}:${state.permissions.length}:${pending ? "called" : ""}`} footer={footer} openLink={openLink} resolveImage={resolveImage} actions={actions} chapters={chapters} cursors={state.transcript.cursors} />
+        followKey={`${state.phase}:${state.permissions.length}:${pending ? "called" : ""}`} footer={footer} openLink={openLink} resolveImage={resolveImage} actions={actions} chapters={chapters} cursors={state.transcript.cursors} findable={!temp} />
       <div className="comp-agent-chat-view__dock shrink-0 px-4 pt-2 pb-4">
         <div className="mx-auto w-full max-w-(--agent-chat-width)">
           {queue && queueView && (

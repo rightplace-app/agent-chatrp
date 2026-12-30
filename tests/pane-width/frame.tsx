@@ -79,6 +79,16 @@ const sleep = (n: number) => new Promise((r) => setTimeout(r, n));
   const step = q.get("step");
   if (step) { document.querySelector<HTMLElement>(".comp-agent-chat-folders__open")?.click(); await sleep(400); }
   if (step === "outside") { document.querySelector<HTMLElement>(".comp-agent-chat-trust__yes")?.click(); await sleep(400); }
+  // find=<words>: Find is opened with the keys, the words are typed, and the place it went to can be read.
+  const words = q.get("find");
+  if (words) {
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "f", ctrlKey: true, bubbles: true, cancelable: true }));
+    await sleep(300);
+    const field = document.querySelector<HTMLInputElement>(".comp-find-bar__input");
+    if (field) { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, words); field.dispatchEvent(new Event("input", { bubbles: true })); }
+    await sleep(500);
+    for (let n = Number(q.get("next") ?? 0); n > 0; n -= 1) { document.querySelector<HTMLElement>(".comp-find-bar__next")?.click(); await sleep(300); }
+  }
   // Every element drawn past the pane, unless an ancestor (inside the page) clips or scrolls it.
   const W = document.getElementById("root")!.clientWidth, out: any[] = [];
   const names = (e: Element) => (typeof e.className === "string" ? e.className.split(" ").find((c) => c.includes("comp-") ) : "") || e.tagName.toLowerCase();
@@ -98,12 +108,23 @@ const sleep = (n: number) => new Promise((r) => setTimeout(r, n));
   const sc = document.querySelector<HTMLElement>(".comp-agent-chat-thread__scroll");
   if (q.get("reopen")) await sleep(1200);
   // How far a reopened chat is from its end, and whether it offers to go there.
-  const away = q.get("reopen") && sc ? Math.round(sc.scrollHeight - sc.scrollTop - sc.clientHeight) + (document.querySelector(".comp-agent-chat-thread__new") ? 1e6 : 0) : 0; const wide: any[] = [];
+  const away = q.get("reopen") && !words && sc ? Math.round(sc.scrollHeight - sc.scrollTop - sc.clientHeight) + (document.querySelector(".comp-agent-chat-thread__new") ? 1e6 : 0) : 0; const wide: any[] = [];
   if (sc && sc.scrollWidth > sc.clientWidth + 1) for (const e of sc.querySelectorAll("*")) if (!clipped(e, sc) && e.getBoundingClientRect().right > sc.getBoundingClientRect().left + sc.clientWidth + 1) wide.push(names(e) + "<" + names(e.parentElement!));
   // calls= and temp=1 must have drawn what they are for.
   for (const [asked, drawn] of [[run, ".comp-team-block"], [calls && !run, ".comp-agent-call"], [q.get("temp"), "[data-rp-type='agent-chat.temporary-agent']"]] as const) if (asked && !document.querySelector(drawn)) out.push(["not drawn: " + drawn, 0, 0]);
   // click=context must have opened the gauge's popup.
   if (click === "context" && !document.querySelector(".comp-agent-chat-context__popup")) out.push(["no context popup", 0, 0]);
+  if (words) {
+    const bar = document.querySelector(".comp-find-bar"), seen = sc?.getBoundingClientRect();
+    const now = [...(CSS.highlights.get("rp-find-now") ?? [])][0] as Range | undefined, at = now?.getBoundingClientRect();
+    if (!bar || !at || !seen) out.push(["find: " + (bar?.querySelector(".comp-find-bar__count")?.textContent ?? "no bar"), 0, 0]);
+    else {
+      if (bar.classList.contains("comp-find-bar--docked") !== (sc!.parentElement!.clientWidth < 560 || sc!.parentElement!.clientHeight < 580)) out.push(["find: the bar stands in the wrong place", Math.round(seen.width), 0]);
+      const over = bar.classList.contains("comp-find-bar--floating") ? bar.getBoundingClientRect() : null;
+      // Words over several lines may be longer than a very small view: their first line is what has to be read.
+      if (at.top < seen.top || Math.min(at.bottom, at.top + 18) > seen.bottom || (over && at.top < over.bottom && at.right > over.left)) out.push(["find: the place is covered", Math.round(at.top), Math.round(at.bottom)]);
+    }
+  }
   parent.postMessage({ q: location.search, wide: wide.slice(0, 6), w: W, box: box && [Math.round(box.left), Math.round(box.right)], row: row && [row.scrollWidth, row.clientWidth], n: out.length, out: out.slice(0, 5), hid, away }, "*");
 })();
 window.addEventListener("error", (e) => parent.postMessage({ q: location.search, err: String(e.message) }, "*"));

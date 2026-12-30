@@ -12,6 +12,8 @@
  *   click; their bodies are not rendered while closed.
  * - Agent replies are Markdown (Markdown.tsx: no raw HTML, code blocks as
  *   cards); links open through the host.
+ * - While the person looks for something (ThreadFind.tsx) every section is
+ *   drawn whole, and what arrives does not move the view.
  */
 import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Button, CopyButton, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@rightplace/ui";
@@ -36,6 +38,7 @@ import { MentionText } from "./AgentMentions.js";
 import { splitIdentity } from "./acp/identity.js";
 import { splitGuide } from "./acp/callGuide.js";
 import { Markdown } from "./Markdown.js";
+import { canFind, ThreadFind } from "./ThreadFind.js";
 
 /** A chat opens with its last sections, until they hold this many items. */
 const INITIAL_ITEMS = 40;
@@ -77,13 +80,15 @@ export interface ThreadProps {
   chapters?: Chapters | null;
   /** The places the provider can copy or go back to. */
   cursors?: readonly Cursor[];
+  /** False while something lies over the thread, so that Find is not its. */
+  findable?: boolean;
 }
 
 /** For the rows under the answers; a context, so that a change reaches them without drawing the sections again. */
 const NO_CURSORS: readonly Cursor[] = [];
 const ActionsContext = createContext<AnswerActions & { pinned: ReadonlySet<string>; onPin?: (sectionId: string) => void; forkAt: ReadonlyMap<string, string>; rewindAt: ReadonlyMap<string, string> }>({ pinned: new Set(), forkAt: new Map(), rewindAt: new Map() });
 
-export function Thread({ items, agent, live, followKey, footer, openLink, resolveImage = null, actions, chapters = null, cursors = NO_CURSORS }: ThreadProps) {
+export function Thread({ items, agent, live, followKey, footer, openLink, resolveImage = null, actions, chapters = null, cursors = NO_CURSORS, findable = true }: ThreadProps) {
   const sections = useMemo(() => groupSections(items), [items]);
   const [hidden, setHidden] = useState(() => initialHidden(sections, INITIAL_ITEMS));
   const [hasNew, setHasNew] = useState(false);
@@ -98,6 +103,9 @@ export function Thread({ items, agent, live, followKey, footer, openLink, resolv
   const jumpTo = useRef<string | null>(null);
   const hiddenRef = useRef(hidden);
   hiddenRef.current = hidden;
+  /** The find bar is open. */
+  const [finding, setFinding] = useState(false);
+  const findingRef = useRef(false);
 
   const toBottom = useCallback(() => {
     const el = scrollRef.current;
@@ -113,6 +121,23 @@ export function Thread({ items, agent, live, followKey, footer, openLink, resolv
     if (!el || hiddenRef.current === 0 || anchor.current) return;
     anchor.current = { height: el.scrollHeight, top: el.scrollTop };
     setHidden((h) => Math.max(0, h - 1));
+  }, []);
+
+  const follows = useCallback(() => atBottom.current && !findingRef.current, []);
+
+  const onFinding = useCallback((on: boolean) => {
+    const el = scrollRef.current;
+    if (!el || findingRef.current === on) return;
+    findingRef.current = on;
+    if (on) {
+      anchor.current ??= { height: el.scrollHeight, top: el.scrollTop };
+      setHidden(0);
+    } else {
+      // Only a view that is still at the bottom follows it again.
+      atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 2;
+      if (atBottom.current) setHasNew(false);
+    }
+    setFinding(on);
   }, []);
 
   // A section added above keeps the view where it was; a rail jump scrolls to
@@ -133,7 +158,7 @@ export function Thread({ items, agent, live, followKey, footer, openLink, resolv
       }
     }
     if (hidden > 0 && el.clientHeight > 0 && el.scrollHeight <= el.clientHeight + LOAD_EDGE_PX) loadEarlier();
-  }, [hidden, loadEarlier]);
+  }, [hidden, finding, loadEarlier]);
 
   // New content: follow it at the bottom, else offer the button. While the
   // view is at the bottom, sections far above it are let go again, so a long
@@ -151,25 +176,25 @@ export function Thread({ items, agent, live, followKey, footer, openLink, resolv
     const target = initialHidden(sections, INITIAL_ITEMS);
     // A replay may bring fewer sections than were let go: never hide them all.
     if (hiddenRef.current > 0 && hiddenRef.current >= sections.length) setHidden(target);
-    if (atBottom.current) {
+    if (follows()) {
       if (target > hiddenRef.current) setHidden(target);
       toBottom();
     } else if (grew) {
       setHasNew(true);
     }
-  }, [sections, followKey, toBottom]);
+  }, [sections, followKey, toBottom, follows]);
 
   // Content that grows on its own (a row opened at the bottom, a table laid
   // out) keeps the bottom in view while the view is there.
   useEffect(() => {
     const content = contentRef.current;
     if (!content || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(() => { if (atBottom.current) toBottom(); });
+    const observer = new ResizeObserver(() => { if (follows()) toBottom(); });
     observer.observe(content);
     // The space for the thread changes too: a request above it, a taller message box.
     if (scrollRef.current) observer.observe(scrollRef.current);
     return () => observer.disconnect();
-  }, [toBottom]);
+  }, [toBottom, follows]);
 
   const frame = useRef(0);
   const onScroll = useCallback(() => {
@@ -178,7 +203,7 @@ export function Thread({ items, agent, live, followKey, footer, openLink, resolv
     const bottom = el.scrollHeight - el.scrollTop - el.clientHeight <= 2;
     // The event of our own move to the bottom may come after the content grew
     // again; the view did not go up, so it still follows.
-    if (!bottom && atBottom.current && el.scrollTop >= followedTop.current - 1) { toBottom(); return; }
+    if (!bottom && follows() && el.scrollTop >= followedTop.current - 1) { toBottom(); return; }
     atBottom.current = bottom;
     if (bottom) setHasNew(false);
     if (el.clientHeight > 0 && el.scrollTop < LOAD_EDGE_PX) loadEarlier();
@@ -191,7 +216,7 @@ export function Thread({ items, agent, live, followKey, footer, openLink, resolv
       }
       setActiveId(current);
     });
-  }, [loadEarlier, toBottom]);
+  }, [loadEarlier, toBottom, follows]);
   useEffect(() => () => cancelAnimationFrame(frame.current), []);
 
   // Scrolling up with the wheel stops following at once, before the next frame lands new content.
@@ -203,7 +228,7 @@ export function Thread({ items, agent, live, followKey, footer, openLink, resolv
     setHasNew(false);
     atBottom.current = true;
     const target = initialHidden(sections, INITIAL_ITEMS);
-    if (target > hiddenRef.current) setHidden(target);
+    if (target > hiddenRef.current && !findingRef.current) setHidden(target);
     toBottom();
     requestAnimationFrame(toBottom);
   }, [sections, toBottom]);
@@ -237,9 +262,10 @@ export function Thread({ items, agent, live, followKey, footer, openLink, resolv
     <ImageResolverContext.Provider value={resolveImage}>
     <KeptContext.Provider value={kept}>
     <ActionsContext.Provider value={rowActions}>
-    <div className="comp-agent-chat-thread relative min-h-0 flex-1">
+    <div className="comp-agent-chat-thread relative flex min-h-0 flex-1 flex-col">
+      {canFind && <ThreadFind scroller={scrollRef} who={agent.name} enabled={findable} onFinding={onFinding} />}
       <div ref={scrollRef} onScroll={onScroll} onWheel={onWheel}
-        className={`comp-agent-chat-thread__scroll absolute inset-0 overflow-y-auto pt-6 pr-4 pb-4 [overflow-anchor:none] ${prompts.length > 1 ? "pl-9" : "pl-4"}`}>
+        className={`comp-agent-chat-thread__scroll relative min-h-0 flex-1 overflow-y-auto pt-6 pr-4 pb-4 [overflow-anchor:none] ${prompts.length > 1 ? "pl-9" : "pl-4"}`}>
         <div ref={contentRef} className="comp-agent-chat-thread__column mx-auto w-full max-w-(--agent-chat-width) wrap-anywhere">
           {hidden > 0 && (
             <div className="comp-agent-chat-thread__earlier flex justify-center pb-4">
@@ -252,14 +278,14 @@ export function Thread({ items, agent, live, followKey, footer, openLink, resolv
             const index = hidden + offset;
             const view = (
               <SectionView key={section.id} section={section} first={offset === 0 || pinned.has(section.id)} agent={agent}
-                live={live && index === lastIndex} last={index === lastIndex} openLink={openLink} />
+                live={live && index === lastIndex} last={index === lastIndex} whole={finding} openLink={openLink} />
             );
             return pinned.has(section.id) ? [<ChapterLine key={`chapter-${section.id}`} title={promptTitle(section.prompt!)} first={offset === 0} onRemove={() => rowActions.onPin?.(section.id)} />, view] : view;
           })}
           {footer && <div className="comp-agent-chat-thread__footer mt-4 space-y-4">{footer}</div>}
         </div>
       </div>
-      {pinned.size > 0 && (
+      {pinned.size > 0 && !finding && (
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <button type="button" className="comp-agent-chat-thread__chapters absolute top-2 right-4 z-10 flex h-7 max-w-[calc(100%-2rem)] items-center gap-1.5 rounded-md border border-border bg-background px-2 hover:bg-muted" aria-label={`Chapters, ${pinned.size}`} title="Chapters">
@@ -293,7 +319,7 @@ export function Thread({ items, agent, live, followKey, footer, openLink, resolv
       {hasNew && (
         <Button size="sm" variant="secondary" onClick={jumpToBottom}
           className="comp-agent-chat-thread__new absolute bottom-3 left-1/2 max-w-[calc(100%-1rem)] -translate-x-1/2 gap-1.5 rounded-full shadow-md">
-          <ArrowDown size={14} />New content below
+          <ArrowDown size={14} className="shrink-0" /><span className="min-w-0 truncate">New content below</span>
         </Button>
       )}
     </div>
@@ -303,11 +329,14 @@ export function Thread({ items, agent, live, followKey, footer, openLink, resolv
   );
 }
 
-const SectionView = memo(function SectionView({ section, first, agent, live, last, openLink }: {
+const SectionView = memo(function SectionView({ section, first, agent, live, last, whole, openLink }: {
   section: Section; first: boolean; agent: AgentInfo; live: boolean; last: boolean; openLink: OpenLink;
+  /** All its steps, however many. */
+  whole: boolean;
 }) {
   // A section with many steps shows its last ones; the earlier ones open with a click.
   const [start, setStart] = useState(() => Math.max(0, section.items.length - SECTION_STEPS));
+  if (whole && start > 0) setStart(0);
   const blocks = useMemo(() => groupSteps(section.items.slice(start)), [section.items, start]);
   const answer = useMemo(() => section.items.filter((item): item is Answer => item.kind === "agent" && item.text.trim() !== "").pop(), [section.items]);
   return (
@@ -340,7 +369,7 @@ const SectionView = memo(function SectionView({ section, first, agent, live, las
     </section>
   );
 }, (a, b) => a.section.prompt === b.section.prompt && sameItems(a.section.items, b.section.items)
-  && a.first === b.first && a.live === b.live && a.last === b.last && a.agent === b.agent && a.openLink === b.openLink);
+  && a.first === b.first && a.live === b.live && a.last === b.last && a.whole === b.whole && a.agent === b.agent && a.openLink === b.openLink);
 
 type Answer = Extract<ChatItem, { kind: "agent" }>;
 

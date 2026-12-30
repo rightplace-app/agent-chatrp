@@ -362,7 +362,7 @@ export function Composer({ agents, agentId, onPickProvider, onSetUpProviders, st
   // Beside the model where there is room; in a narrow chat in the line below the box.
   const localUse = useLocalUse(agent?.id, modelOption?.currentValue, turn, boxRef);
   const localUseView = localUse && !modelLoading ? (className: string) => (
-    <span className={`comp-agent-chat-composer__local-use shrink-0 whitespace-nowrap tabular-nums ${className}`} title={LOCAL_USE}>{localUse}</span>
+    <span className={`comp-agent-chat-composer__local-use tabular-nums ${className}`} title={LOCAL_USE}>{localUse}</span>
   ) : null;
 
   return (
@@ -493,7 +493,7 @@ export function Composer({ agents, agentId, onPickProvider, onSetUpProviders, st
             />
           )}
           <div className="min-w-0 flex-1" />
-          {localUseView?.("mr-1 opacity-70 @max-xl:hidden")}
+          {localUseView?.("mr-1 shrink-0 whitespace-nowrap opacity-70 @max-xl:hidden")}
           <button type="button"
             className="comp-agent-chat-composer__provider flex h-8 max-w-full min-w-0 items-center @max-[15rem]:flex-1 @max-[15rem]:basis-20 gap-1.5 whitespace-nowrap rounded-lg px-2 hover:bg-foreground/5"
             aria-label="Provider and model" title={modelFull ? `${agent?.name ?? ""} · ${modelFull}` : agent?.name}
@@ -542,7 +542,7 @@ export function Composer({ agents, agentId, onPickProvider, onSetUpProviders, st
             )}
           </span>
         )}
-        {localUseView?.("@xl:hidden")}
+        {localUseView?.("min-w-0 @xl:hidden")}
         <span className="comp-agent-chat-composer__status ml-auto flex max-w-full min-w-0 items-center gap-1.5 wrap-anywhere">{statusText(state)}</span>
       </div>
       {onPickFolder && listFolders && (

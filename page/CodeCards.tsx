@@ -11,12 +11,14 @@
  * while the section it is in is scrolled away.
  */
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ComponentType, type ReactNode, type RefObject } from "react";
-import { Button, CopyButton, SegmentedToggle } from "@rightplace/ui";
+import * as RightPlaceUI from "@rightplace/ui";
+import { Button, CopyButton, SegmentedToggle, type FindSurface, type SurfaceMark } from "@rightplace/ui";
 import type { CodeEditorProps } from "@rightplace/code-editor";
 import { ChevronRight, Code, Eye, Globe, Play } from "lucide-react";
 import { codeSummary, editorLanguage, PREVIEW_BLOCKED, PREVIEW_HEIGHT, previewDocument } from "./acp/codeBlocks.js";
 import { AppearanceContext, useAppTextSize } from "./appearance.js";
 import { Spinner } from "./Spinner.js";
+import { CODE_MARKS } from "./ThreadFind.js";
 
 /** Per-block view state that outlives the block's row while its section is not rendered. */
 export const KeptContext = createContext<Map<string, unknown>>(new Map());
@@ -52,7 +54,7 @@ const CODE_MAX = 420;
 export function HtmlCard({ id, label, html, complete = true }: { id: string; label: string; html: string; complete?: boolean }) {
   const [side, setSide] = useKept<"preview" | "code">(`${id}:side`, "preview");
   return (
-    <div className="comp-agent-chat-html relative my-3 overflow-hidden rounded-lg border border-border" data-rp-id={id} data-rp-type="agent-chat.code" data-rp-label={label}>
+    <div className="comp-agent-chat-html relative my-3 overflow-hidden rounded-lg border border-border" data-rp-id={id} data-rp-type="agent-chat.code" data-rp-label={label} data-rp-find-skip="">
       <div className="comp-agent-chat-html__head flex items-center gap-2 border-b border-border px-2" style={{ height: "var(--toolbar-height)" }}>
         <span className="comp-agent-chat-html__label min-w-0 flex-1 truncate opacity-70" title={label}>{label}</span>
         <CopyButton value={html} title="Copy code" />
@@ -153,11 +155,59 @@ function useNear(ref: RefObject<HTMLElement | null>): boolean {
   return near;
 }
 
+// An older Core UI has no find (ThreadFind.tsx).
+const { provideFindSurface } = RightPlaceUI as Partial<Pick<typeof RightPlaceUI, "provideFindSurface">>;
+
+/** What an opened code view does for the find. */
+interface CodeFind {
+  paint(marks: readonly SurfaceMark[]): void;
+  /** Where the line stands in the window, brought into the view's own part first. */
+  place(line: number): { top: number; bottom: number };
+}
+/** How long a place waits for the code view of a block that was just opened. */
+const VIEW_WAIT_MS = 2_000;
+const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
+
+/** The code of a block answers the find line by line, folded or not; going to a place in it opens the block. */
+function useCodeFind(card: RefObject<HTMLElement | null>, code: string, open: () => void) {
+  const latest = useRef({ code, open });
+  latest.current = { code, open };
+  const view = useRef<CodeFind | null>(null);
+  const marks = useRef<readonly SurfaceMark[]>([]);
+  useLayoutEffect(() => {
+    if (!provideFindSurface || !card.current) return;
+    const current = () => marks.current.find((mark) => mark.mark === "now");
+    const surface: FindSurface = {
+      blocks: () => latest.current.code.split("\n").map((text) => ({ text })),
+      paint: (next) => {
+        // The view's own drawing is a change of the page, after which the find reads and paints again.
+        if (JSON.stringify(next) === JSON.stringify(marks.current)) return;
+        marks.current = next;
+        view.current?.paint(next);
+        if (current()) latest.current.open();
+      },
+      place: async () => {
+        for (let waited = 0; !view.current && waited < VIEW_WAIT_MS; waited += 50) await pause(50);
+        // The view takes its height first.
+        await pause(50);
+        const now = current(), box = card.current?.getBoundingClientRect();
+        // The person has gone on to another place.
+        if (!now || !box) return null;
+        return view.current?.place(now.block) ?? { top: box.top, bottom: box.bottom };
+      },
+    };
+    return provideFindSurface(card.current, surface);
+  }, [card]);
+  return useCallback((next: CodeFind | null) => { view.current = next; next?.paint(marks.current); }, []);
+}
+
 export function CodeCard({ id, name, code, complete = true }: { id: string; name: string; code: string; complete?: boolean }) {
   const [open, setOpen] = useKept(`${id}:open`, false);
   const { first, lines } = codeSummary(code);
+  const card = useRef<HTMLDivElement>(null);
+  const onFind = useCodeFind(card, code, () => setOpen(true));
   return (
-    <div className={`comp-agent-chat-code relative my-3 overflow-hidden rounded-lg border border-border ${open ? "comp-agent-chat-code--open" : ""}`}
+    <div ref={card} className={`comp-agent-chat-code relative my-3 overflow-hidden rounded-lg border border-border ${open ? "comp-agent-chat-code--open" : ""}`}
       data-rp-id={id} data-rp-type="agent-chat.code" data-rp-label={first || name || "Code"}>
       <div className={`comp-agent-chat-code__head flex items-center gap-1 pr-1 ${open ? "border-b border-border" : ""}`} style={{ height: "var(--toolbar-height)" }}>
         <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}
@@ -171,7 +221,7 @@ export function CodeCard({ id, name, code, complete = true }: { id: string; name
         </button>
         <CopyButton value={code} title="Copy code" />
       </div>
-      {open && <CodeView id={id} code={code} language={editorLanguage(name)} />}
+      {open && <CodeView id={id} code={code} language={editorLanguage(name)} onFind={onFind} />}
     </div>
   );
 }
@@ -211,9 +261,14 @@ interface MountedEditor {
   getContentHeight(): number;
   onDidContentSizeChange(listener: () => void): unknown;
   updateOptions(options: object): void;
+  createDecorationsCollection(): { set(decorations: { range: object; options: object }[]): unknown };
+  revealLineInCenterIfOutsideViewport(line: number): void;
+  getTopForLineNumber(line: number): number;
+  getBottomForLineNumber(line: number): number;
+  getScrollTop(): number;
 }
 
-function CodeView({ id, code, language }: { id: string; code: string; language: string }) {
+function CodeView({ id, code, language, onFind }: { id: string; code: string; language: string; onFind?: (view: CodeFind | null) => void }) {
   const { Editor, failed } = useEditor();
   const dark = useDark();
   const { textSize, codeFont } = useContext(AppearanceContext);
@@ -233,7 +288,22 @@ function CodeView({ id, code, language }: { id: string; code: string; language: 
     const fit = () => setHeight(Math.min(CODE_MAX, Math.max(PREVIEW_MIN, Math.ceil(editor.getContentHeight()))));
     editor.onDidContentSizeChange(fit);
     fit();
+    if (!onFind) return;
+    const drawn = editor.createDecorationsCollection();
+    onFind({
+      paint: (marks) => {
+        drawn.set(marks.flatMap(({ block, parts, mark }) => parts.map(([from, to]) => ({
+          range: { startLineNumber: block + 1, startColumn: from + 1, endLineNumber: block + 1, endColumn: to + 1 }, options: { inlineClassName: CODE_MARKS[mark] },
+        }))));
+      },
+      place: (line) => {
+        editor.revealLineInCenterIfOutsideViewport(line + 1);
+        const top = (box.current?.getBoundingClientRect().top ?? 0) - editor.getScrollTop();
+        return { top: top + editor.getTopForLineNumber(line + 1), bottom: top + editor.getBottomForLineNumber(line + 1) };
+      },
+    });
   };
+  useEffect(() => () => onFind?.(null), [onFind]);
   if (failed) {
     return <pre className="comp-agent-chat-code__plain max-h-[420px] overflow-auto whitespace-pre-wrap p-3 [font-family:inherit]">{text}</pre>;
   }

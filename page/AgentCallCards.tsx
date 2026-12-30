@@ -163,7 +163,7 @@ function Fold({ children }: { children: ReactNode }) {
   return (
     <div className="comp-agent-call__report mt-2">
       <div className={open ? "" : "max-h-40 overflow-hidden"} ref={(el) => { if (el && !open) setLong(el.scrollHeight > el.clientHeight + 4); }}>{children}</div>
-      {(long || open) && <button type="button" className="comp-agent-call__more mt-1 underline underline-offset-2 opacity-70 hover:opacity-100" onClick={() => setOpen((v) => !v)}>{open ? "Show less" : "Show all"}</button>}
+      {(long || open) && <button type="button" className="comp-agent-call__more mt-1 underline underline-offset-2 opacity-70 hover:opacity-100" aria-expanded={open} onClick={() => setOpen((v) => !v)}>{open ? "Show less" : "Show all"}</button>}
     </div>
   );
 }
