@@ -6,14 +6,13 @@ use serde_json::{json, Value};
 
 mod calls;
 mod team_runs;
+mod tools;
 
 type R<T = Value> = Result<T, MethodError>;
 
 const APPLET_ID: &str = "@rightplace/agent-chat";
 /// The chat index: device-only (`deviceOnly`, no synced tables), decision D3.
 const DB: &str = "chats";
-/// Core's own entry in the list of tool servers for chats.
-const RIGHTPLACE_TOOLS: &str = "rightplace";
 const OUTPUT_EVENT: &str = "@rightplace/agent-chat.output";
 const STATUS_EVENT: &str = "@rightplace/agent-chat.status";
 const SCHEMA: &str = "CREATE TABLE chats (
@@ -183,8 +182,11 @@ rp_applet_guest::methods! {
     getSavedTeam => get_saved_team,
     keepPlan => keep_plan,
     judgePlan => judge_plan,
+    listToolServers => list_tool_servers,
+    setToolServer => set_tool_server,
 }
 
+use tools::{list_tool_servers, set_tool_server};
 use team_runs::{advance_team, get_saved_team, judge_plan, keep_plan, note_team, start_team};
 use calls::{add_calls, allow_more, call_agents, call_key, claim_call, dismiss_calls, get_saved_agent, list_calls, next_stage, list_options, list_saved_agents, note_for_agent, save_options, send_reports, set_called, set_identity, set_round, settle_call, start_call, stop_calls};
 
@@ -210,7 +212,8 @@ fn migrate(ctx: &Ctx) -> Result<(), MethodError> {
         { "id": "020", "sql": CALLS_OF_CHATS[0] }, { "id": "021", "sql": CALLS_OF_CHATS[1] }, { "id": "022", "sql": CALLS_OF_CHATS[2] },
         { "id": "023", "sql": CALLS_OF_CHATS[3] }, { "id": "024", "sql": CALLS_OF_CHATS[4] }, { "id": "025", "sql": CALLS_OF_CHATS[5] },
         { "id": "026", "sql": ROUNDS_OF_CALLS[0] }, { "id": "027", "sql": ROUNDS_OF_CALLS[1] }, { "id": "028", "sql": ROUNDS_OF_CALLS[2] },
-        { "id": "029", "sql": ROUNDS_OF_CALLS[3] }, { "id": "030", "sql": ROUNDS_OF_CALLS[4] }] }))?;
+        { "id": "029", "sql": ROUNDS_OF_CALLS[3] }, { "id": "030", "sql": ROUNDS_OF_CALLS[4] },
+        { "id": "031", "sql": tools::TABLE }] }))?;
     Ok(())
 }
 
@@ -504,16 +507,6 @@ fn is_absolute(path: &str) -> bool {
         || (bytes.len() > 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && matches!(bytes[2], b'/' | b'\\'))
 }
 
-/// RightPlace's tools, when Settings > Providers gives them to chats.
-fn tools(ctx: &Ctx, start: &mut Value) -> R<()> {
-    let servers = ctx.op("agents.mcpServers", json!({}))?;
-    let servers = servers.get("servers").unwrap_or(&servers);
-    if servers.as_array().is_some_and(|list| list.iter().any(|server| server["id"] == RIGHTPLACE_TOOLS && server["defaultOn"] == true)) {
-        start["mcp"] = json!([RIGHTPLACE_TOOLS]);
-    }
-    Ok(())
-}
-
 fn start_agent(ctx: &Ctx, params: Value) -> R {
     let key = text(&params, "key")?;
     let agent_id = text(&params, "agentId")?;
@@ -528,11 +521,11 @@ fn start_agent(ctx: &Ctx, params: Value) -> R {
     if calls::is_called(ctx, key)? {
         let silos = params.get("silos").filter(|silos| silos.is_array()).cloned().unwrap_or_else(|| json!([]));
         if silos.as_array().is_some_and(|silos| !silos.is_empty()) {
-            tools(ctx, &mut start)?;
+            tools::give(ctx, &mut start, true)?;
         }
         start["memorySilos"] = silos;
     } else if params["tools"] == true {
-        tools(ctx, &mut start)?;
+        tools::give(ctx, &mut start, false)?;
     }
     let started = match ctx.op("agents.start", start.clone()) {
         // A RightPlace before `memorySilos`: the agent runs as it did, without tools from us.
@@ -805,8 +798,7 @@ mod tests {
         assert_eq!(seen[0].1, json!({ "key": "chat-1", "agentId": "gemini-cli", "conversation": "chat-1", "event": OUTPUT_EVENT, "statusEvent": STATUS_EVENT }));
         assert_eq!((seen[1].0.as_str(), seen[1].1["text"].as_str()), ("agents.write", Some("{\"jsonrpc\":\"2.0\"}\n")));
         assert_eq!(seen[2].0, "agents.kill");
-        // RightPlace's own tools only, and only where Settings gives them to chats.
-        assert_eq!(seen[4].1["mcp"], json!(["rightplace"]));
+        assert_eq!(seen[4].1["mcp"], json!(["rightplace", "mine"]));
     }
 
     #[test]

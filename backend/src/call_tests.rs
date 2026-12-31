@@ -10,6 +10,7 @@ fn ctx() -> Ctx {
 
 std::thread_local! {
     static STARTS: std::cell::RefCell<Vec<Value>> = const { std::cell::RefCell::new(Vec::new()) };
+    static CONFIG: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
     static OLD_CORE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
@@ -27,7 +28,8 @@ fn serve() {
         let values = || values_of(&params["params"]);
         Ok(match name {
             "eventEmit" => json!(null),
-            "agents.mcpServers" => json!({ "servers": [{ "id": "rightplace", "defaultOn": true }] }),
+            "agents.mcpServers" => json!({ "servers": [{ "id": "rightplace", "name": "RightPlace", "defaultOn": true }, { "id": "mcp-1", "name": "Mine", "defaultOn": false }] }),
+            "resources.get" => json!({ "id": "r-1", "config_json": CONFIG.with(|config| config.borrow().clone()) }),
             "agents.start" => {
                 STARTS.with(|starts| starts.borrow_mut().push(params.clone()));
                 if OLD_CORE.with(std::cell::Cell::get) && params.get("memorySilos").is_some() {
@@ -435,4 +437,29 @@ fn a_team_stops_before_a_step_its_chat_may_not_pay_for_and_after_stop_all() {
     assert_eq!(open_calls().len(), 1);
     dismiss_calls(&ctx(), json!({ "groupId": "g" })).unwrap();
     assert!(open_calls().is_empty(), "a run that was not finished leaves nothing behind");
+}
+
+#[test]
+fn a_resource_has_its_own_choice_of_tools() {
+    serve();
+    CONFIG.with(|config| *config.borrow_mut() = r#"{"mcp":{"rightplace":false}}"#.into());
+    let given = |params: Value| {
+        STARTS.with(|starts| starts.borrow_mut().clear());
+        start_agent(&ctx(), params).unwrap();
+        STARTS.with(|starts| starts.borrow()[0]["mcp"].clone())
+    };
+    let plain = || json!({ "key": "p", "agentId": "opencode", "tools": true });
+    assert_eq!(given(plain()), Value::Null, "turned off when the Resource was added");
+    let set = |id: &str, on: bool| set_tool_server(&ctx(), json!({ "id": id, "on": on }));
+    set("rightplace", true).unwrap();
+    let listed = set("mcp-1", true).unwrap();
+    assert_eq!(listed["servers"][1], json!({ "id": "mcp-1", "name": "Mine", "builtIn": false, "on": true }));
+    assert_eq!(given(plain()), json!(["rightplace", "mcp-1"]));
+    // A called agent is held to its silos, which another server does not know.
+    set_called(&ctx(), json!({ "id": "k", "parentChatId": "p", "profile": { "id": "a", "name": "Kai", "color": "#0d9488" } })).unwrap();
+    let called = || json!({ "key": "k", "agentId": "opencode", "silos": ["s-1"] });
+    assert_eq!(given(called()), json!(["rightplace"]));
+    set("rightplace", false).unwrap();
+    assert_eq!(given(called()), Value::Null);
+    assert!(set("gone", true).is_err());
 }

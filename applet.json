@@ -3019,6 +3019,131 @@
         "safety:write"
       ],
       "scope": "global"
+    },
+    {
+      "name": "@rightplace/agent-chat.listToolServers",
+      "category": "agents",
+      "permission": "agentChat:read",
+      "defaultEnabled": true,
+      "description": "The MCP servers in Settings > Providers (RightPlace's tools first) and whether the chats of this Resource get each. Names only.",
+      "handler": "backend",
+      "paramsSchema": {
+        "type": "object",
+        "properties": {
+          "resourceId": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "returnsSchema": {
+        "type": "object",
+        "properties": {
+          "servers": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "builtIn": {
+                  "type": "boolean"
+                },
+                "on": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "builtIn",
+                "on"
+              ]
+            }
+          }
+        },
+        "required": [
+          "servers"
+        ]
+      },
+      "tags": [
+        "kind:getter",
+        "safety:read"
+      ]
+    },
+    {
+      "name": "@rightplace/agent-chat.setToolServer",
+      "category": "agents",
+      "permission": "agentChat:write",
+      "defaultEnabled": true,
+      "description": "Give the chats of this Resource an MCP server (on: true) or not. A chat that runs keeps what it started with.",
+      "handler": "backend",
+      "paramsSchema": {
+        "type": "object",
+        "properties": {
+          "resourceId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "on": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "on"
+        ],
+        "additionalProperties": false
+      },
+      "returnsSchema": {
+        "type": "object",
+        "properties": {
+          "servers": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "builtIn": {
+                  "type": "boolean"
+                },
+                "on": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "builtIn",
+                "on"
+              ]
+            }
+          }
+        },
+        "required": [
+          "servers"
+        ]
+      },
+      "tags": [
+        "kind:action",
+        "safety:write"
+      ]
     }
   ],
   "tools": [
@@ -3048,6 +3173,11 @@
     {
       "id": "appearance",
       "label": "Appearance",
+      "mountApplet": true
+    },
+    {
+      "id": "tools",
+      "label": "Tools",
       "mountApplet": true
     }
   ],
@@ -3093,6 +3223,18 @@
         "type": "rp-name-env",
         "key": "_meta",
         "label": ""
+      },
+      {
+        "id": "rightplace-tools",
+        "type": "checkbox",
+        "key": "mcp.rightplace",
+        "label": "RightPlace tools",
+        "placeholder": "Give the chats RightPlace's tools",
+        "defaultValue": true,
+        "visibility": {
+          "logic": "all",
+          "conditions": []
+        }
       }
     ]
   },
