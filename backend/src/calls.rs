@@ -91,7 +91,7 @@ pub fn call_json(row: &Value) -> Value {
 pub fn list_calls(ctx: &Ctx, _params: Value) -> R {
     migrate(ctx)?;
     let used = query(ctx, "SELECT c.parent_chat_id AS id, c.chat_id AS chatId, SUM(c.tokens) AS used, MAX(p.call_budget) AS budget FROM calls c JOIN chats p ON p.id = c.parent_chat_id GROUP BY c.parent_chat_id, c.chat_id", json!([]))?;
-    let rows = query(ctx, "SELECT * FROM calls WHERE delivered_at IS NULL OR (json_extract(team, '$.phase') = 'done' AND json_extract(team, '$.closed') IS NULL) ORDER BY created_at, id", json!([]))?;
+    let rows = query(ctx, "SELECT * FROM calls WHERE delivered_at IS NULL OR (json_extract(team, '$.phase') = 'done' AND json_extract(team, '$.closed') IS NULL) ORDER BY created_at, rowid", json!([]))?;
     Ok(json!({ "calls": rows.iter().map(call_json).collect::<Vec<_>>(), "used": used }))
 }
 
