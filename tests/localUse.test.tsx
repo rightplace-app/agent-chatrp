@@ -19,6 +19,7 @@ test("Local Models stands last among the providers, the others keep their order"
 test("only a model RightPlace runs on this computer counts as local", () => {
   expect(runsHere("local-models", REPO)).toBe(true);
   expect(runsHere("rightplace-agent", REPO)).toBe(false);
+  expect(runsHere("rp-operation", undefined)).toBe(false);
   expect(runsHere("opencode", `rightplace-local/${REPO}`)).toBe(true);
   expect(runsHere("hermes", `custom:rightplace-local:${REPO}`)).toBe(true);
   // The same model from a cloud provider, and a provider without a model.

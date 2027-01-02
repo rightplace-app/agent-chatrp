@@ -16,7 +16,7 @@ const PROVIDERS = [
 ] as const;
 
 /** The name of a provider that is not in the list now, by its id. */
-export const providerName = (id: string): string => (id === "rightplace-agent" ? "RightPlace Agent" : PROVIDERS.find((p) => p.icon === id)?.name ?? id);
+export const providerName = (id: string): string => (id === "rp-operation" || id === "rightplace-agent" ? "RightPlace Agent" : PROVIDERS.find((p) => p.icon === id)?.name ?? id);
 
 /**
  * One light runs around the badges in turn, left to right, then rests. The
