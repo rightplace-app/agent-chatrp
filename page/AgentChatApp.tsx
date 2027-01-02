@@ -31,7 +31,7 @@ import { openGit, useGitState, type GitState } from "./git.js";
 import type { EntryList } from "./commands.js";
 import type { ContextDropTarget } from "./acp/contextChips.js";
 import { AgentTip, MentionsContext, type MentionedAgent } from "./AgentMentions.js";
-import { LocalModels } from "./localUse.js";
+import { inPickerOrder, LocalModels } from "./localUse.js";
 import { AgentFace, AgentStrip, CallsContext, LooksContext, PendingCalls, TempContext, type AgentLook, type CallsView, type ChatAgent } from "./AgentCallCards.js";
 import { calledAs, profileOf, useAgentCalls, type CallChat, type Prepared, type SavedAgentRow } from "./useAgentCalls.js";
 import { TempAgentView } from "./TempAgentView.js";
@@ -147,7 +147,7 @@ export default function AgentChatApp({ ctx, embedded = false }: { ctx: AppletCtx
     })().finally(() => setChatsLoaded(true));
     const agentsLoaded = (async () => {
       const agentList = await call("listAgents");
-      setAgents((agentList as { agents?: AgentInfo[] })?.agents ?? []);
+      setAgents(inPickerOrder((agentList as { agents?: AgentInfo[] })?.agents ?? []));
     })();
     const [chatsResult, agentsResult] = await Promise.allSettled([chatsLoaded, agentsLoaded]);
     if (chatsResult.status === "rejected") setError(String(chatsResult.reason));
@@ -174,7 +174,7 @@ export default function AgentChatApp({ ctx, embedded = false }: { ctx: AppletCtx
   const reloadAgents = useCallback(async () => {
     try {
       const agentList = await call("listAgents");
-      const next = (agentList as { agents?: AgentInfo[] })?.agents ?? [];
+      const next = inPickerOrder((agentList as { agents?: AgentInfo[] })?.agents ?? []);
       setAgents((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
       setAgentsError(null);
     } catch {

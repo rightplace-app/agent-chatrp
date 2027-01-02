@@ -15,6 +15,11 @@ export const LocalModels = createContext<ListLocalModels | undefined>(undefined)
 
 /** The provider that answers with this computer's models only. */
 const OWN_PROVIDER = "local-models";
+
+/** The providers as a person chooses among them: Local Models last, the others as Core lists them. The first is where a first chat starts. */
+export function inPickerOrder<T extends { id: string }>(agents: T[]): T[] {
+  return [...agents.filter((a) => a.id !== OWN_PROVIDER), ...agents.filter((a) => a.id === OWN_PROVIDER)];
+}
 /** The name RightPlace gives this computer's models in another provider's settings (OpenCode, Hermes). */
 const IN_OTHER_PROVIDERS = /(^|[/:])rightplace-local[/:]/;
 

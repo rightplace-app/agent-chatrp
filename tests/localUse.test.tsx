@@ -2,12 +2,19 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { act, cleanup, render } from "@testing-library/react";
 import { Composer } from "../page/Composer.js";
-import { cpuText, LocalModels, localModel, memoryText, runsHere, takes, type ListLocalModels, type LocalModel } from "../page/localUse.js";
+import { cpuText, inPickerOrder, LocalModels, localModel, memoryText, runsHere, takes, type ListLocalModels, type LocalModel } from "../page/localUse.js";
 import { emptyTranscript } from "../page/acp/transcript.js";
 import type { SessionState } from "../page/acp/session.js";
 
 const REPO = "acme/small-4.0-GGUF";
 const model = (more: Partial<LocalModel> = {}): LocalModel => ({ id: REPO, on: true, memoryBytes: 1.9 * 1024 ** 3, cpuPercent: 12.4, ...more });
+
+test("Local Models stands last among the providers, the others keep their order", () => {
+  const ids = (list: string[]) => inPickerOrder(list.map((id) => ({ id }))).map((a) => a.id);
+  expect(ids(["local-models", "codex", "claude-code"])).toEqual(["codex", "claude-code", "local-models"]);
+  expect(ids(["codex"])).toEqual(["codex"]);
+  expect(ids(["local-models"])).toEqual(["local-models"]);
+});
 
 test("only a model RightPlace runs on this computer counts as local", () => {
   expect(runsHere("local-models", REPO)).toBe(true);
