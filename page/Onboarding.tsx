@@ -12,8 +12,11 @@ const PROVIDERS = [
   { icon: "hermes", name: "Hermes" },
   { icon: "grok-build", name: "Grok Build" },
   { icon: "devin", name: "Devin" },
-  { icon: "rightplace", name: "RightPlace Agent" },
+  { icon: "local-models", name: "Local Models" },
 ] as const;
+
+/** The name of a provider that is not in the list now, by its id. */
+export const providerName = (id: string): string => (id === "rightplace-agent" ? "RightPlace Agent" : PROVIDERS.find((p) => p.icon === id)?.name ?? id);
 
 /**
  * One light runs around the badges in turn, left to right, then rests. The

@@ -11,7 +11,8 @@ import { PermissionCard } from "./PermissionCard.js";
 import { Thread, type AnswerActions } from "./Thread.js";
 import { SideChat, sideItems } from "./SideChat.js";
 import { forgetChapters, useChapters, type Chapters } from "./chapters.js";
-import { Onboarding } from "./Onboarding.js";
+import { Onboarding, providerName } from "./Onboarding.js";
+import { SavedChat } from "./SavedChat.js";
 import { nativeDrops as hearDrops, type NativeDrops } from "./nativeDrop.js";
 import { homeOf, projectsWithAgents, type Home } from "./home.js";
 import { chatFolder, folderMemory, isOutside, projectRootFrom, type AppletStore } from "./folders.js";
@@ -916,7 +917,7 @@ export default function AgentChatApp({ ctx, embedded = false }: { ctx: AppletCtx
 
   // The chat list shows once the chats and the providers (their marks) are in.
   const listReady = chatsLoaded && agents !== null;
-  const agentName = (id: string) => agentOf(id)?.name ?? id;
+  const agentName = (id: string) => agentOf(id)?.name ?? providerName(id);
   const chatTitle = (c: ChatRecord) => c.title || states[c.id]?.transcript.title || "New chat";
   // The Archived section starts closed; whether it is open is kept per Resource.
   const [archivedOpen, setArchivedOpen] = useState(false);
@@ -1254,10 +1255,10 @@ export default function AgentChatApp({ ctx, embedded = false }: { ctx: AppletCtx
             actions={actions} chapters={chapters}
           />
         ) : selected && chat ? (
-          <div className="comp-agent-chat-app__unavailable m-auto flex max-w-md flex-col items-center gap-4 p-6 text-center">
+          <SavedChat chatId={chat.id} provider={{ id: chat.agentId, name: agentName(chat.agentId), icon: chat.agentId }} call={call} openLink={openLink} resolveImage={resolveImage}>
             <p className="opacity-80">{agentsError ?? `This chat's provider, ${agentName(chat.agentId)}, is not turned on.${settingsHint ? " Open Settings, then choose Providers." : ""}`}</p>
             {!agentsError && <Button className="comp-agent-chat-app__setup" onClick={() => void openProviders()}>Set up providers</Button>}
-          </div>
+          </SavedChat>
         ) : !listReady || !restored ? (
           <div className="comp-agent-chat-app__loading m-auto flex items-center gap-2 opacity-70" role="status">
             <Spinner size={16} className="comp-agent-chat-app__spinner" />

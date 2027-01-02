@@ -13,14 +13,18 @@ export type ListLocalModels = () => Promise<{ models: LocalModel[] }>;
 /** Reads the models of this computer; undefined in a RightPlace without `ctx.sdk.models`. */
 export const LocalModels = createContext<ListLocalModels | undefined>(undefined);
 
-/** RightPlace's own provider answers with this computer's models only. */
-const OWN_PROVIDER = "rightplace-agent";
+/**
+ * The provider that answers with this computer's models only. A RightPlace
+ * from before it had its own name calls it "rightplace-agent"; a newer one does
+ * not offer that id for chat.
+ */
+const LOCAL_PROVIDERS: readonly (string | undefined)[] = ["local-models", "rightplace-agent"];
 /** The name RightPlace gives this computer's models in another provider's settings (OpenCode, Hermes). */
 const IN_OTHER_PROVIDERS = /(^|[/:])rightplace-local[/:]/;
 
 /** Whether a chat's model runs on this computer: a provider's cloud model can have the same name. */
 export function runsHere(provider: string | undefined, model: string | undefined): model is string {
-  return !!model && (provider === OWN_PROVIDER || IN_OTHER_PROVIDERS.test(model));
+  return !!model && (LOCAL_PROVIDERS.includes(provider) || IN_OTHER_PROVIDERS.test(model));
 }
 
 /** The model of this computer that a provider calls `model`. */

@@ -10,13 +10,15 @@ const REPO = "acme/small-4.0-GGUF";
 const model = (more: Partial<LocalModel> = {}): LocalModel => ({ id: REPO, on: true, memoryBytes: 1.9 * 1024 ** 3, cpuPercent: 12.4, ...more });
 
 test("only a model RightPlace runs on this computer counts as local", () => {
+  expect(runsHere("local-models", REPO)).toBe(true);
+  // The same provider in a RightPlace from before it had its own name.
   expect(runsHere("rightplace-agent", REPO)).toBe(true);
   expect(runsHere("opencode", `rightplace-local/${REPO}`)).toBe(true);
   expect(runsHere("hermes", `custom:rightplace-local:${REPO}`)).toBe(true);
   // The same model from a cloud provider, and a provider without a model.
   expect(runsHere("opencode", `openrouter/${REPO}`)).toBe(false);
   expect(runsHere("claude-code", "opus")).toBe(false);
-  expect(runsHere("rightplace-agent", undefined)).toBe(false);
+  expect(runsHere("local-models", undefined)).toBe(false);
 });
 
 test("the model is found by the name the provider gives it", () => {
@@ -57,7 +59,7 @@ const wait = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync
 test("beside a local model its use shows, and follows it while it answers", async () => {
   let now = model();
   const list = vi.fn(async () => ({ models: [now] }));
-  const { rerender } = render(chat(list, "rightplace-agent", REPO, "turn"));
+  const { rerender } = render(chat(list, "local-models", REPO, "turn"));
   await wait(0);
   // Once beside the model and once below the box; the width of the chat shows one of them.
   expect(shown()).toEqual(["12% CPU · 1.9 GB", "12% CPU · 1.9 GB"]);
@@ -65,7 +67,7 @@ test("beside a local model its use shows, and follows it while it answers", asyn
   await wait(2_000);
   expect(shown()[0]).toBe("48% CPU · 1.9 GB");
   // At rest it is read less often.
-  rerender(chat(list, "rightplace-agent", REPO, "ready"));
+  rerender(chat(list, "local-models", REPO, "ready"));
   await wait(0);
   list.mockClear();
   await wait(4_900);
@@ -90,7 +92,7 @@ test("a hidden chat and a closed one ask nothing", async () => {
   let visible = false;
   Element.prototype.checkVisibility = () => visible;
   const list = vi.fn(async () => ({ models: [model()] }));
-  const { unmount } = render(chat(list, "rightplace-agent", REPO, "turn"));
+  const { unmount } = render(chat(list, "local-models", REPO, "turn"));
   await wait(10_000);
   expect(list).not.toHaveBeenCalled();
   visible = true;
@@ -103,11 +105,11 @@ test("a hidden chat and a closed one ask nothing", async () => {
 
 test("a refusal shows nothing and is not repeated at once; without ctx.sdk.models there is nothing", async () => {
   const list = vi.fn(async (): Promise<{ models: LocalModel[] }> => { throw new Error("permission denied"); });
-  render(chat(list, "rightplace-agent", REPO, "turn"));
+  render(chat(list, "local-models", REPO, "turn"));
   await wait(20_000);
   expect([shown(), list.mock.calls.length]).toEqual([[], 1]);
   cleanup();
-  render(chat(undefined, "rightplace-agent", REPO, "turn"));
+  render(chat(undefined, "local-models", REPO, "turn"));
   await wait(5_000);
   expect(shown()).toEqual([]);
 });

@@ -23,8 +23,8 @@ test("with no provider on, the button opens Settings > Providers", async () => {
   expect(screen.queryByText(/then choose Providers/)).toBeNull();
   const list = screen.getByRole("list", { name: "Providers you can turn on" });
   expect(list.children).toHaveLength(8);
-  expect(list.lastElementChild?.textContent?.trim()).toBe("RightPlace Agent");
-  expect(list.lastElementChild?.querySelectorAll("svg rect")).toHaveLength(8); // its own mark, not the generic robot
+  expect(list.lastElementChild?.textContent?.trim()).toBe("Local Models");
+  expect(list.lastElementChild?.querySelectorAll("svg rect")).toHaveLength(2); // its own mark, not the generic robot
 });
 
 test.each([["does nothing", async () => null], ["refuses", async () => { throw new Error("Scope 'navigation:write' not granted"); }], ["is missing", undefined]])(
